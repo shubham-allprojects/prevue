@@ -1,6 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import logo from '@/assets/prevue-logo.png';
 import { OwnerLabel } from '@/components/layout/owner-label';
 import { ThemeSwitcher } from '@/components/theme/theme-switcher';
@@ -38,7 +38,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-3">
             <ThemeSwitcher />
             <p className="text-xs text-muted-foreground sm:text-sm">
-              <OwnerLabel />
+              <Suspense fallback={<span aria-busy="true" className="inline-block min-w-[8.5rem]" />}>
+                <OwnerLabel />
+              </Suspense>
             </p>
           </div>
         </div>

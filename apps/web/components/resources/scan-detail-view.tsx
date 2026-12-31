@@ -7,6 +7,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
+import { AiScanConfirmDialog } from '@/components/scan/ai-scan-confirm-dialog';
+import { AiUsageLimitDialog, isAiQuotaFailure } from '@/components/scan/ai-usage-limit-dialog';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
 import { ScanProgress } from '@/components/scans/scan-progress';
 import { Badge } from '@/components/ui/badge';
@@ -66,6 +68,9 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
   const queryClient = useQueryClient();
   const [reportPending, setReportPending] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
+  const [quotaDismissed, setQuotaDismissed] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(
     () => searchParams.get('finding'),
   );
@@ -77,6 +82,7 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
     queryFn: () => apiGet<ScanSummary>(`/scans/${scanId}?view=status`),
     refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
   });
+
   const findingsQuery = useQuery({
     queryKey: ['findings', { scanId }],
     queryFn: () => apiGet<Finding[]>(`/findings?scanId=${scanId}&view=summary`),
@@ -84,6 +90,8 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
   });
 
   const scan = scanQuery.data;
+  const quotaDetected =
+    isAiQuotaFailure(scan?.aiUsage?.stoppedReason) || isAiQuotaFailure(scan?.aiUsage?.currentActivity);
   const findings = useMemo(() => findingsQuery.data ?? [], [findingsQuery.data]);
   const active = scan ? isActiveScan(scan.status) : false;
   const paused = scan?.status === 'paused';
@@ -108,6 +116,7 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
       }
       return apiSend<ScanDetails>('/scans', 'POST', {
         applicationId: scan.applicationId,
+        mode: scan.mode === 'ai_advanced' ? 'ai_advanced' : 'standard',
         ...(scan.status === 'completed' ? { parentScanId: scan.id } : {}),
       });
     },
@@ -116,6 +125,10 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
       router.push(`/scans/${nextScan.id}`);
     },
     onError: (error) => {
+      if (error instanceof Error && isAiQuotaFailure(error.message)) {
+        setQuotaOpen(true);
+        return;
+      }
       toast.add({
         title: 'Unable to scan again',
         description: error instanceof Error ? error.message : 'The API request failed.',
@@ -168,6 +181,25 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
     },
   });
 
+  const retryMutation = useMutation({
+    mutationFn: () => apiSend<ScanDetails>(`/scans/${scanId}/retry`, 'POST'),
+    onSuccess: async (nextScan) => {
+      await invalidateScanWorkspace(queryClient, nextScan.id);
+      toast.add({
+        title: 'Scan retry started',
+        description: 'Prevue is continuing from the last safe checkpoint.',
+        type: 'success',
+      });
+    },
+    onError: (error) => {
+      toast.add({
+        title: 'Unable to retry scan',
+        description: error instanceof Error ? error.message : 'The API request failed.',
+        type: 'error',
+      });
+    },
+  });
+
   const cancelMutation = useMutation({
     mutationFn: () => apiSend<ScanDetails>(`/scans/${scanId}/cancel`, 'POST'),
     onSuccess: async (nextScan) => {
@@ -201,7 +233,7 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
     },
   });
 
-  const actionPending = pauseMutation.isPending || cancelMutation.isPending;
+  const actionPending = pauseMutation.isPending || cancelMutation.isPending || retryMutation.isPending;
 
   async function downloadReport(format: 'html' | 'json') {
     if (!scan) {
@@ -260,6 +292,7 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
                 <h1 className="truncate text-xl font-semibold tracking-tight" title={scanUrl}>
                   {scanUrl}
                 </h1>
+                {scan.mode === 'ai_advanced' ? <Badge variant="outline">AI</Badge> : null}
                 <Badge variant={scanStatusVariant(scan.status)}>{scanStatusLabel(scan.status)}</Badge>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
@@ -316,12 +349,29 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
                     {reportPending ? <Spinner /> : <DownloadIcon />}
                     {reportPending ? 'Exporting…' : 'Export Fix Report'}
                   </Button>
+                  {scan.status === 'failed' ? (
+                    <Button
+                      type="button"
+                      className="w-full sm:w-auto"
+                      disabled={retryMutation.isPending}
+                      onClick={() => retryMutation.mutate()}
+                    >
+                      {retryMutation.isPending ? <Spinner /> : null}
+                      {retryMutation.isPending ? 'Retrying…' : 'Retry Scan'}
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="outline"
                     className="w-full sm:w-auto"
-                    disabled={rerunMutation.isPending}
-                    onClick={() => rerunMutation.mutate()}
+                    disabled={rerunMutation.isPending || retryMutation.isPending}
+                    onClick={() => {
+                      if (scan.mode === 'ai_advanced') {
+                        setAiConfirmOpen(true);
+                        return;
+                      }
+                      rerunMutation.mutate();
+                    }}
                   >
                     {rerunMutation.isPending ? <Spinner /> : null}
                     {rerunMutation.isPending ? 'Starting…' : 'Scan again'}
@@ -341,10 +391,18 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
             <ErrorState title="Scan did not complete" description={scan.failureReason} />
           ) : null}
 
+          {scan.aiUsage?.stoppedReason && scan.aiUsage.stoppedReason !== 'cancelled' ? (
+            <p className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted-foreground">
+              {scan.aiUsage.currentActivity ??
+                'AI exploration stopped. Standard Scan findings remain available.'}
+            </p>
+          ) : null}
+
           <ScanProgress
             status={scan.status}
             currentStage={scan.currentStage}
             progressPercent={scan.progressPercent}
+            aiUsage={scan.mode === 'ai_advanced' ? scan.aiUsage : null}
           />
 
           {isTerminalScan(scan.status) ? (
@@ -385,6 +443,22 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
           </section>
         </div>
       ) : null}
+
+      <AiScanConfirmDialog
+        open={aiConfirmOpen}
+        pending={rerunMutation.isPending}
+        onOpenChange={setAiConfirmOpen}
+        onConfirm={() => rerunMutation.mutate()}
+      />
+      <AiUsageLimitDialog
+        open={quotaOpen || (quotaDetected && !quotaDismissed)}
+        onOpenChange={(open) => {
+          setQuotaOpen(open);
+          if (!open) {
+            setQuotaDismissed(true);
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={cancelOpen}

@@ -57,10 +57,7 @@ export function ScanFindingsTab({
     return () => window.clearTimeout(timeout);
   }, [searchInput]);
 
-  const scanFindings = useMemo(
-    () => findings.filter((finding) => finding.scanId === scanId),
-    [findings, scanId],
-  );
+  const scanFindings = findings;
 
   const filteredFindings = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -153,7 +150,7 @@ export function ScanFindingsTab({
           </div>
         ) : (
           <>
-            <ul className="divide-y divide-border">
+            <ul className="divide-y divide-border" data-scan-id={scanId}>
               {paged.rows.map((finding) => {
                 const title = displayFindingTitle(finding);
                 return (
@@ -173,9 +170,16 @@ export function ScanFindingsTab({
                           </span>
                         ) : null}
                       </span>
-                      <Badge variant={findingSeverityVariant(finding.severity)}>
-                        {findingSeverityLabel(finding.severity)}
-                      </Badge>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline">
+                          {finding.source === 'ai' || finding.module === 'ai'
+                            ? 'AI Discovered'
+                            : 'Standard Detection'}
+                        </Badge>
+                        <Badge variant={findingSeverityVariant(finding.severity)}>
+                          {findingSeverityLabel(finding.severity)}
+                        </Badge>
+                      </div>
                     </button>
                   </li>
                 );

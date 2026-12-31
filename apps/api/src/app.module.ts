@@ -1,5 +1,6 @@
 import { Module, ValidationPipe } from '@nestjs/common';
 import { APP_PIPE } from '@nestjs/core';
+import { AiScanModule } from './ai-scan/ai-scan.module.js';
 import { AccessibilityTestingModule } from './accessibility/accessibility.module.js';
 import { ApiTestingModule } from './api-testing/api-testing.module.js';
 import { ApplicationsModule } from './applications/applications.module.js';
@@ -34,6 +35,7 @@ import { SecurityTestingModule } from './security/security.module.js';
     RegressionModule,
     ReportsModule,
     SecurityTestingModule,
+    AiScanModule,
     ScansModule,
   ],
   controllers: [AppController],

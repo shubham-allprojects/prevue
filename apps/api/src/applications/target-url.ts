@@ -62,7 +62,7 @@ export async function normalizeAndValidateTargetUrl(value: string): Promise<stri
 
   const ipVersion = isIP(hostname);
   if (ipVersion !== 0) {
-    assertAllowedAddress(hostname);
+    assertAllowedAddress(hostname, false);
     return normalizeUrl(parsed);
   }
 
@@ -72,6 +72,32 @@ export async function normalizeAndValidateTargetUrl(value: string): Promise<stri
 
 export function isLoopbackHostname(hostname: string): boolean {
   return isLocalDevelopmentHostname(stripIpv6Brackets(hostname).toLowerCase());
+}
+
+export function assertResolvedAddressAllowed(address: string, allowLoopback: boolean): void {
+  if (!isAllowedAddress(address, allowLoopback)) {
+    throw new TargetUrlValidationError('URL must not target a private or reserved address.');
+  }
+}
+
+export async function resolveHostnameAddresses(hostname: string): Promise<string[]> {
+  const normalized = stripIpv6Brackets(hostname).toLowerCase();
+  if (isIP(normalized) !== 0) {
+    return [normalized];
+  }
+
+  try {
+    const records = await withTimeout(lookup(normalized, { all: true, verbatim: true }), DNS_TIMEOUT_MS);
+    if (records.length === 0) {
+      throw new TargetUrlValidationError('URL hostname could not be resolved.');
+    }
+    return records.map((record) => record.address);
+  } catch (error) {
+    if (error instanceof TargetUrlValidationError) {
+      throw error;
+    }
+    throw new TargetUrlValidationError('URL hostname could not be resolved.');
+  }
 }
 
 export async function assertBrowserRequestAllowed(
@@ -128,24 +154,24 @@ function isDisguisedIpHostname(hostname: string): boolean {
   return /^(0x[0-9a-f]+|\d+)$/i.test(unbracketed);
 }
 
-function assertAllowedAddress(address: string): void {
-  if (!isAllowedAddress(address)) {
+function assertAllowedAddress(address: string, allowLoopback: boolean): void {
+  if (!isAllowedAddress(address, allowLoopback)) {
     throw new TargetUrlValidationError('URL must not target a private or reserved address.');
   }
 }
 
-function isAllowedAddress(address: string): boolean {
+function isAllowedAddress(address: string, allowLoopback: boolean): boolean {
   const mappedIpv4 = ipv4FromMappedIpv6(address);
   if (mappedIpv4 !== null) {
-    return isAllowedIpv4(mappedIpv4, false);
+    return isAllowedIpv4(mappedIpv4, allowLoopback);
   }
 
   const version = isIP(address);
   if (version === 4) {
-    return isAllowedIpv4(address, false);
+    return isAllowedIpv4(address, allowLoopback);
   }
   if (version === 6) {
-    return isAllowedIpv6(address);
+    return isAllowedIpv6(address, allowLoopback);
   }
   return false;
 }
@@ -175,10 +201,10 @@ function isAllowedIpv4(address: string, allowLoopback: boolean): boolean {
   return true;
 }
 
-function isAllowedIpv6(address: string): boolean {
+function isAllowedIpv6(address: string, allowLoopback: boolean): boolean {
   const normalized = address.toLowerCase();
   if (normalized === '::1') {
-    return false;
+    return allowLoopback;
   }
   if (normalized === '::' || normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) {
     return false;
@@ -198,16 +224,9 @@ function ipv4FromMappedIpv6(address: string): string | null {
 }
 
 async function assertResolvedAddressesAllowed(hostname: string): Promise<void> {
-  try {
-    const records = await withTimeout(lookup(hostname, { all: true, verbatim: true }), DNS_TIMEOUT_MS);
-    for (const record of records) {
-      assertAllowedAddress(record.address);
-    }
-  } catch (error) {
-    if (error instanceof TargetUrlValidationError) {
-      throw error;
-    }
-    // Unreachable hosts may still be registered; scans validate reachability later.
+  const addresses = await resolveHostnameAddresses(hostname);
+  for (const address of addresses) {
+    assertAllowedAddress(address, false);
   }
 }
 

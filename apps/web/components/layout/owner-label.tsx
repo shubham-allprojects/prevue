@@ -1,19 +1,24 @@
-'use client';
-
-import { useQuery } from '@tanstack/react-query';
 import { apiGet } from '@/lib/api';
+import { OwnerLabelClient } from '@/components/layout/owner-label-client';
 
 type OwnerResponse = {
   name: string;
   label: string;
 };
 
-export function OwnerLabel() {
-  const query = useQuery({
-    queryKey: ['owner'],
-    queryFn: () => apiGet<OwnerResponse>('/owner'),
-    staleTime: Infinity,
-  });
+async function loadOwner(): Promise<OwnerResponse | null> {
+  try {
+    return await apiGet<OwnerResponse>('/owner');
+  } catch {
+    return null;
+  }
+}
 
-  return <span>{query.data?.label ?? 'Owner'}</span>;
+export async function OwnerLabel() {
+  const owner = await loadOwner();
+  if (owner === null) {
+    return <OwnerLabelClient />;
+  }
+
+  return <span>{owner.label}</span>;
 }

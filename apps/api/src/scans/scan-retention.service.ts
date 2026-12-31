@@ -190,6 +190,13 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
           ) {
             return;
           }
+          const referenced = await tx.scan.findFirst({
+            where: { standardScanId: scanId, deletedAt: null },
+            select: { id: true },
+          });
+          if (referenced !== null) {
+            return;
+          }
           await tx.scan.updateMany({
             where: {
               id: scanId,
@@ -251,6 +258,14 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
         isActiveRetentionStatus(current.status) ||
         !isTerminalRetentionStatus(current.status)
       ) {
+        return false;
+      }
+
+      const referenced = await tx.scan.findFirst({
+        where: { standardScanId: scanId },
+        select: { id: true },
+      });
+      if (referenced !== null) {
         return false;
       }
 

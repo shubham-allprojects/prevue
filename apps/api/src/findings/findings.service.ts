@@ -50,6 +50,7 @@ export type FindingResponse = {
   fingerprint: string;
   classification: string;
   module: string;
+  source: 'standard' | 'ai';
   severity: string;
   title: string;
   status: string;
@@ -141,16 +142,17 @@ export class FindingsService {
   }
 
   async findAll(query: ListFindingsDto): Promise<FindingResponse[]> {
+    const scanIds = await this.resolveFindingScanIds(query.scanId);
     const findings = await this.prisma.finding.findMany({
       where: {
-        scanId: query.scanId,
+        scanId: scanIds === null ? query.scanId : { in: scanIds },
         classification: query.classification,
         severity: query.severity as FindingSeverity | undefined,
         status: query.status as FindingStatus | undefined,
         module: query.module as FindingModule | undefined,
         comparison: query.comparison as FindingComparison | undefined,
         scan: {
-          ...(query.scanId ? {} : { deletedAt: null }),
+          ...(scanIds === null && !query.scanId ? { deletedAt: null } : {}),
           ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
         },
       },
@@ -299,7 +301,12 @@ export class FindingsService {
       if (result.outcome === 'untested' && !UNTESTED_FINDING_CHECKS.has(result.checkId)) {
         continue;
       }
-      if (result.checkId === 'a11y.audit' || result.checkId === 'perf.audit' || result.checkId === 'sec.audit') {
+      if (
+        result.checkId === 'a11y.audit' ||
+        result.checkId === 'perf.audit' ||
+        result.checkId === 'sec.audit' ||
+        result.checkId.startsWith('ai.')
+      ) {
         continue;
       }
       const fingerprint = fingerprintFor(result.checkId, result.target);
@@ -345,6 +352,9 @@ export class FindingsService {
     );
 
     for (const finding of findings) {
+      if (finding.fingerprint.startsWith('ai.explore:')) {
+        continue;
+      }
       const [checkId, ...targetParts] = finding.fingerprint.split(':');
       const target = targetParts.join(':');
       const result = resultByFingerprint.get(finding.fingerprint);
@@ -712,6 +722,7 @@ export class FindingsService {
         classification: finding.classification,
         rootCause: finding.rootCause,
         evidenceNotes: [],
+        assumptions: this.parseStringArray(finding.assumptions),
         reproductionSteps: this.parseStringArray(finding.reproductionSteps),
         evidence: [],
         discoveredUrl,
@@ -723,6 +734,7 @@ export class FindingsService {
         fingerprint: finding.fingerprint,
         classification: finding.classification,
         module: finding.module,
+        source: finding.module === 'ai' ? 'ai' : 'standard',
         severity: finding.severity,
         title: finding.title,
         status: finding.status,
@@ -857,6 +869,7 @@ export class FindingsService {
       classification: finding.classification,
       rootCause: finding.rootCause,
       evidenceNotes,
+      assumptions: this.parseStringArray(finding.assumptions),
       reproductionSteps: storedSteps,
       evidence: evidencePayloads,
       discoveredUrl,
@@ -869,6 +882,7 @@ export class FindingsService {
       fingerprint: finding.fingerprint,
       classification: finding.classification,
       module: finding.module,
+      source: finding.module === 'ai' ? 'ai' : 'standard',
       severity: finding.severity,
       title: finding.title,
       status: finding.status,
@@ -898,6 +912,20 @@ export class FindingsService {
         fileUrl: `/findings/${finding.id}/evidence/${item.id}/file`,
       })),
     };
+  }
+
+  private async resolveFindingScanIds(scanId: string | undefined): Promise<string[] | null> {
+    if (scanId === undefined) {
+      return null;
+    }
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      select: { id: true, standardScanId: true },
+    });
+    if (scan?.standardScanId) {
+      return [scan.id, scan.standardScanId];
+    }
+    return [scanId];
   }
 
   private parseStringArray(value: string | null): string[] {

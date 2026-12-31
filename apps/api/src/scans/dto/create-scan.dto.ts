@@ -1,10 +1,14 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class CreateScanDto {
   @IsString()
   @MinLength(1)
   applicationId!: string;
+
+  @IsOptional()
+  @IsIn(['standard', 'ai_advanced'])
+  mode?: 'standard' | 'ai_advanced';
 
   @IsOptional()
   @Type(() => Number)

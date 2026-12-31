@@ -124,6 +124,12 @@ describe('Applications (e2e)', () => {
       .send({ name: 'Docs', baseUrl: 'http://169.254.169.254/latest' })
       .expect(400);
 
+    const unresolved = await request(app.getHttpServer())
+      .post('/applications')
+      .send({ name: 'Docs', baseUrl: 'https://this-host-does-not-exist-prevue.invalid/' })
+      .expect(400);
+    expect(JSON.stringify(unresolved.body)).toContain('URL hostname could not be resolved.');
+
     await request(app.getHttpServer())
       .post('/applications')
       .send({ name: 'Docs', baseUrl: 'http://localhost:4173', extra: true })

@@ -58,7 +58,8 @@ export class ReportsService {
         parsed.modules !== undefined &&
         parsed.readiness !== undefined &&
         parsed.executiveSummary !== undefined &&
-        parsed.handoffVersion === 2
+        parsed.handoffVersion === 3 &&
+        parsed.findings?.every((finding) => typeof finding.source === 'string')
       ) {
         return parsed as ScanReportResponse;
       }
@@ -90,26 +91,40 @@ export class ReportsService {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
 
+    const sourceScan =
+      scan.standardScanId === null
+        ? scan
+        : ((await this.prisma.scan.findUnique({
+            where: { id: scan.standardScanId },
+            include: {
+              targetApplication: true,
+              discoveredRoutes: true,
+              discoveredElements: { include: { route: true } },
+              testResults: true,
+              evidence: true,
+            },
+          })) ?? scan);
+
     const limits = this.readLimits(scan.configSnapshot);
     const findings = await this.findingsService.findAll({ scanId });
     const reportFindings = findings.map((finding) => this.toReportFinding(finding));
-    const regression = await this.loadRegression(scan);
-    const modules = MODULE_ORDER.map((id) => this.buildModule(id, scan, regression));
-    const checks = countOutcomes(scan.testResults.map((result) => result.outcome));
-    const uncoveredRoutes = scan.discoveredRoutes
-      .filter((route) => !scan.testResults.some((result) => result.target.includes(route.url)))
+    const regression = await this.loadRegression(sourceScan);
+    const modules = MODULE_ORDER.map((id) => this.buildModule(id, sourceScan, regression));
+    const checks = countOutcomes(sourceScan.testResults.map((result) => result.outcome));
+    const uncoveredRoutes = sourceScan.discoveredRoutes
+      .filter((route) => !sourceScan.testResults.some((result) => result.target.includes(route.url)))
       .map((route) => route.url);
-    const untestedElements = scan.testResults
+    const untestedElements = sourceScan.testResults
       .filter((result) => result.checkId === 'element.untested' || result.outcome === 'untested')
       .filter((result) => result.checkId === 'element.untested')
       .map((result) => result.target);
     const untestedAreas = [
       ...modules.filter((module) => module.status === 'not_run').map((module) => `${module.id} did not run`),
-      ...scan.testResults
+      ...sourceScan.testResults
         .filter((result) => result.outcome === 'untested' || result.outcome === 'skipped')
         .map((result) => `${result.checkId} ${result.target}`),
     ];
-    const coverageLimited = scan.discoveredRoutes.length >= limits.maxPages;
+    const coverageLimited = sourceScan.discoveredRoutes.length >= limits.maxPages;
     const findingsMissingEvidence = reportFindings.filter((finding) => finding.evidence.length === 0).length;
     const modulesNotRun =
       scan.status === 'completed' ? [] : modules.filter((module) => module.status === 'not_run').map((module) => module.id);
@@ -158,12 +173,12 @@ export class ReportsService {
       failureReason: scan.failureReason,
       verdict: readiness.verdict,
       generatedAt: new Date().toISOString(),
-      handoffVersion: 2,
+      handoffVersion: 3,
       executiveSummary,
       counts: {
-        routes: scan.discoveredRoutes.length,
-        elements: scan.discoveredElements.length,
-        testResults: scan.testResults.length,
+        routes: sourceScan.discoveredRoutes.length,
+        elements: sourceScan.discoveredElements.length,
+        testResults: sourceScan.testResults.length,
         findings: reportFindings.length,
         openFindings: reportFindings.filter((finding) => finding.status !== 'resolved').length,
         introduced,
@@ -179,8 +194,8 @@ export class ReportsService {
       findingsBySeverity: this.groupFindings(reportFindings, (finding) => finding.severity),
       findingsByClassification: this.groupFindings(reportFindings, (finding) => finding.classification),
       coverage: {
-        routes: scan.discoveredRoutes.length,
-        elements: scan.discoveredElements.length,
+        routes: sourceScan.discoveredRoutes.length,
+        elements: sourceScan.discoveredElements.length,
         maxPages: limits.maxPages,
         maxDepth: limits.maxDepth,
         coverageLimited,
@@ -278,6 +293,7 @@ export class ReportsService {
       status: finding.status,
       comparison: finding.comparison,
       module: finding.module,
+      source: finding.source === 'ai' ? 'AI Discovered' : 'Standard Detection',
       affectedUrl: finding.affectedUrl,
       expectedBehavior: finding.expectedBehavior,
       actualBehavior: finding.actualBehavior,

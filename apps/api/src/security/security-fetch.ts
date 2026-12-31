@@ -1,3 +1,4 @@
+import { safeHttpGet } from '../applications/safe-http.js';
 import {
   normalizeAndValidateTargetUrl,
   TargetUrlValidationError,
@@ -23,24 +24,17 @@ export async function securityGet(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(normalized, {
-      method: 'GET',
-      redirect: 'manual',
+    const response = await safeHttpGet(normalized, {
       signal: controller.signal,
       headers: { accept: 'text/html, application/json, text/plain, */*' },
     });
-    const headers: Record<string, string> = {};
-    response.headers.forEach((value, key) => {
-      headers[key.toLowerCase()] = value;
-    });
-    const buffer = Buffer.from(await response.arrayBuffer());
     return {
       url: normalized,
       status: response.status,
-      headers,
-      setCookie: typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [],
-      location: response.headers.get('location'),
-      body: buffer.subarray(0, MAX_BODY_BYTES).toString('utf8'),
+      headers: response.headers,
+      setCookie: response.setCookie,
+      location: response.headers.location ?? null,
+      body: response.body.subarray(0, MAX_BODY_BYTES).toString('utf8'),
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {

@@ -1,8 +1,15 @@
 import { isIP } from 'node:net';
 import { connect } from 'node:tls';
+import { createSafeLookup } from '../applications/ssrf-connect.js';
+import { assertResolvedAddressAllowed, isLoopbackHostname } from '../applications/target-url.js';
 import type { TlsInspection } from './checks.js';
 
 export async function inspectTls(hostname: string, port: number, timeoutMs: number): Promise<TlsInspection> {
+  const allowLoopback = isLoopbackHostname(hostname);
+  if (isIPAddress(hostname)) {
+    assertResolvedAddressAllowed(hostname, allowLoopback);
+  }
+
   return new Promise((resolve, reject) => {
     const socket = connect(
       {
@@ -10,6 +17,7 @@ export async function inspectTls(hostname: string, port: number, timeoutMs: numb
         port,
         servername: isIPAddress(hostname) ? undefined : hostname,
         rejectUnauthorized: false,
+        lookup: createSafeLookup(allowLoopback),
       },
       () => {
         const certificate = socket.getPeerCertificate();

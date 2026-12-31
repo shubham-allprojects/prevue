@@ -24,7 +24,7 @@ export class ListFindingsDto {
   status?: string;
 
   @IsOptional()
-  @IsIn(['browser', 'api', 'cross_layer', 'accessibility', 'performance', 'security'])
+  @IsIn(['browser', 'api', 'cross_layer', 'accessibility', 'performance', 'security', 'ai'])
   module?: string;
 
   @IsOptional()

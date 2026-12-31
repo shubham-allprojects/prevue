@@ -100,6 +100,11 @@ export function FindingReviewPanel({
                 <Badge variant={findingSeverityVariant(finding.severity)}>
                   {findingSeverityLabel(finding.severity)}
                 </Badge>
+                <Badge variant="outline">
+                  {finding.source === 'ai' || finding.module === 'ai'
+                    ? 'AI Discovered'
+                    : 'Standard Detection'}
+                </Badge>
               </div>
 
               {finding.affectedUrl ? (

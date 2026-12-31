@@ -41,6 +41,7 @@ enum FindingModule {
   accessibility
   performance
   security
+  ai
 }
 
 enum FindingStatus {
@@ -83,6 +84,7 @@ model Scan {
   id                   String            @id @default(cuid())
   targetApplicationId  String
   parentScanId         String?
+  standardScanId       String?
   status               ScanStatus        @default(queued)
   currentStage         String?
   progressPercent      Int               @default(0)
@@ -97,16 +99,20 @@ model Scan {
   targetApplication    TargetApplication @relation(fields: [targetApplicationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   parentScan           Scan?             @relation("ScanRerun", fields: [parentScanId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   reruns               Scan[]            @relation("ScanRerun")
+  standardScan         Scan?             @relation("AiStandardScan", fields: [standardScanId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  aiAdvancedScans      Scan[]            @relation("AiStandardScan")
   discoveredRoutes     DiscoveredRoute[]
   discoveredElements   DiscoveredElement[]
   testResults          TestResult[]
   findings             Finding[]
   evidence             Evidence[]
   report               Report?
+  aiUsage              AiScanUsage?
 
   @@index([targetApplicationId, createdAt])
   @@index([status])
   @@index([parentScanId])
+  @@index([standardScanId])
   @@index([deletedAt])
   @@index([createdAt])
   @@index([purgeAfter])
@@ -196,6 +202,25 @@ model FindingAnalysis {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   finding       Finding  @relation(fields: [findingId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+}
+
+model AiScanUsage {
+  id                 String   @id @default(cuid())
+  scanId             String   @unique
+  model              String
+  inputTokens        Int      @default(0)
+  outputTokens       Int      @default(0)
+  estimatedCostUsd   Float    @default(0)
+  callCount          Int      @default(0)
+  budgetUsd          Float
+  pagesExplored      Int      @default(0)
+  testsExecuted      Int      @default(0)
+  findingsDiscovered Int      @default(0)
+  currentActivity    String?
+  stoppedReason      String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  scan               Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 }
 
 model Report {

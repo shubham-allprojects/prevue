@@ -287,7 +287,7 @@ describe('Scan retention (e2e)', () => {
       .post('/applications')
       .send({
         name: `Retention ${randomUUID()}`,
-        baseUrl: `https://retention-${randomUUID()}.example`,
+        baseUrl: `https://example.com/retention-${randomUUID()}`,
       })
       .expect(201);
     const id = (created.body as { id: string }).id;

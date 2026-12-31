@@ -46,6 +46,18 @@ describe('normalizeAndValidateTargetUrl', () => {
     );
   });
 
+  it('rejects unresolved hostnames and allows resolvable public hosts', async () => {
+    await expect(
+      normalizeAndValidateTargetUrl('https://this-host-does-not-exist-prevue.invalid/'),
+    ).rejects.toMatchObject({
+      name: 'TargetUrlValidationError',
+      message: 'URL hostname could not be resolved.',
+    });
+    await expect(normalizeAndValidateTargetUrl('https://example.com/docs')).resolves.toBe(
+      'https://example.com/docs',
+    );
+  });
+
   it('blocks loopback subresources when the scan origin is public', async () => {
     const { assertBrowserRequestAllowed } = await import('./target-url.js');
     await expect(
@@ -55,7 +67,7 @@ describe('normalizeAndValidateTargetUrl', () => {
       assertBrowserRequestAllowed('http://169.254.169.254/', 'https://example.com', false),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
-      assertBrowserRequestAllowed('https://cdn.example.com/app.js', 'https://example.com', false),
+      assertBrowserRequestAllowed('https://example.com/app.js', 'https://example.com', false),
     ).resolves.toBeUndefined();
     await expect(
       assertBrowserRequestAllowed('http://127.0.0.1:3100/app.js', 'http://127.0.0.1:3100', false),

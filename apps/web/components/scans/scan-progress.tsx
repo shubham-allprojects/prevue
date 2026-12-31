@@ -22,10 +22,17 @@ export function ScanProgress({
   status,
   currentStage,
   progressPercent,
+  aiUsage,
 }: {
   status: string;
   currentStage: string | null;
   progressPercent: number;
+  aiUsage?: {
+    pagesExplored: number;
+    testsExecuted: number;
+    findingsDiscovered: number;
+    currentActivity: string | null;
+  } | null;
 }) {
   const rawPercent = clampPercent(progressPercent);
   const percent = status === 'completed' ? rawPercent : Math.min(rawPercent, 99);
@@ -68,6 +75,15 @@ export function ScanProgress({
           style={{ width: `${percent}%` }}
         />
       </div>
+      {aiUsage ? (
+        <div className="mt-3 space-y-1 text-xs text-muted-foreground">
+          {aiUsage.currentActivity ? <p>{aiUsage.currentActivity}</p> : null}
+          <p>
+            Pages explored: {aiUsage.pagesExplored} · Tests executed: {aiUsage.testsExecuted} · New
+            findings: {aiUsage.findingsDiscovered}
+          </p>
+        </div>
+      ) : null}
     </article>
   );
 }

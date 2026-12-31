@@ -1,3 +1,4 @@
+import { safeHttpGet } from '../applications/safe-http.js';
 import {
   normalizeAndValidateTargetUrl,
   TargetUrlValidationError,
@@ -36,15 +37,13 @@ export async function safeGet(
   const timeout = setTimeout(() => controller.abort(), limits.requestTimeoutMs);
 
   try {
-    const response = await fetch(normalized, {
-      method: 'GET',
-      redirect: 'manual',
+    const response = await safeHttpGet(normalized, {
       signal: controller.signal,
       headers: { accept: 'application/json, text/plain, */*' },
     });
 
     if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get('location');
+      const location = response.headers.location ?? null;
       if (location === null) {
         throw new Error('Redirect response did not include a location.');
       }
@@ -55,8 +54,8 @@ export async function safeGet(
       return safeGet(redirected, allowedOrigins, limits, redirectCount + 1);
     }
 
-    const contentType = response.headers.get('content-type');
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const contentType = response.headers['content-type'] ?? null;
+    const buffer = response.body;
     const truncated = buffer.byteLength > limits.maxResponseBytes;
     const body = buffer.subarray(0, limits.maxResponseBytes).toString('utf8');
 

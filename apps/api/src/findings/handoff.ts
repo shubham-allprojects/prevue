@@ -82,12 +82,16 @@ export function buildFindingHandoff(input: {
   classification: string;
   rootCause: string | null;
   evidenceNotes: string[];
+  assumptions?: string[];
   reproductionSteps: string[];
   evidence: EvidencePayload[];
   discoveredUrl?: string | null;
 }): FindingHandoff {
   const { checkId, target } = splitFingerprint(input.fingerprint);
   const affectedUrl = affectedUrlFrom(target, input.evidence, input.discoveredUrl ?? null);
+  if (checkId.startsWith('ai.')) {
+    return aiFindingHandoff(input, affectedUrl);
+  }
   const actualBehavior = actualBehaviorFrom(checkId, target, input.classification, input.evidence);
   const expectedBehavior = expectedBehaviorFor(checkId, input.classification);
   const probableRootCause =
@@ -111,6 +115,51 @@ export function buildFindingHandoff(input: {
       evidence: input.evidence,
     }),
   };
+}
+
+function aiFindingHandoff(
+  input: {
+    title: string;
+    classification: string;
+    rootCause: string | null;
+    evidenceNotes: string[];
+    assumptions?: string[];
+    reproductionSteps: string[];
+  },
+  affectedUrl: string | null,
+): FindingHandoff {
+  const stored = [...(input.assumptions ?? []), ...input.evidenceNotes];
+  const expectedBehavior =
+    prefixedValue(stored, 'expected:') ??
+    'The application should complete the explored workflow without the observed failure.';
+  const actualBehavior =
+    prefixedValue(stored, 'actual:') ??
+    input.rootCause ??
+    input.evidenceNotes[0] ??
+    'The exploratory scan recorded unexpected application behaviour.';
+  const suggestedFix = prefixedValue(stored, 'fix:');
+  return {
+    description:
+      input.classification === 'potential_issue'
+        ? `${input.title} This needs manual verification. Recorded fact: ${actualBehavior}`
+        : `${input.title} Recorded fact: ${actualBehavior}`,
+    affectedUrl,
+    expectedBehavior,
+    actualBehavior,
+    probableRootCause: input.rootCause ?? actualBehavior,
+    suggestedFix: suggestedFix ? `Suggestion: ${suggestedFix.replace(/^Suggestion:\s*/i, '')}` : null,
+    reproductionSteps:
+      input.reproductionSteps.length > 0
+        ? input.reproductionSteps
+        : affectedUrl
+          ? [`Open ${affectedUrl}`, 'Repeat the recorded exploratory steps.']
+          : ['Repeat the recorded exploratory steps.'],
+  };
+}
+
+function prefixedValue(values: string[], prefix: string): string | null {
+  const match = values.find((value) => value.toLowerCase().startsWith(prefix));
+  return match ? match.slice(prefix.length).trim() : null;
 }
 
 function descriptionFrom(

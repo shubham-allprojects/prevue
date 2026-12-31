@@ -30,6 +30,7 @@ export function scanStageLabel(stage: string | null, status: string): string {
   if (status === 'queued' || stage === 'queued') return 'Waiting to start';
   if (!stage) return scanStatusLabel(status);
   if (stage === 'cross_layer') return 'Checking workflows';
+  if (stage === 'ai_explore') return 'AI exploratory testing';
   if (stage === 'completed' || stage === 'failed' || stage === 'cancelled') {
     return scanStatusLabel(stage);
   }

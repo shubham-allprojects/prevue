@@ -21,6 +21,7 @@ export type ReportFinding = {
   status: string;
   comparison: string | null;
   module: string;
+  source?: string;
   affectedUrl?: string | null;
   expectedBehavior?: string;
   actualBehavior?: string;

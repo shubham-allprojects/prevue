@@ -1,0 +1,45 @@
+import { createServer, type Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import { safeHttpGet } from './safe-http.js';
+
+describe('safeHttpGet', () => {
+  let server: Server;
+  let port: number;
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    port = (server.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  });
+
+  it('connects to legitimate localhost targets', async () => {
+    const controller = new AbortController();
+    const response = await safeHttpGet(`http://127.0.0.1:${port}/health`, {
+      signal: controller.signal,
+      headers: { accept: 'text/plain' },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.toString('utf8')).toBe('ok');
+  });
+
+  it('rejects a public hostname that resolves to a loopback address at connect time', async () => {
+    const controller = new AbortController();
+    await expect(
+      safeHttpGet(`http://localtest.me:${port}/`, {
+        signal: controller.signal,
+        headers: { accept: 'text/plain' },
+      }),
+    ).rejects.toThrow('URL must not target a private or reserved address.');
+  });
+});

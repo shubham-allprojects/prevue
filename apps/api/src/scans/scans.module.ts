@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { AccessibilityTestingModule } from '../accessibility/accessibility.module.js';
 import { ApiTestingModule } from '../api-testing/api-testing.module.js';
+import { AiScanModule } from '../ai-scan/ai-scan.module.js';
 import { ApplicationsModule } from '../applications/applications.module.js';
 import { BrowserTestingModule } from '../browser-testing/browser-testing.module.js';
 import { CrossLayerModule } from '../cross-layer/cross-layer.module.js';
@@ -29,6 +30,7 @@ import { ScansService } from './scans.service.js';
     ReportsModule,
     ScanRetentionModule,
     SecurityTestingModule,
+    AiScanModule,
     forwardRef(() => DiscoveryModule),
   ],
   controllers: [ScansController],

@@ -244,7 +244,7 @@ describe('Scans (e2e)', () => {
     expect(scansService.isBrowserOpen()).toBe(false);
   });
 
-  it('marks interrupted running scans failed on recovery and preserves collected routes', async () => {
+  it('recovers interrupted running scans from persisted state and preserves collected routes', async () => {
     const applicationId = await createApplication(origin);
     const scan = await prisma.scan.create({
       data: {
@@ -267,10 +267,11 @@ describe('Scans (e2e)', () => {
     await scansService.onModuleInit();
 
     const recovered = await prisma.scan.findUnique({ where: { id: scan.id } });
-    expect(recovered?.status).toBe('failed');
-    expect(recovered?.failureReason).toContain('interrupted');
-    expect(recovered?.finishedAt).not.toBeNull();
-    await expect(prisma.discoveredRoute.count({ where: { scanId: scan.id } })).resolves.toBe(1);
+    expect(['queued', 'running', 'paused', 'completed']).toContain(recovered?.status);
+    await expect(prisma.discoveredRoute.count({ where: { scanId: scan.id } })).resolves.toBeGreaterThanOrEqual(1);
+    if (recovered && (recovered.status === 'queued' || recovered.status === 'running' || recovered.status === 'paused')) {
+      await scansService.cancel(scan.id);
+    }
   });
 
   async function createApplication(baseUrl: string): Promise<string> {

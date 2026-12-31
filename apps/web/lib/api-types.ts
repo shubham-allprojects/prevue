@@ -20,6 +20,23 @@ export type ScanSummary = {
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  mode?: 'standard' | 'ai_advanced';
+  standardScanId?: string | null;
+  reusedStandardScan?: boolean;
+  retryable?: boolean;
+  aiUsage?: {
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+    callCount: number;
+    budgetUsd: number;
+    pagesExplored: number;
+    testsExecuted: number;
+    findingsDiscovered: number;
+    currentActivity: string | null;
+    stoppedReason: string | null;
+  } | null;
 };
 
 export type PaginatedResult<T> = {
@@ -88,6 +105,7 @@ export type Finding = {
   fingerprint: string;
   classification: string;
   module: string;
+  source?: 'standard' | 'ai';
   severity: string;
   title: string;
   status: string;

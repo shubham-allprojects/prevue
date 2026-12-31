@@ -89,19 +89,20 @@ export class ScanControl {
 
   async checkpoint(scanId: string): Promise<void> {
     this.throwIfCancelled();
-    if (this.scanId !== scanId || !this.pauseRequested) {
+    const boundScanId = this.scanId ?? scanId;
+    if (boundScanId === null || !this.pauseRequested) {
       return;
     }
 
     await this.prisma.scan.updateMany({
-      where: { id: scanId, status: 'running' },
+      where: { id: boundScanId, status: 'running' },
       data: { status: 'paused' },
     });
     this.beginPauseClock();
 
     await new Promise<void>((resolve) => {
       this.waiters.push(resolve);
-      if (this.cancelled || !this.pauseRequested || this.scanId !== scanId) {
+      if (this.cancelled || !this.pauseRequested || this.scanId !== boundScanId) {
         this.flushWaiters();
       }
     });
@@ -110,7 +111,7 @@ export class ScanControl {
     this.throwIfCancelled();
 
     await this.prisma.scan.updateMany({
-      where: { id: scanId, status: 'paused' },
+      where: { id: boundScanId, status: 'paused' },
       data: { status: 'running' },
     });
   }

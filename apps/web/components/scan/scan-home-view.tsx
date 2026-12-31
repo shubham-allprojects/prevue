@@ -4,7 +4,10 @@ import { FormEvent, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SparklesIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
+import { AiScanConfirmDialog } from '@/components/scan/ai-scan-confirm-dialog';
+import { AiUsageLimitDialog, isAiQuotaFailure } from '@/components/scan/ai-usage-limit-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
@@ -67,6 +70,8 @@ export function ScanHomeView() {
   const [urlError, setUrlError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [recyclePage, setRecyclePage] = useState(1);
+  const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const datesReady = useIsClient();
 
   const scansQuery = useQuery({
@@ -92,13 +97,19 @@ export function ScanHomeView() {
   }
 
   const scanMutation = useMutation({
-    mutationFn: async (url: string) => {
+    mutationFn: async ({ url, mode }: { url: string; mode: 'standard' | 'ai_advanced' }) => {
       const application = await findOrCreateApplication(url);
-      return apiSend<ScanDetails>('/scans', 'POST', { applicationId: application.id });
+      return apiSend<ScanDetails>('/scans', 'POST', { applicationId: application.id, mode });
     },
     onSuccess: async (scan) => {
+      setAiConfirmOpen(false);
       await invalidateScanWorkspace(queryClient, scan.id);
       router.push(`/scans/${scan.id}`);
+    },
+    onError: (error) => {
+      if (error instanceof Error && isAiQuotaFailure(error.message)) {
+        setQuotaOpen(true);
+      }
     },
   });
   const restoreMutation = useMutation({
@@ -108,15 +119,29 @@ export function ScanHomeView() {
     },
   });
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function readUrl(): string | null {
     const result = normalizeScanUrl(urlInput);
     if ('error' in result) {
       setUrlError(result.error);
-      return;
+      return null;
     }
     setUrlError(null);
-    scanMutation.mutate(result.url);
+    return result.url;
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const url = readUrl();
+    if (url) {
+      scanMutation.mutate({ url, mode: 'standard' });
+    }
+  }
+
+  function startAiScan() {
+    const url = readUrl();
+    if (url) {
+      setAiConfirmOpen(true);
+    }
   }
 
   const historyPending = scansQuery.isPending;
@@ -169,15 +194,59 @@ export function ScanHomeView() {
               : 'The scan could not be started.'}
           </p>
         ) : null}
-        <Button
-          type="submit"
-          size="lg"
-          className="h-11 w-full sm:w-auto"
-          disabled={scanMutation.isPending}
-        >
-          {scanMutation.isPending ? <Spinner /> : null}
-          {scanMutation.isPending ? 'Starting scan…' : 'Scan Application'}
-        </Button>
+        <div className="grid gap-3 sm:grid-cols-2 sm:items-stretch">
+          <article className="flex h-full flex-col rounded-xl border border-border bg-surface p-4">
+            <div className="flex min-h-6 items-center gap-2">
+              <h2 className="text-sm font-medium">Standard Scan</h2>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Runs Prevue&apos;s existing automated checks without using AI.
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">Does not consume AI credits.</p>
+            <div className="mt-auto pt-4">
+              <Button
+                type="submit"
+                size="lg"
+                className="h-11 w-full"
+                disabled={scanMutation.isPending}
+              >
+                {scanMutation.isPending && !aiConfirmOpen ? <Spinner /> : null}
+                {scanMutation.isPending && !aiConfirmOpen ? 'Starting scan…' : 'Standard Scan'}
+              </Button>
+            </div>
+          </article>
+          <article className="flex h-full flex-col rounded-xl border border-primary/30 bg-surface p-4">
+            <div className="flex min-h-6 items-center gap-2">
+              <SparklesIcon className="size-4 text-primary" />
+              <h2 className="text-sm font-medium">AI Advanced Scan</h2>
+              <Badge variant="outline">AI</Badge>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Includes Standard Scan checks, running them first if needed, then uses AI to look for
+              more issues.
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              OpenAI API usage may incur costs. Usage depends on available credits and configured
+              limits.
+            </p>
+            <div className="mt-auto pt-4">
+              <Button
+                type="button"
+                size="lg"
+                className="h-11 w-full"
+                disabled={scanMutation.isPending}
+                onClick={startAiScan}
+              >
+                {scanMutation.isPending && aiConfirmOpen ? <Spinner /> : null}
+                {scanMutation.isPending && aiConfirmOpen ? 'Starting scan…' : 'AI Advanced Scan'}
+              </Button>
+            </div>
+          </article>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          * AI usage depends on available API credits and configured usage limits. Only the
+          application owner, Shubham Parab, can manage API billing and purchase credits.
+        </p>
       </form>
 
       <section className="space-y-3">
@@ -229,9 +298,12 @@ export function ScanHomeView() {
                           {` · ${problemCountLabel(problemCount)}`}
                         </p>
                       </div>
-                      <Badge variant={scanStatusVariant(scan.status)}>
-                        {scanStatusLabel(scan.status)}
-                      </Badge>
+                      <div className="flex items-center gap-2">
+                        {scan.mode === 'ai_advanced' ? <Badge variant="outline">AI</Badge> : null}
+                        <Badge variant={scanStatusVariant(scan.status)}>
+                          {scanStatusLabel(scan.status)}
+                        </Badge>
+                      </div>
                     </Link>
                   </li>
                 );
@@ -337,6 +409,19 @@ export function ScanHomeView() {
           </article>
         </section>
       ) : null}
+
+      <AiScanConfirmDialog
+        open={aiConfirmOpen}
+        pending={scanMutation.isPending}
+        onOpenChange={setAiConfirmOpen}
+        onConfirm={() => {
+          const url = readUrl();
+          if (url) {
+            scanMutation.mutate({ url, mode: 'ai_advanced' });
+          }
+        }}
+      />
+      <AiUsageLimitDialog open={quotaOpen} onOpenChange={setQuotaOpen} />
     </MainContent>
   );
 }

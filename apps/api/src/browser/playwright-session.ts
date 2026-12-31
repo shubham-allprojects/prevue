@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { assertBrowserRequestAllowed } from '../applications/target-url.js';
+import { startSsrfProxy, type SsrfProxy } from './ssrf-proxy.js';
 
 @Injectable()
 export class PlaywrightSession {
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
+  private proxy: SsrfProxy | null = null;
   private cancelled = false;
   private debuggingPort: number | null = null;
 
@@ -38,9 +40,14 @@ export class PlaywrightSession {
     await this.close();
     const remoteDebuggingPort = options?.remoteDebuggingPort;
     this.debuggingPort = remoteDebuggingPort ?? null;
+    this.proxy = await startSsrfProxy(origin);
     this.browser = await chromium.launch({
       headless: true,
-      args: remoteDebuggingPort === undefined ? [] : [`--remote-debugging-port=${remoteDebuggingPort}`],
+      args: [
+        `--proxy-server=http://127.0.0.1:${this.proxy.port}`,
+        '--proxy-bypass-list=<-loopback>',
+        ...(remoteDebuggingPort === undefined ? [] : [`--remote-debugging-port=${remoteDebuggingPort}`]),
+      ],
     });
     this.context = await this.browser.newContext({
       javaScriptEnabled: true,
@@ -74,13 +81,16 @@ export class PlaywrightSession {
     const page = this.page;
     const context = this.context;
     const browser = this.browser;
+    const proxy = this.proxy;
     this.page = null;
     this.context = null;
     this.browser = null;
+    this.proxy = null;
     this.debuggingPort = null;
 
     await page?.close().catch(() => undefined);
     await context?.close().catch(() => undefined);
     await browser?.close().catch(() => undefined);
+    await proxy?.close().catch(() => undefined);
   }
 }

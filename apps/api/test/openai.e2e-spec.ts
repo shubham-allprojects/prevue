@@ -37,6 +37,7 @@ describe('OpenAI analysis (e2e)', () => {
     if (findings[0] !== undefined) {
       const analysis = await request(app.getHttpServer())
         .post(`/findings/${findings[0].id}/analysis`)
+        .query({ force: '1' })
         .expect(503);
       expect(JSON.stringify(analysis.body)).toContain('OpenAI is not configured');
       expect(JSON.stringify(analysis.body)).not.toContain('sk-');

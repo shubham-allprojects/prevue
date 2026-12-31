@@ -57,6 +57,7 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
   return `<article>
     <h3>${escapeHtml(title)}</h3>
     <p>Severity: ${escapeHtml(finding.severity)}</p>
+    <p>Source: ${escapeHtml(finding.source ?? (finding.module === 'ai' ? 'AI Discovered' : 'Standard Detection'))}</p>
     <p>Affected URL: ${escapeHtml(finding.affectedUrl ?? 'Not recorded.')}</p>
     <p>${escapeHtml(displayText(finding.description ?? finding.title, finding.affectedUrl))}</p>
     <h4>Steps to reproduce</h4>

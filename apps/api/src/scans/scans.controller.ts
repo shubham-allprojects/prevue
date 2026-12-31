@@ -59,4 +59,9 @@ export class ScansController {
   cancel(@Param('id') id: string): Promise<ScanDetails> {
     return this.scansService.cancel(id);
   }
+
+  @Post(':id/retry')
+  retry(@Param('id') id: string): Promise<ScanDetails> {
+    return this.scansService.retry(id);
+  }
 }
