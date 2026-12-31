@@ -11,12 +11,28 @@ export class ApiError extends Error {
 const GET_TIMEOUT_MS = 20_000;
 const SEND_TIMEOUT_MS = 30_000;
 
+type ApiRequestOptions = {
+  signal?: AbortSignal;
+};
+
 function getApiBaseUrl(): string {
   if (typeof window === 'undefined') {
     return process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3101';
   }
 
   return '/backend';
+}
+
+function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!signal) {
+    return timeout;
+  }
+  return AbortSignal.any([timeout, signal]);
+}
+
+function isCallerAbort(error: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) && error instanceof DOMException && error.name === 'AbortError';
 }
 
 async function parseError(response: Response): Promise<string> {
@@ -63,11 +79,11 @@ export function apiUrl(path: string): string {
   return `${getApiBaseUrl()}${path}`;
 }
 
-export async function apiGetBlob(path: string): Promise<Blob> {
+export async function apiGetBlob(path: string, options?: ApiRequestOptions): Promise<Blob> {
   try {
     const response = await fetch(apiUrl(path), {
       cache: 'no-store',
-      signal: AbortSignal.timeout(GET_TIMEOUT_MS),
+      signal: requestSignal(GET_TIMEOUT_MS, options?.signal),
     });
 
     if (!response.ok) {
@@ -76,16 +92,19 @@ export async function apiGetBlob(path: string): Promise<Blob> {
 
     return response.blob();
   } catch (error) {
+    if (isCallerAbort(error, options?.signal)) {
+      throw error;
+    }
     throw networkError(error);
   }
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
+export async function apiGet<T>(path: string, options?: ApiRequestOptions): Promise<T> {
   try {
     const response = await fetch(`${getApiBaseUrl()}${path}`, {
       headers: { Accept: 'application/json' },
       cache: 'no-store',
-      signal: AbortSignal.timeout(GET_TIMEOUT_MS),
+      signal: requestSignal(GET_TIMEOUT_MS, options?.signal),
     });
 
     if (!response.ok) {
@@ -94,6 +113,9 @@ export async function apiGet<T>(path: string): Promise<T> {
 
     return readJson<T>(response);
   } catch (error) {
+    if (isCallerAbort(error, options?.signal)) {
+      throw error;
+    }
     throw networkError(error);
   }
 }

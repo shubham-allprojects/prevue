@@ -1,4 +1,11 @@
-import { isFreshCompletedStandardScan, readStandardScanFreshnessMs } from './scan-orchestration.js';
+import {
+  completedPagesFor,
+  isFreshCompletedStandardScan,
+  readCheckpoint,
+  readStandardScanFreshnessMs,
+  withCompletedPage,
+  writeCheckpoint,
+} from './scan-orchestration.js';
 import { classifyRetryableFailure, retryDelayMs, withBoundedRetry } from './scan-retry.js';
 
 describe('Standard Scan reuse policy', () => {
@@ -26,6 +33,17 @@ describe('Standard Scan reuse policy', () => {
     ).toBe(false);
   });
 
+  it('keeps completed page checkpoints for scenario-level recovery', () => {
+    const snapshot = writeCheckpoint(JSON.stringify({ mode: 'standard' }), {
+      completedPages: withCompletedPage('{}', 'browser', 'https://example.com/'),
+      discoveryLinks: { 'https://example.com/': ['https://example.com/about'] },
+    });
+    expect(completedPagesFor(snapshot, 'browser')).toEqual(['https://example.com/']);
+    expect(readCheckpoint(snapshot).discoveryLinks['https://example.com/']).toEqual([
+      'https://example.com/about',
+    ]);
+  });
+
   it('rejects stale completed Standard Scans', () => {
     expect(
       isFreshCompletedStandardScan({
@@ -42,10 +60,21 @@ describe('transient retry classification', () => {
     expect(classifyRetryableFailure({ status: 503, message: 'unavailable' }).retryable).toBe(true);
     expect(classifyRetryableFailure({ status: 429, code: 'insufficient_quota' }).retryable).toBe(false);
     expect(classifyRetryableFailure({ status: 401, message: 'invalid_api_key' }).retryable).toBe(false);
+    expect(classifyRetryableFailure({ message: 'page.goto: net::ERR_CONNECTION_REFUSED' }).retryable).toBe(
+      true,
+    );
+    expect(classifyRetryableFailure({ message: 'page.goto: net::ERR_FAILED' }).retryable).toBe(true);
+    expect(classifyRetryableFailure({ message: 'billing_hard_limit' }).retryable).toBe(false);
   });
 
   it('honours Retry-After when present', () => {
     expect(retryDelayMs(0, 2000)).toBe(2000);
+    expect(retryDelayMs(0, null)).toBeGreaterThanOrEqual(1000);
+    expect(retryDelayMs(0, null)).toBeLessThan(1250);
+    expect(retryDelayMs(1, null)).toBeGreaterThanOrEqual(2000);
+    expect(retryDelayMs(1, null)).toBeLessThan(2250);
+    expect(retryDelayMs(2, null)).toBeGreaterThanOrEqual(4000);
+    expect(retryDelayMs(2, null)).toBeLessThan(4250);
   });
 
   it('retries transient failures with a bound and does not retry quota failures', async () => {

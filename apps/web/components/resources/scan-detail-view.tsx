@@ -1,29 +1,40 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
-import { AiScanConfirmDialog } from '@/components/scan/ai-scan-confirm-dialog';
-import { AiUsageLimitDialog, isAiQuotaFailure } from '@/components/scan/ai-usage-limit-dialog';
+import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
+import { FindingReviewPanel } from '@/components/findings/finding-review-panel';
+import { ScanDetailBodySkeleton } from '@/components/loading/scan-detail-skeleton';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
 import { ScanProgress } from '@/components/scans/scan-progress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/error-state';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { ApiError, apiGet, apiSend } from '@/lib/api';
 import type { Finding, ScanDetails, ScanSummary } from '@/lib/api-types';
 import { displayScanUrl } from '@/lib/finding-display';
+import {
+  closeFindingQuery,
+  getFindingQuery,
+  openFindingQuery,
+  subscribeFindingQuery,
+} from '@/lib/finding-query';
 import { formatDateTime, isTerminalScan } from '@/lib/format';
-import { invalidateScanWorkspace } from '@/lib/query-keys';
+import { isAiQuotaFailure } from '@/lib/ai-quota';
+import { findingQueryKey, invalidateScanWorkspace, scanStatusQueryKey } from '@/lib/query-keys';
 import { downloadReportFile } from '@/lib/reports';
+import {
+  prefetchFinding,
+  prefetchFindingReviewPanel,
+  readCachedScanSummary,
+} from '@/lib/scan-cache';
 import {
   isActiveScan,
   isPausableScan,
@@ -33,25 +44,12 @@ import {
 } from '@/lib/scan-status';
 import { useIsClient } from '@/lib/use-is-client';
 
-const FindingReviewPanel = dynamic(
-  () => import('@/components/findings/finding-review-panel').then((module) => module.FindingReviewPanel),
+const AiScanConfirmDialog = dynamic(
+  () => import('@/components/scan/ai-scan-confirm-dialog').then((module) => module.AiScanConfirmDialog),
 );
-
-function replaceFindingQuery(findingId: string | null) {
-  const url = new URL(window.location.href);
-  if (findingId) {
-    url.searchParams.set('finding', findingId);
-  } else {
-    url.searchParams.delete('finding');
-  }
-
-  const search = url.searchParams.toString();
-  window.history.replaceState(
-    window.history.state,
-    '',
-    search ? `${url.pathname}?${search}` : url.pathname,
-  );
-}
+const AiUsageLimitDialog = dynamic(
+  () => import('@/components/scan/ai-usage-limit-dialog').then((module) => module.AiUsageLimitDialog),
+);
 
 function pauseUnsupportedMessage(error: unknown, action: 'pause' | 'resume'): string {
   if (error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501)) {
@@ -62,37 +60,59 @@ function pauseUnsupportedMessage(error: unknown, action: 'pause' | 'resume'): st
   return error instanceof Error ? error.message : 'The API request failed.';
 }
 
-export function ScanDetailView({ scanId }: { scanId: string }) {
+export function ScanDetailView({
+  scanId,
+  initialFindingId = null,
+}: {
+  scanId: string;
+  initialFindingId?: string | null;
+}) {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [reportPending, setReportPending] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [quotaDismissed, setQuotaDismissed] = useState(false);
-  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(
-    () => searchParams.get('finding'),
-  );
-  const [findingPanelMounted, setFindingPanelMounted] = useState(selectedFindingId !== null);
   const datesReady = useIsClient();
+  const searchParams = useSearchParams();
+  const findingIdFromSearch = searchParams.get('finding');
+  const findingIdFromUrl = useSyncExternalStore(
+    subscribeFindingQuery,
+    getFindingQuery,
+    () => findingIdFromSearch,
+  );
+  const selectedFindingId = findingIdFromUrl ?? initialFindingId;
+  const [findingPanelMounted, setFindingPanelMounted] = useState(false);
 
-  const scanQuery = useQuery({
-    queryKey: ['scan', scanId],
-    queryFn: () => apiGet<ScanSummary>(`/scans/${scanId}?view=status`),
-    refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
+  if (selectedFindingId && !findingPanelMounted) {
+    setFindingPanelMounted(true);
+  }
+
+  useLayoutEffect(() => {
+    if (!selectedFindingId) {
+      return;
+    }
+    void prefetchFinding(queryClient, selectedFindingId);
+    void prefetchFindingReviewPanel();
+  }, [queryClient, selectedFindingId]);
+
+  useQuery({
+    queryKey: findingQueryKey(selectedFindingId ?? ''),
+    queryFn: ({ signal }) => apiGet<Finding>(`/findings/${selectedFindingId}`, { signal }),
+    enabled: Boolean(selectedFindingId),
   });
 
-  const findingsQuery = useQuery({
-    queryKey: ['findings', { scanId }],
-    queryFn: () => apiGet<Finding[]>(`/findings?scanId=${scanId}&view=summary`),
-    refetchInterval: () => (isActiveScan(scanQuery.data?.status ?? '') ? 2000 : false),
+  const scanQuery = useQuery({
+    queryKey: scanStatusQueryKey(scanId),
+    queryFn: ({ signal }) => apiGet<ScanSummary>(`/scans/${scanId}?view=status`, { signal }),
+    placeholderData: readCachedScanSummary(queryClient, scanId),
+    refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
   });
 
   const scan = scanQuery.data;
   const quotaDetected =
     isAiQuotaFailure(scan?.aiUsage?.stoppedReason) || isAiQuotaFailure(scan?.aiUsage?.currentActivity);
-  const findings = useMemo(() => findingsQuery.data ?? [], [findingsQuery.data]);
   const active = scan ? isActiveScan(scan.status) : false;
   const paused = scan?.status === 'paused';
   const scanUrl = displayScanUrl(scan?.applicationUrl);
@@ -100,13 +120,17 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
 
   function openFinding(findingId: string) {
     setFindingPanelMounted(true);
-    setSelectedFindingId(findingId);
-    replaceFindingQuery(findingId);
+    openFindingQuery(findingId);
   }
 
   function closeFinding() {
-    setSelectedFindingId(null);
-    replaceFindingQuery(null);
+    if (window.location.pathname.startsWith(`/scans/${scanId}`)) {
+      closeFindingQuery();
+      return;
+    }
+    if (initialFindingId) {
+      router.replace(`/scans/${scanId}`);
+    }
   }
 
   const rerunMutation = useMutation({
@@ -256,19 +280,9 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
 
   return (
     <MainContent className="max-w-4xl">
-      <p>
-        <Link href="/" className="text-sm text-muted-foreground hover:underline">
-          Scan another application
-        </Link>
-      </p>
+      {selectedFindingId === null ? <PageNav items={scanPageNavItems({ scanId })} /> : null}
 
-      {scanQuery.isPending ? (
-        <div className="space-y-3" aria-busy="true">
-          <Skeleton className="h-8 w-64" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-48 w-full rounded-xl" />
-        </div>
-      ) : null}
+      {scanQuery.isPending && !scan ? <ScanDetailBodySkeleton /> : null}
 
       {scanQuery.isError ? (
         <ErrorState
@@ -297,7 +311,7 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
                 {scanDate}
-                {findingsQuery.isSuccess ? ` · ${problemCountLabel(findings.length)}` : ''}
+                {scan.problemCount !== undefined ? ` · ${problemCountLabel(scan.problemCount)}` : ''}
               </p>
             </div>
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
@@ -433,32 +447,33 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
             <h2 className="text-sm font-medium">Problems found</h2>
             <ScanFindingsTab
               scanId={scan.id}
-              findings={findings}
-              isPending={findingsQuery.isPending}
-              isError={findingsQuery.isError}
-              error={findingsQuery.error}
-              onRetry={() => void findingsQuery.refetch()}
+              scanActive={active}
+              problemCount={scan.problemCount ?? 0}
               onOpenFinding={openFinding}
             />
           </section>
         </div>
       ) : null}
 
-      <AiScanConfirmDialog
-        open={aiConfirmOpen}
-        pending={rerunMutation.isPending}
-        onOpenChange={setAiConfirmOpen}
-        onConfirm={() => rerunMutation.mutate()}
-      />
-      <AiUsageLimitDialog
-        open={quotaOpen || (quotaDetected && !quotaDismissed)}
-        onOpenChange={(open) => {
-          setQuotaOpen(open);
-          if (!open) {
-            setQuotaDismissed(true);
-          }
-        }}
-      />
+      {aiConfirmOpen ? (
+        <AiScanConfirmDialog
+          open={aiConfirmOpen}
+          pending={rerunMutation.isPending}
+          onOpenChange={setAiConfirmOpen}
+          onConfirm={() => rerunMutation.mutate()}
+        />
+      ) : null}
+      {quotaOpen || (quotaDetected && !quotaDismissed) ? (
+        <AiUsageLimitDialog
+          open={quotaOpen || (quotaDetected && !quotaDismissed)}
+          onOpenChange={(open) => {
+            setQuotaOpen(open);
+            if (!open) {
+              setQuotaDismissed(true);
+            }
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={cancelOpen}
@@ -478,6 +493,7 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
       {findingPanelMounted || selectedFindingId !== null ? (
         <FindingReviewPanel
           findingId={selectedFindingId}
+          scanId={scanId}
           open={selectedFindingId !== null}
           onOpenChange={(open) => {
             if (!open) {

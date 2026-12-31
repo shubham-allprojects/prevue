@@ -4,8 +4,10 @@ import { storeEvidenceFile } from '../browser/evidence-store.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import { FindingsService } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { persistAiExploration, readAiExplorationCheckpoint } from '../scans/scan-checkpoint-persist.js';
 import { ScanControl } from '../scans/scan-control.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
+import type { AiExplorationCheckpoint } from '../scans/scan-orchestration.js';
 import { isOpenAiConfigured, readAiScanBudgetUsd, readOpenAiModel } from '../openai/openai-config.js';
 import { findMatchingFinding, slugify } from './ai-scan.dedupe.js';
 import { withBoundedRetry } from '../scans/scan-retry.js';
@@ -96,45 +98,80 @@ export class AiScanService {
 
     const consoleErrors: string[] = [];
     const network: AiNetworkEvent[] = [];
-    const visited = new Set<string>();
-    const recorded: AiRecordedAction[] = [];
-    let pagesExplored = 0;
-    let testsExecuted = 0;
-    let findingsDiscovered = 0;
-    let scriptedStep = 0;
-    let lastAction: string | null = null;
+    const restored = await readAiExplorationCheckpoint(this.prisma, scanId);
+    const usageSnapshot = await this.prisma.aiScanUsage.findUnique({ where: { scanId } });
+    const visited = new Set<string>(restored?.visited ?? []);
+    const recorded: AiRecordedAction[] = (restored?.recorded ?? []).map((item) => ({
+      action: item.action as AiRecordedAction['action'],
+      elementId: item.elementId,
+      elementName: item.elementName,
+      url: item.url,
+      valueKind: item.valueKind as AiRecordedAction['valueKind'],
+      value: item.value,
+    }));
+    let pagesExplored = restored?.pagesExplored ?? usageSnapshot?.pagesExplored ?? 0;
+    let testsExecuted = restored?.testsExecuted ?? usageSnapshot?.testsExecuted ?? 0;
+    let findingsDiscovered = usageSnapshot?.findingsDiscovered ?? 0;
+    let scriptedStep = restored?.scriptedStep ?? 0;
+    let lastAction: string | null = restored?.lastAction ?? null;
+    let formProbeCompleted = restored?.formProbeCompleted === true;
 
     try {
       const page = await this.playwright.open(origin);
       this.attachListeners(page, consoleErrors, network);
       await this.goto(page, startUrl);
-      visited.add(page.url());
-      pagesExplored += 1;
+      if (!visited.has(page.url())) {
+        visited.add(page.url());
+        pagesExplored += 1;
+      }
       await this.prisma.aiScanUsage.update({
         where: { scanId },
         data: { pagesExplored },
       });
-
-      const probed = await this.probeInvalidFormSubmission({
-        scanId,
-        startUrl,
-        origin,
-        page,
+      await this.persistExploration(scanId, {
+        formProbeCompleted,
+        visited: [...visited],
         recorded,
-        consoleErrors,
-        network,
-        remainingFindings: limits.maxFindings - findingsDiscovered,
+        testsExecuted,
+        pagesExplored,
+        scriptedStep,
+        lastAction,
+        currentPlan: restored?.currentPlan ?? 'resume_from_start_url',
       });
-      if (probed.tested) {
-        testsExecuted += probed.testsExecuted;
+
+      if (!formProbeCompleted) {
+        const probed = await this.probeInvalidFormSubmission({
+          scanId,
+          startUrl,
+          origin,
+          page,
+          recorded,
+          consoleErrors,
+          network,
+          remainingFindings: limits.maxFindings - findingsDiscovered,
+        });
+        if (probed.tested) {
+          testsExecuted += probed.testsExecuted;
+        }
+        if (probed.findingStored) {
+          findingsDiscovered += 1;
+        }
+        formProbeCompleted = true;
+        await this.prisma.aiScanUsage.update({
+          where: { scanId },
+          data: { testsExecuted, findingsDiscovered },
+        });
+        await this.persistExploration(scanId, {
+          formProbeCompleted,
+          visited: [...visited],
+          recorded,
+          testsExecuted,
+          pagesExplored,
+          scriptedStep,
+          lastAction,
+          currentPlan: 'form_probe_completed',
+        });
       }
-      if (probed.findingStored) {
-        findingsDiscovered += 1;
-      }
-      await this.prisma.aiScanUsage.update({
-        where: { scanId },
-        data: { testsExecuted, findingsDiscovered },
-      });
 
       for (let iteration = 0; iteration < limits.maxAiCalls + limits.maxInteractions; iteration += 1) {
         await this.checkpoint(scanId, startedAt, executionTimeoutMs);
@@ -193,6 +230,16 @@ export class AiScanService {
 
         const action = planned.action;
         await this.setActivity(scanId, action.reason);
+        await this.persistExploration(scanId, {
+          formProbeCompleted,
+          visited: [...visited],
+          recorded,
+          testsExecuted,
+          pagesExplored,
+          scriptedStep,
+          lastAction,
+          currentPlan: `${action.action}:${action.reason}`,
+        });
         if (action.action === 'stop') {
           await this.setActivity(scanId, 'AI exploration finished', usage.stoppedReason);
           break;
@@ -222,6 +269,16 @@ export class AiScanService {
             await this.goto(page, observation.url);
           }
           scriptedStep += 1;
+          await this.persistExploration(scanId, {
+            formProbeCompleted,
+            visited: [...visited],
+            recorded,
+            testsExecuted,
+            pagesExplored,
+            scriptedStep,
+            lastAction,
+            currentPlan: action.reason,
+          });
           continue;
         }
 
@@ -246,6 +303,16 @@ export class AiScanService {
             data: { pagesExplored },
           });
         }
+        await this.persistExploration(scanId, {
+          formProbeCompleted,
+          visited: [...visited],
+          recorded,
+          testsExecuted,
+          pagesExplored,
+          scriptedStep,
+          lastAction,
+          currentPlan: lastAction,
+        });
         await onProgress?.(testsExecuted, limits.maxInteractions);
         await delay(INTERACTION_DELAY_MS);
       }
@@ -746,6 +813,10 @@ export class AiScanService {
     } catch {
       return false;
     }
+  }
+
+  private async persistExploration(scanId: string, exploration: AiExplorationCheckpoint): Promise<void> {
+    await persistAiExploration(this.prisma, scanId, exploration);
   }
 
   private async checkpoint(scanId: string, startedAt: number, timeoutMs: number): Promise<void> {

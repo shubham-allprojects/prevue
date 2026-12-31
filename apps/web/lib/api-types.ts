@@ -53,6 +53,7 @@ export type PaginatedScans = PaginatedResult<ScanSummary> & {
 export type RecycledScanSummary = ScanSummary & {
   deletedAt: string;
   purgeAfter: string;
+  restorable?: boolean;
 };
 
 export type ScanDetails = ScanSummary & {
@@ -96,6 +97,12 @@ export type FindingEvidence = {
   createdAt?: string;
   available?: boolean;
   fileUrl?: string;
+};
+
+export type FindingFilterOptions = {
+  severities: string[];
+  statuses: string[];
+  modules: string[];
 };
 
 export type Finding = {

@@ -65,7 +65,7 @@ import {
 } from './scan-orchestration.js';
 import { classifyRetryableFailure, maxAutomaticRetries, retryDelayMs } from './scan-retry.js';
 import { AiScanError } from '../ai-scan/ai-scan.errors.js';
-import { paginateItems, wantsPagination } from '../common/pagination.js';
+import { resolvePagination, wantsPagination } from '../common/pagination.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
 import type { ListScansDto } from './dto/list-scans.dto.js';
 import { ScanCancelledSignal, ScanControl } from './scan-control.js';
@@ -262,58 +262,61 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
   }
 
   async findAll(query: ListScansDto = {}): Promise<ScanSummary[] | PaginatedScans> {
-    const scans = await this.prisma.scan.findMany({
-      where: {
-        deletedAt: null,
-        ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        targetApplicationId: true,
-        status: true,
-        currentStage: true,
-        progressPercent: true,
-        failureReason: true,
-        startedAt: true,
-        finishedAt: true,
-        createdAt: true,
-        updatedAt: true,
-        configSnapshot: true,
-        standardScanId: true,
-        targetApplication: { select: { baseUrl: true } },
-        _count: { select: { findings: true } },
-        aiUsage: true,
-      },
-    });
-    const items = await Promise.all(
-      scans.map(async (scan) =>
-        this.toSummary(scan, {
-          applicationUrl: scan.targetApplication.baseUrl,
-          problemCount: await this.countProblems(scan.id, scan.configSnapshot),
-          aiUsage: scan.aiUsage,
-        }),
-      ),
-    );
+    const where = {
+      deletedAt: null,
+      ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
+    };
+    const select = {
+      id: true,
+      targetApplicationId: true,
+      status: true,
+      currentStage: true,
+      progressPercent: true,
+      failureReason: true,
+      startedAt: true,
+      finishedAt: true,
+      createdAt: true,
+      updatedAt: true,
+      configSnapshot: true,
+      standardScanId: true,
+      targetApplication: { select: { baseUrl: true } },
+      aiUsage: true,
+    } as const;
+
     if (!wantsPagination(query)) {
-      return items;
+      const scans = await this.prisma.scan.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        select,
+      });
+      return this.toScanSummaries(scans);
     }
-    const paged = paginateItems(items, query);
-    if (Array.isArray(paged)) {
-      return paged;
-    }
+
+    const { page, limit, skip } = resolvePagination(query);
+    const [total, scans, activeScan] = await Promise.all([
+      this.prisma.scan.count({ where }),
+      this.prisma.scan.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+        select,
+      }),
+      this.prisma.scan.findFirst({
+        where: {
+          ...where,
+          status: { in: [...ACTIVE_SCAN_STATUSES] },
+        },
+        select: { id: true },
+      }),
+    ]);
+
     return {
-      ...paged,
-      hasActiveScan: items.some((scan) => isActiveScanStatus(scan.status))
-        ? true
-        : (await this.prisma.scan.findFirst({
-            where: {
-              deletedAt: null,
-              status: { in: [...ACTIVE_SCAN_STATUSES] },
-              ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
-            },
-            select: { id: true },
-          })) !== null,
+      items: await this.toScanSummaries(scans),
+      page,
+      limit,
+      total,
+      hasActiveScan: activeScan !== null,
     };
   }
 
@@ -347,7 +350,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       }
       return this.toSummary(scan, {
         applicationUrl: scan.targetApplication.baseUrl,
-        problemCount: await this.countProblems(scan.id, scan.configSnapshot),
+        problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
         aiUsage: scan.aiUsage,
       });
     }
@@ -992,17 +995,78 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  private async countProblems(scanId: string, configSnapshot: string): Promise<number> {
-    const scan = await this.prisma.scan.findUnique({
-      where: { id: scanId },
-      select: { id: true, standardScanId: true },
-    });
-    const ids = [scanId];
-    const linked = scan?.standardScanId ?? readCheckpoint(configSnapshot).standardScanId;
-    if (linked) {
-      ids.push(linked);
+  private async toScanSummaries(
+    scans: Array<{
+      id: string;
+      targetApplicationId: string;
+      status: string;
+      currentStage: string | null;
+      progressPercent: number;
+      failureReason: string | null;
+      startedAt: Date | null;
+      finishedAt: Date | null;
+      createdAt: Date;
+      updatedAt: Date;
+      configSnapshot: string;
+      standardScanId: string | null;
+      targetApplication: { baseUrl: string };
+      aiUsage: ScanSummary['aiUsage'] extends infer T ? T : never;
+    }>,
+  ): Promise<ScanSummary[]> {
+    const problemCounts = await this.countProblemsForScans(scans);
+    return scans.map((scan) =>
+      this.toSummary(scan, {
+        applicationUrl: scan.targetApplication.baseUrl,
+        problemCount: problemCounts.get(scan.id) ?? 0,
+        aiUsage: scan.aiUsage,
+      }),
+    );
+  }
+
+  private async countProblemsForScans(
+    scans: Array<{ id: string; standardScanId: string | null; configSnapshot: string }>,
+  ): Promise<Map<string, number>> {
+    const idsByScan = new Map<string, string[]>();
+    const allIds = new Set<string>();
+    for (const scan of scans) {
+      const ids = [scan.id];
+      const linked = scan.standardScanId ?? readCheckpoint(scan.configSnapshot).standardScanId;
+      if (linked) {
+        ids.push(linked);
+      }
+      idsByScan.set(scan.id, ids);
+      for (const id of ids) {
+        allIds.add(id);
+      }
     }
-    return this.prisma.finding.count({ where: { scanId: { in: ids } } });
+
+    const grouped =
+      allIds.size === 0
+        ? []
+        : await this.prisma.finding.groupBy({
+            by: ['scanId'],
+            where: { scanId: { in: [...allIds] } },
+            _count: { _all: true },
+          });
+    const countByScanId = new Map(grouped.map((row) => [row.scanId, row._count._all]));
+    const problemCounts = new Map<string, number>();
+    for (const scan of scans) {
+      const ids = idsByScan.get(scan.id) ?? [scan.id];
+      problemCounts.set(
+        scan.id,
+        ids.reduce((total, id) => total + (countByScanId.get(id) ?? 0), 0),
+      );
+    }
+    return problemCounts;
+  }
+
+  private async countProblems(
+    scanId: string,
+    configSnapshot: string,
+    standardScanId: string | null = null,
+  ): Promise<number> {
+    const counts = await this.countProblemsForScans([{ id: scanId, standardScanId, configSnapshot }]);
+    return counts.get(scanId) ?? 0;
   }
 
   private async persistCheckpoint(
@@ -1153,7 +1217,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
 
     await this.scanControl.checkpoint(displayScanId);
     if (!stageCompleted(await snapshot(), 'discovery')) {
-      await this.clearIncompleteStageResults(scanId, 'discovery');
       await this.advanceStage(scanId, 'discovery', scale(5), displayScanId);
       await this.discoveryService.execute(scanId, startUrl, limits, async () => {
         const routeCount = await this.prisma.discoveredRoute.count({ where: { scanId } });
@@ -1168,7 +1231,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!stageCompleted(await snapshot(), 'browser')) {
-      await this.clearIncompleteStageResults(scanId, 'browser');
       await this.advanceStage(scanId, 'browser', scale(50), displayScanId);
       await this.browserTestingService.execute(
         scanId,
@@ -1187,7 +1249,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!stageCompleted(await snapshot(), 'accessibility')) {
-      await this.clearIncompleteStageResults(scanId, 'accessibility');
       await this.advanceStage(scanId, 'accessibility', scale(80), displayScanId);
       await this.accessibilityTestingService.execute(
         scanId,
@@ -1206,7 +1267,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!stageCompleted(await snapshot(), 'performance')) {
-      await this.clearIncompleteStageResults(scanId, 'performance');
       await this.advanceStage(scanId, 'performance', scale(85), displayScanId);
       await this.performanceTestingService.execute(
         scanId,
@@ -1225,7 +1285,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!stageCompleted(await snapshot(), 'api')) {
-      await this.clearIncompleteStageResults(scanId, 'api');
       await this.advanceStage(scanId, 'api', scale(88), displayScanId);
       await this.apiTestingService.execute(
         scanId,
@@ -1246,7 +1305,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!stageCompleted(await snapshot(), 'cross_layer')) {
-      await this.clearIncompleteStageResults(scanId, 'cross_layer');
       await this.advanceStage(scanId, 'cross_layer', scale(90), displayScanId);
       await this.crossLayerService.execute(
         scanId,
@@ -1264,7 +1322,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!stageCompleted(await snapshot(), 'security')) {
-      await this.clearIncompleteStageResults(scanId, 'security');
       await this.advanceStage(scanId, 'security', scale(94), displayScanId);
       await this.securityTestingService.execute(scanId, limits, async (completed, total) => {
         const percent = stageProgress(scale(94), scale(95), completed, total);
@@ -1310,46 +1367,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       );
       await this.markStageComplete(scanId, 'regression');
     }
-  }
-
-  private async clearIncompleteStageResults(scanId: string, stage: string): Promise<void> {
-    const prefixes: Record<string, string[] | null> = {
-      discovery: null,
-      browser: ['browser'],
-      accessibility: ['a11y.'],
-      performance: ['perf.'],
-      api: ['api.'],
-      cross_layer: ['flow.'],
-      security: ['sec.'],
-    };
-    const match = prefixes[stage];
-    if (match === undefined) {
-      return;
-    }
-    if (match === null) {
-      return;
-    }
-    if (stage === 'browser') {
-      await this.prisma.testResult.deleteMany({
-        where: {
-          scanId,
-          NOT: {
-            OR: [
-              { checkId: { startsWith: 'a11y.' } },
-              { checkId: { startsWith: 'perf.' } },
-              { checkId: { startsWith: 'api.' } },
-              { checkId: { startsWith: 'flow.' } },
-              { checkId: { startsWith: 'sec.' } },
-              { checkId: { startsWith: 'ai.' } },
-            ],
-          },
-        },
-      });
-      return;
-    }
-    await this.prisma.testResult.deleteMany({
-      where: { scanId, checkId: { startsWith: match[0] } },
-    });
   }
 
   private readLimits(configSnapshot: string): DiscoveryLimits {

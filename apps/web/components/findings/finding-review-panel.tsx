@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useQuery } from '@tanstack/react-query';
+import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
@@ -13,8 +14,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { FindingDetailSkeleton } from '@/components/loading/finding-detail-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiGet } from '@/lib/api';
+import { findingQueryKey } from '@/lib/query-keys';
 import type { Finding } from '@/lib/api-types';
 import {
   displayFindingText,
@@ -32,17 +35,19 @@ const FindingEvidenceTab = dynamic(
 
 export function FindingReviewPanel({
   findingId,
+  scanId,
   open,
   onOpenChange,
 }: {
   findingId: string | null;
+  scanId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const [showEvidence, setShowEvidence] = useState(true);
   const findingQuery = useQuery({
-    queryKey: ['finding', findingId],
-    queryFn: () => apiGet<Finding>(`/findings/${findingId}`),
+    queryKey: findingQueryKey(findingId ?? ''),
+    queryFn: ({ signal }) => apiGet<Finding>(`/findings/${findingId}`, { signal }),
     enabled: open && Boolean(findingId),
   });
   const finding = findingQuery.data;
@@ -62,6 +67,9 @@ export function FindingReviewPanel({
         side="right"
         className="w-full max-w-full gap-0 overflow-x-hidden overflow-y-auto p-0 sm:max-w-3xl data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
       >
+        <div className="border-b border-border px-4 py-3 pr-12">
+          <PageNav items={scanPageNavItems({ scanId, findingOpen: true })} />
+        </div>
         <SheetHeader className="border-b border-border pr-12">
           <SheetTitle className="pr-2">{title}</SheetTitle>
           <SheetDescription>
@@ -70,13 +78,7 @@ export function FindingReviewPanel({
         </SheetHeader>
 
         <div className="space-y-4 p-4">
-          {findingQuery.isPending ? (
-            <div className="space-y-3" aria-busy="true">
-              <Skeleton className="h-8 w-48" />
-              <Skeleton className="h-32 w-full rounded-xl" />
-              <Skeleton className="h-48 w-full rounded-xl" />
-            </div>
-          ) : null}
+          {findingQuery.isPending && !finding ? <FindingDetailSkeleton /> : null}
 
           {findingQuery.isError ? (
             <ErrorState

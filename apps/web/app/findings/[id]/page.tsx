@@ -1,27 +1,94 @@
-import { notFound, redirect } from 'next/navigation';
+'use client';
+
+import { useEffect, useLayoutEffect } from 'react';
+import { notFound, useParams, useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { FindingRedirectSkeleton } from '@/components/loading/finding-redirect-skeleton';
+import { MainContent } from '@/components/layout/main-content';
+import { PageNav } from '@/components/layout/page-nav';
+import { ScanDetailView } from '@/components/resources/scan-detail-view';
+import { Button } from '@/components/ui/button';
+import { ErrorState } from '@/components/ui/error-state';
 import { ApiError, apiGet } from '@/lib/api';
 import type { Finding } from '@/lib/api-types';
+import { findingScanDetailsHref } from '@/lib/finding-query';
+import { findingQueryKey } from '@/lib/query-keys';
+import {
+  prefetchFinding,
+  prefetchFindingReviewPanel,
+  prefetchScanWorkspace,
+  readCachedFindingScanId,
+} from '@/lib/scan-cache';
 
-export default async function FindingDetailPage({
-  params,
-}: PageProps<'/findings/[id]'>) {
-  const { id } = await params;
-  let scanId: string | null = null;
+export default function FindingDetailPage() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const id = typeof params.id === 'string' ? params.id : '';
+  const cachedScanId = id ? readCachedFindingScanId(queryClient, id) : undefined;
 
-  try {
-    const finding = await apiGet<Finding>(`/findings/${id}`);
-    scanId = finding.scanId;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) {
-      notFound();
+  const findingQuery = useQuery({
+    queryKey: findingQueryKey(id),
+    queryFn: ({ signal }) => apiGet<Finding>(`/findings/${id}`, { signal }),
+    enabled: Boolean(id),
+  });
+  const scanId = findingQuery.data?.scanId ?? cachedScanId;
+
+  useEffect(() => {
+    void prefetchFindingReviewPanel();
+    if (id) {
+      void prefetchFinding(queryClient, id);
     }
-    console.error('Failed to load finding', error);
-    throw error;
-  }
+  }, [id, queryClient]);
 
-  if (!scanId) {
+  useLayoutEffect(() => {
+    if (!id || !scanId || findingQuery.isError) {
+      return;
+    }
+
+    const href = findingScanDetailsHref(
+      scanId,
+      id,
+      typeof window === 'undefined' ? '' : window.location.search,
+    );
+    prefetchScanWorkspace(queryClient, scanId);
+    void prefetchFinding(queryClient, id);
+    void prefetchFindingReviewPanel();
+    router.prefetch(href);
+    router.replace(href);
+  }, [findingQuery.isError, id, queryClient, router, scanId]);
+
+  if (findingQuery.error instanceof ApiError && findingQuery.error.status === 404) {
     notFound();
   }
 
-  redirect(`/scans/${scanId}?finding=${encodeURIComponent(id)}`);
+  if (findingQuery.isError) {
+    return (
+      <MainContent className="max-w-4xl">
+        <PageNav
+          items={[
+            { label: 'Scans', href: '/' },
+            { label: 'Finding details' },
+          ]}
+        />
+        <ErrorState
+          title="Unable to load problem"
+          description={
+            findingQuery.error instanceof Error ? findingQuery.error.message : 'The API request failed.'
+          }
+          action={
+            <Button type="button" variant="outline" onClick={() => void findingQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
+      </MainContent>
+    );
+  }
+
+  if (scanId) {
+    return <ScanDetailView scanId={scanId} initialFindingId={id} />;
+  }
+
+  return <FindingRedirectSkeleton />;
 }

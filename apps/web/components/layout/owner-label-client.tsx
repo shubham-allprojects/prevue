@@ -11,7 +11,7 @@ type OwnerResponse = {
 export function OwnerLabelClient() {
   const query = useQuery({
     queryKey: ['owner'],
-    queryFn: () => apiGet<OwnerResponse>('/owner'),
+    queryFn: ({ signal }) => apiGet<OwnerResponse>('/owner', { signal }),
     staleTime: Infinity,
     retry: 3,
     refetchOnWindowFocus: true,

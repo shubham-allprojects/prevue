@@ -187,6 +187,7 @@ model Finding {
   @@unique([scanId, fingerprint])
   @@index([scanId, severity])
   @@index([scanId, status])
+  @@index([scanId, title])
   @@index([fingerprint])
 }
 

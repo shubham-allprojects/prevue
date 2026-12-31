@@ -14,12 +14,33 @@ export const STANDARD_SCAN_STAGES = [
 
 export type StandardScanStage = (typeof STANDARD_SCAN_STAGES)[number];
 
+export type AiExplorationCheckpoint = {
+  formProbeCompleted: boolean;
+  visited: string[];
+  recorded: Array<{
+    action: string;
+    elementId?: string;
+    elementName?: string;
+    url?: string;
+    valueKind?: string;
+    value?: string;
+  }>;
+  testsExecuted: number;
+  pagesExplored: number;
+  scriptedStep: number;
+  lastAction: string | null;
+  currentPlan: string | null;
+};
+
 export type ScanCheckpoint = {
   completedStages: string[];
   lastCheckpoint: string | null;
   retryCount: number;
   reusedStandardScan: boolean;
   standardScanId: string | null;
+  completedPages: Record<string, string[]>;
+  discoveryLinks: Record<string, string[]>;
+  aiExploration: AiExplorationCheckpoint | null;
 };
 
 const DEFAULT_FRESHNESS_MS = 24 * 60 * 60 * 1000;
@@ -61,6 +82,9 @@ export function readCheckpoint(configSnapshot: string): ScanCheckpoint {
       retryCount: typeof parsed.retryCount === 'number' ? parsed.retryCount : 0,
       reusedStandardScan: parsed.reusedStandardScan === true,
       standardScanId: typeof parsed.standardScanId === 'string' ? parsed.standardScanId : null,
+      completedPages: readCompletedPages(parsed.completedPages),
+      discoveryLinks: readDiscoveryLinks(parsed.discoveryLinks),
+      aiExploration: readAiExploration(parsed.aiExploration),
     };
   } catch {
     return {
@@ -69,8 +93,73 @@ export function readCheckpoint(configSnapshot: string): ScanCheckpoint {
       retryCount: 0,
       reusedStandardScan: false,
       standardScanId: null,
+      completedPages: {},
+      discoveryLinks: {},
+      aiExploration: null,
     };
   }
+}
+
+export function completedPagesFor(configSnapshot: string, stage: string): string[] {
+  return readCheckpoint(configSnapshot).completedPages[stage] ?? [];
+}
+
+export function withCompletedPage(
+  configSnapshot: string,
+  stage: string,
+  url: string,
+): ScanCheckpoint['completedPages'] {
+  const current = readCheckpoint(configSnapshot).completedPages;
+  const pages = current[stage] ?? [];
+  return {
+    ...current,
+    [stage]: pages.includes(url) ? pages : [...pages, url],
+  };
+}
+
+function readCompletedPages(value: unknown): Record<string, string[]> {
+  if (typeof value !== 'object' || value === null) {
+    return {};
+  }
+  const result: Record<string, string[]> = {};
+  for (const [stage, pages] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(pages)) {
+      result[stage] = pages.filter((page): page is string => typeof page === 'string');
+    }
+  }
+  return result;
+}
+
+function readDiscoveryLinks(value: unknown): Record<string, string[]> {
+  if (typeof value !== 'object' || value === null) {
+    return {};
+  }
+  const result: Record<string, string[]> = {};
+  for (const [url, links] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(links)) {
+      result[url] = links.filter((link): link is string => typeof link === 'string');
+    }
+  }
+  return result;
+}
+
+function readAiExploration(value: unknown): AiExplorationCheckpoint | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const parsed = value as Partial<AiExplorationCheckpoint>;
+  return {
+    formProbeCompleted: parsed.formProbeCompleted === true,
+    visited: Array.isArray(parsed.visited)
+      ? parsed.visited.filter((item): item is string => typeof item === 'string')
+      : [],
+    recorded: Array.isArray(parsed.recorded) ? parsed.recorded.filter((item) => typeof item === 'object' && item !== null) : [],
+    testsExecuted: typeof parsed.testsExecuted === 'number' ? parsed.testsExecuted : 0,
+    pagesExplored: typeof parsed.pagesExplored === 'number' ? parsed.pagesExplored : 0,
+    scriptedStep: typeof parsed.scriptedStep === 'number' ? parsed.scriptedStep : 0,
+    lastAction: typeof parsed.lastAction === 'string' ? parsed.lastAction : null,
+    currentPlan: typeof parsed.currentPlan === 'string' ? parsed.currentPlan : null,
+  };
 }
 
 export function writeCheckpoint(configSnapshot: string, patch: Partial<ScanCheckpoint>): string {

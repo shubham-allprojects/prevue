@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { MainContent } from '@/components/layout/main-content';
+import { PageNav } from '@/components/layout/page-nav';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
 
@@ -22,6 +23,12 @@ export default function RouteError({
 
   return (
     <MainContent>
+      <PageNav
+        items={[
+          { label: 'Scans', href: '/' },
+          { label: 'Error' },
+        ]}
+      />
       <ErrorState
         title="Unable to load this page"
         description="Prevue could not load this page. Try again."

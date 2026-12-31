@@ -7,6 +7,7 @@ import {
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import { ScanControl } from '../scans/scan-control.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
+import { shouldRethrowTransientFailure } from '../scans/scan-retry.js';
 import type { DiscoveryLimits } from './discovery-limits.js';
 
 export type DiscoveredElementDraft = {
@@ -66,12 +67,14 @@ export class DiscoveryCrawler {
   async crawl(
     startUrl: string,
     limits: DiscoveryLimits,
-    onRoute: (route: DiscoveredRouteDraft) => Promise<void>,
+    onRoute: (route: DiscoveredRouteDraft, links: string[]) => Promise<void>,
+    resume?: { completedLinks: Record<string, string[]> },
   ): Promise<void> {
     const startedAt = Date.now();
     const origin = new URL(startUrl).origin;
     const visited = new Set<string>();
     const queue: QueueItem[] = [{ url: startUrl, depth: 0, source: 'seed' }];
+    const completedLinks = resume?.completedLinks ?? {};
 
     this.scanControl.throwIfCancelled();
     await this.session.open(origin);
@@ -90,8 +93,14 @@ export class DiscoveryCrawler {
         }
 
         visited.add(next.url);
-        const pageResult = await this.inspectPage(next, origin, limits);
-        await onRoute(pageResult.route);
+        const storedLinks = completedLinks[next.url];
+        const pageResult =
+          storedLinks !== undefined
+            ? { route: null, links: storedLinks }
+            : await this.inspectPage(next, origin, limits);
+        if (pageResult.route !== null) {
+          await onRoute(pageResult.route, pageResult.links);
+        }
 
         if (next.depth >= limits.maxDepth) {
           continue;
@@ -136,7 +145,7 @@ export class DiscoveryCrawler {
       if (this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new DiscoveryCancelledError();
       }
-      if (item.source === 'seed') {
+      if (item.source === 'seed' || shouldRethrowTransientFailure(error)) {
         throw error;
       }
       return {

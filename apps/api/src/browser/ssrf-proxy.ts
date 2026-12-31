@@ -98,7 +98,8 @@ async function forwardHttpRequest(
     });
     upstream.on('error', () => {
       if (!res.headersSent) {
-        res.writeHead(502);
+        res.destroy();
+        return;
       }
       res.end();
     });

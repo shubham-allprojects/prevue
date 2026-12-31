@@ -102,11 +102,11 @@ export function FindingEvidenceTab({
   const previewQuery = useQuery({
     queryKey: ['evidence-file', findingId, selected?.id],
     enabled: selected !== null && selected.available !== false && !isImage,
-    queryFn: async (): Promise<PreviewPayload> => {
+    queryFn: async ({ signal }): Promise<PreviewPayload> => {
       if (selected === null) {
         throw new Error('No evidence item is selected.');
       }
-      const blob = await apiGetBlob(evidenceFilePath(findingId, selected));
+      const blob = await apiGetBlob(evidenceFilePath(findingId, selected), { signal });
       if (selected.contentType === 'application/json' || selected.contentType.startsWith('text/')) {
         const text = await blob.text();
         try {

@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { paginateItems, type PaginatedResult } from '../common/pagination.js';
+import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
 import { getEvidenceDir, isInside } from '../database/storage-paths.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -24,6 +24,7 @@ import type { ScanSummary } from './scans.service.js';
 export type RecycledScanSummary = ScanSummary & {
   deletedAt: Date;
   purgeAfter: Date;
+  restorable: boolean;
 };
 
 @Injectable()
@@ -64,45 +65,85 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
   async listRecycled(
     query: ListScansDto = {},
   ): Promise<RecycledScanSummary[] | PaginatedResult<RecycledScanSummary>> {
-    const scans = await this.prisma.scan.findMany({
-      where: { deletedAt: { not: null } },
-      orderBy: { deletedAt: 'desc' },
-      select: {
-        id: true,
-        targetApplicationId: true,
-        status: true,
-        currentStage: true,
-        progressPercent: true,
-        failureReason: true,
-        startedAt: true,
-        finishedAt: true,
-        createdAt: true,
-        updatedAt: true,
-        deletedAt: true,
-        purgeAfter: true,
-        targetApplication: { select: { baseUrl: true } },
-        _count: { select: { findings: true } },
+    const where = { deletedAt: { not: null }, purgeAfter: { not: null } };
+    const select = {
+      id: true,
+      targetApplicationId: true,
+      status: true,
+      currentStage: true,
+      progressPercent: true,
+      failureReason: true,
+      startedAt: true,
+      finishedAt: true,
+      createdAt: true,
+      updatedAt: true,
+      deletedAt: true,
+      purgeAfter: true,
+      targetApplication: { select: { baseUrl: true } },
+      _count: { select: { findings: true } },
+    } as const;
+
+    const toSummary = (
+      scan: {
+        id: string;
+        targetApplicationId: string;
+        status: string;
+        currentStage: string | null;
+        progressPercent: number;
+        failureReason: string | null;
+        startedAt: Date | null;
+        finishedAt: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+        deletedAt: Date | null;
+        purgeAfter: Date | null;
+        targetApplication: { baseUrl: string };
+        _count: { findings: number };
       },
+    ): RecycledScanSummary => ({
+      id: scan.id,
+      applicationId: scan.targetApplicationId,
+      applicationUrl: scan.targetApplication.baseUrl,
+      problemCount: scan._count.findings,
+      status: scan.status,
+      currentStage: scan.currentStage,
+      progressPercent: scan.progressPercent,
+      failureReason: scan.failureReason,
+      startedAt: scan.startedAt,
+      finishedAt: scan.finishedAt,
+      createdAt: scan.createdAt,
+      updatedAt: scan.updatedAt,
+      deletedAt: scan.deletedAt as Date,
+      purgeAfter: scan.purgeAfter as Date,
+      restorable: (scan.purgeAfter as Date).getTime() > Date.now(),
     });
-    const items = scans
-      .filter((scan) => scan.deletedAt !== null && scan.purgeAfter !== null)
-      .map((scan) => ({
-        id: scan.id,
-        applicationId: scan.targetApplicationId,
-        applicationUrl: scan.targetApplication.baseUrl,
-        problemCount: scan._count.findings,
-        status: scan.status,
-        currentStage: scan.currentStage,
-        progressPercent: scan.progressPercent,
-        failureReason: scan.failureReason,
-        startedAt: scan.startedAt,
-        finishedAt: scan.finishedAt,
-        createdAt: scan.createdAt,
-        updatedAt: scan.updatedAt,
-        deletedAt: scan.deletedAt as Date,
-        purgeAfter: scan.purgeAfter as Date,
-      }));
-    return paginateItems(items, query);
+
+    if (!wantsPagination(query)) {
+      const scans = await this.prisma.scan.findMany({
+        where,
+        orderBy: { deletedAt: 'desc' },
+        select,
+      });
+      return scans.map(toSummary);
+    }
+
+    const { page, limit, skip } = resolvePagination(query);
+    const [total, scans] = await Promise.all([
+      this.prisma.scan.count({ where }),
+      this.prisma.scan.findMany({
+        where,
+        orderBy: { deletedAt: 'desc' },
+        skip,
+        take: limit,
+        select,
+      }),
+    ]);
+    return {
+      items: scans.map(toSummary),
+      page,
+      limit,
+      total,
+    };
   }
 
   async restore(id: string): Promise<ScanSummary> {

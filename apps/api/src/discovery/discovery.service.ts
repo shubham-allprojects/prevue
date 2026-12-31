@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  completedPagesFor,
+  readCheckpoint,
+  withCompletedPage,
+  writeCheckpoint,
+} from '../scans/scan-orchestration.js';
 import { DiscoveryCrawler, type DiscoveredRouteDraft } from './discovery-crawler.js';
 import type { DiscoveryLimits } from './discovery-limits.js';
 
@@ -29,11 +35,45 @@ export class DiscoveryService {
     limits: DiscoveryLimits,
     onRoutePersisted?: () => Promise<void>,
   ): Promise<void> {
-    await this.crawler.crawl(startUrl, limits, async (route) => {
-      await this.persistRoute(scanId, route);
-      if (onRoutePersisted) {
-        await onRoutePersisted();
+    const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
+    const checkpoint = readCheckpoint(scan?.configSnapshot ?? '');
+    const completed = new Set(completedPagesFor(scan?.configSnapshot ?? '', 'discovery'));
+    const completedLinks: Record<string, string[]> = {};
+    for (const url of completed) {
+      if (checkpoint.discoveryLinks[url]) {
+        completedLinks[url] = checkpoint.discoveryLinks[url];
       }
+    }
+
+    await this.crawler.crawl(
+      startUrl,
+      limits,
+      async (route, links) => {
+        await this.persistRoute(scanId, route);
+        await this.persistDiscoveryCheckpoint(scanId, route.url, links);
+        if (onRoutePersisted) {
+          await onRoutePersisted();
+        }
+      },
+      { completedLinks },
+    );
+  }
+
+  private async persistDiscoveryCheckpoint(scanId: string, url: string, links: string[]): Promise<void> {
+    const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
+    if (scan === null) {
+      return;
+    }
+    const checkpoint = readCheckpoint(scan.configSnapshot);
+    await this.prisma.scan.update({
+      where: { id: scanId },
+      data: {
+        configSnapshot: writeCheckpoint(scan.configSnapshot, {
+          completedPages: withCompletedPage(scan.configSnapshot, 'discovery', url),
+          discoveryLinks: { ...checkpoint.discoveryLinks, [url]: links },
+          lastCheckpoint: `discovery:${url}`,
+        }),
+      },
     });
   }
 

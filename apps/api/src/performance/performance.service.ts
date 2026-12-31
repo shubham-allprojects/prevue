@@ -7,7 +7,9 @@ import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { persistCompletedPage, readCompletedPageSet } from '../scans/scan-checkpoint-persist.js';
 import { ScanControl } from '../scans/scan-control.js';
+import { shouldRethrowTransientFailure } from '../scans/scan-retry.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
 import { runLighthouseAudit } from './lighthouse-runner.js';
 import { PerformanceCancelledError, PerformanceTimeoutError } from './performance.errors.js';
@@ -57,9 +59,18 @@ export class PerformanceTestingService {
       let completed = 0;
 
       try {
+        const completedUrls = await readCompletedPageSet(this.prisma, scanId, 'performance');
         for (const route of routes) {
           this.assertActive(startedAt, limits.executionTimeoutMs);
+          if (completedUrls.has(route.url)) {
+            completed += 1;
+            if (onProgress) {
+              await onProgress(completed, total);
+            }
+            continue;
+          }
           await this.auditRoute(scanId, page, route.url, origin, limits, port);
+          await persistCompletedPage(this.prisma, scanId, 'performance', route.url);
           completed += 1;
           if (onProgress) {
             await onProgress(completed, total);
@@ -124,10 +135,10 @@ export class PerformanceTestingService {
       if (this.cancelled || this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new PerformanceCancelledError();
       }
-      await this.recordResult(scanId, 'perf.audit', routeUrl, 'error');
-      if (error instanceof Error && error.message.toLowerCase().includes('timeout')) {
+      if (shouldRethrowTransientFailure(error)) {
         throw error;
       }
+      await this.recordResult(scanId, 'perf.audit', routeUrl, 'error');
     }
   }
 

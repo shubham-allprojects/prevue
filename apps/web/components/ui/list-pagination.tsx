@@ -26,6 +26,7 @@ export function ListPagination({
   rangeEnd,
   total,
   noun,
+  summary,
   onPageChange,
 }: {
   page: number;
@@ -34,6 +35,7 @@ export function ListPagination({
   rangeEnd: number;
   total: number;
   noun: string;
+  summary?: string;
   onPageChange: (page: number) => void;
 }) {
   if (total === 0) {
@@ -46,7 +48,7 @@ export function ListPagination({
   return (
     <div className="flex flex-col gap-3 border-t border-border px-4 py-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
       <p>
-        Showing {rangeStart}-{rangeEnd} of {total} {noun}
+        {summary ?? `Showing ${rangeStart}-${rangeEnd} of ${total} ${noun}`}
       </p>
       <div className="flex items-center justify-between gap-2 sm:justify-end">
         <Button

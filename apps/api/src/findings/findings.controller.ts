@@ -1,20 +1,30 @@
 import { Body, Controller, Get, Param, Patch, Query, StreamableFile } from '@nestjs/common';
 import { createReadStream } from 'node:fs';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
+import { FindingFilterOptionsDto } from './dto/finding-filter-options.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
 import { UpdateFindingDto } from './dto/update-finding.dto.js';
-import { paginateItems, type PaginatedResult } from '../common/pagination.js';
-import { FindingsService, type FindingResponse } from './findings.service.js';
+import type { PaginatedResult } from '../common/pagination.js';
+import {
+  FindingsService,
+  type FindingFilterOptions,
+  type FindingResponse,
+} from './findings.service.js';
 
 @Controller('findings')
 export class FindingsController {
   constructor(private readonly findingsService: FindingsService) {}
 
   @Get()
-  async findAll(
+  findAll(
     @Query() query: ListFindingsDto,
   ): Promise<FindingResponse[] | PaginatedResult<FindingResponse>> {
-    return paginateItems(await this.findingsService.findAll(query), query);
+    return this.findingsService.list(query);
+  }
+
+  @Get('filter-options')
+  filterOptions(@Query() query: FindingFilterOptionsDto): Promise<FindingFilterOptions> {
+    return this.findingsService.filterOptions(query.scanId);
   }
 
   @Get('compare')

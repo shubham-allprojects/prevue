@@ -34,9 +34,24 @@ export function classifyRetryableFailure(error: unknown): RetryableFailure {
     status === 503 ||
     status === 504 ||
     code.includes('timeout') ||
+    code.includes('timed out') ||
     code.includes('econnreset') ||
     code.includes('econnrefused') ||
     code.includes('enotfound') ||
+    code.includes('err_connection_refused') ||
+    code.includes('err_connection_reset') ||
+    code.includes('err_connection_closed') ||
+    code.includes('err_connection_aborted') ||
+    code.includes('err_connection_timed_out') ||
+    code.includes('err_empty_response') ||
+    code.includes('err_timed_out') ||
+    code.includes('err_network') ||
+    code.includes('err_internet_disconnected') ||
+    code.includes('err_failed') ||
+    code.includes('err_proxy_connection_failed') ||
+    code.includes('err_tunnel_connection_failed') ||
+    code.includes('err_socks_connection_failed') ||
+    code.includes('econnaborted') ||
     code.includes('network') ||
     code.includes('openai_network') ||
     code.includes('openai_rate_limit') ||
@@ -45,6 +60,10 @@ export function classifyRetryableFailure(error: unknown): RetryableFailure {
     return { retryable: true, retryAfterMs };
   }
   return { retryable: false, retryAfterMs: null };
+}
+
+export function shouldRethrowTransientFailure(error: unknown): boolean {
+  return classifyRetryableFailure(error).retryable;
 }
 
 export function retryDelayMs(attempt: number, retryAfterMs: number | null): number {

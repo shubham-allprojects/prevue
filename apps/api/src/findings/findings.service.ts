@@ -15,9 +15,18 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ScanControl } from '../scans/scan-control.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
+import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
 import { UpdateFindingDto } from './dto/update-finding.dto.js';
+import {
+  FINDING_MODULE_ORDER,
+  FINDING_SEVERITY_ORDER,
+  FINDING_STATUS_ORDER,
+  findingSearchNeedles,
+  findingSearchWhere,
+  sortKnownValues,
+} from './findings-list-query.js';
 import { FindingsCancelledError, FindingsTimeoutError } from './findings.errors.js';
 import {
   buildReproductionSteps,
@@ -81,6 +90,12 @@ export type FindingResponse = {
   }>;
 };
 
+export type FindingFilterOptions = {
+  severities: string[];
+  statuses: string[];
+  modules: string[];
+};
+
 type FindingReadContext = {
   evidenceByScan: Map<
     string,
@@ -142,35 +157,63 @@ export class FindingsService {
   }
 
   async findAll(query: ListFindingsDto): Promise<FindingResponse[]> {
-    const scanIds = await this.resolveFindingScanIds(query.scanId);
-    const findings = await this.prisma.finding.findMany({
-      where: {
-        scanId: scanIds === null ? query.scanId : { in: scanIds },
-        classification: query.classification,
-        severity: query.severity as FindingSeverity | undefined,
-        status: query.status as FindingStatus | undefined,
-        module: query.module as FindingModule | undefined,
-        comparison: query.comparison as FindingComparison | undefined,
-        scan: {
-          ...(scanIds === null && !query.scanId ? { deletedAt: null } : {}),
-          ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
-        },
-      },
-      include: {
-        scan: true,
-        ...(query.view === 'summary' ? {} : { evidence: { orderBy: { createdAt: 'asc' as const } } }),
-      },
-      orderBy: this.sortOrder(query),
-    });
-    if (query.view === 'summary') {
-      return this.toSummaryResponses(
-        findings.map((finding) => ({
-          ...finding,
-          evidence: [],
-        })),
-      );
+    const findings = await this.loadFindingRows(query);
+    return this.toFindingListResponses(query, findings);
+  }
+
+  async list(
+    query: ListFindingsDto,
+  ): Promise<FindingResponse[] | PaginatedResult<FindingResponse>> {
+    if (!wantsPagination(query)) {
+      return this.findAll(query);
     }
-    return this.toResponses(findings);
+
+    const where = await this.buildFindingListWhere(query);
+    const { page, limit, skip } = resolvePagination(query);
+    const [total, findings] = await Promise.all([
+      this.prisma.finding.count({ where }),
+      this.loadFindingRows(query, { skip, take: limit, where }),
+    ]);
+
+    return {
+      items: await this.toFindingListResponses(query, findings),
+      page,
+      limit,
+      total,
+    };
+  }
+
+  async filterOptions(scanId: string): Promise<FindingFilterOptions> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      select: { id: true, deletedAt: true },
+    });
+    if (scan === null || scan.deletedAt !== null) {
+      throw new NotFoundException(`Scan ${scanId} was not found.`);
+    }
+
+    const scanIds = (await this.resolveFindingScanIds(scanId)) ?? [scanId];
+    const where = { scanId: { in: scanIds } };
+    const [severities, statuses, modules] = await Promise.all([
+      this.prisma.finding.groupBy({ by: ['severity'], where }),
+      this.prisma.finding.groupBy({ by: ['status'], where }),
+      this.prisma.finding.groupBy({ by: ['module'], where }),
+    ]);
+
+    return {
+      severities: sortKnownValues(
+        severities.map((row) => row.severity),
+        FINDING_SEVERITY_ORDER,
+      ),
+      statuses: sortKnownValues(
+        statuses.map((row) => row.status),
+        FINDING_STATUS_ORDER,
+      ),
+      modules: sortKnownValues(
+        modules.map((row) => row.module),
+        FINDING_MODULE_ORDER,
+      ),
+    };
   }
 
   async findOne(id: string): Promise<FindingResponse> {
@@ -912,6 +955,75 @@ export class FindingsService {
         fileUrl: `/findings/${finding.id}/evidence/${item.id}/file`,
       })),
     };
+  }
+
+  private async loadFindingRows(
+    query: ListFindingsDto,
+    pagination?: { skip: number; take: number; where: Prisma.FindingWhereInput },
+  ) {
+    const where = pagination?.where ?? (await this.buildFindingListWhere(query));
+    return this.prisma.finding.findMany({
+      where,
+      include: {
+        scan: true,
+        ...(query.view === 'summary' ? {} : { evidence: { orderBy: { createdAt: 'asc' as const } } }),
+      },
+      orderBy: this.sortOrder(query),
+      ...(pagination ? { skip: pagination.skip, take: pagination.take } : {}),
+    });
+  }
+
+  private async toFindingListResponses(
+    query: ListFindingsDto,
+    findings: Array<Parameters<FindingsService['toResponse']>[0]>,
+  ): Promise<FindingResponse[]> {
+    if (query.view === 'summary') {
+      return this.toSummaryResponses(
+        findings.map((finding) => ({
+          ...finding,
+          evidence: [],
+        })),
+      );
+    }
+    return this.toResponses(findings);
+  }
+
+  private async buildFindingListWhere(query: ListFindingsDto): Promise<Prisma.FindingWhereInput> {
+    const scanIds = await this.resolveFindingScanIds(query.scanId);
+    const needles = findingSearchNeedles(query.q ?? '');
+    const matchingElementIds =
+      needles.length === 0 ? [] : await this.findElementIdsMatchingSearch(scanIds, needles);
+    const searchWhere = findingSearchWhere(needles, matchingElementIds);
+
+    return {
+      scanId: scanIds === null ? query.scanId : { in: scanIds },
+      classification: query.classification,
+      severity: query.severity as FindingSeverity | undefined,
+      status: query.status as FindingStatus | undefined,
+      module: query.module as FindingModule | undefined,
+      comparison: query.comparison as FindingComparison | undefined,
+      scan: {
+        ...(scanIds === null && !query.scanId ? { deletedAt: null } : {}),
+        ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
+      },
+      ...(searchWhere ?? {}),
+    };
+  }
+
+  private async findElementIdsMatchingSearch(
+    scanIds: string[] | null,
+    needles: string[],
+  ): Promise<string[]> {
+    const elements = await this.prisma.discoveredElement.findMany({
+      where: {
+        ...(scanIds === null ? {} : { scanId: { in: scanIds } }),
+        route: {
+          OR: needles.map((needle) => ({ url: { contains: needle } })),
+        },
+      },
+      select: { id: true },
+    });
+    return elements.map((element) => element.id);
   }
 
   private async resolveFindingScanIds(scanId: string | undefined): Promise<string[] | null> {

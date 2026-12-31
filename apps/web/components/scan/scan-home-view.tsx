@@ -1,34 +1,40 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SparklesIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
-import { AiScanConfirmDialog } from '@/components/scan/ai-scan-confirm-dialog';
-import { AiUsageLimitDialog, isAiQuotaFailure } from '@/components/scan/ai-usage-limit-dialog';
+import { ScanHistoryListSkeleton } from '@/components/loading/scan-home-skeleton';
+import { isAiQuotaFailure } from '@/lib/ai-quota';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
 import { Input } from '@/components/ui/input';
 import { ListPagination } from '@/components/ui/list-pagination';
-import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { apiGet, apiSend } from '@/lib/api';
 import type {
   Application,
-  PaginatedResult,
   PaginatedScans,
-  RecycledScanSummary,
   ScanDetails,
-  ScanSummary,
 } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
-import { invalidateScanWorkspace } from '@/lib/query-keys';
+import { readPageParam, rememberScansListHref, scansListHref } from '@/lib/navigation-context';
+import { invalidateScanWorkspace, scansListQueryKey } from '@/lib/query-keys';
+import { prefetchScanWorkspace } from '@/lib/scan-cache';
 import { applicationNameFromUrl, normalizeScanUrl, urlsMatch } from '@/lib/scan-url';
 import { problemCountLabel, scanStatusLabel, scanStatusVariant } from '@/lib/scan-status';
 import { useIsClient } from '@/lib/use-is-client';
+
+const AiScanConfirmDialog = dynamic(
+  () => import('@/components/scan/ai-scan-confirm-dialog').then((module) => module.AiScanConfirmDialog),
+);
+const AiUsageLimitDialog = dynamic(
+  () => import('@/components/scan/ai-usage-limit-dialog').then((module) => module.AiUsageLimitDialog),
+);
 
 function friendlyScanError(message: string) {
   const cleaned = message.replace(/^baseUrl:\s*/i, '');
@@ -65,35 +71,37 @@ async function findOrCreateApplication(url: string): Promise<Application> {
 
 export function ScanHomeView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [urlInput, setUrlInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
-  const [recyclePage, setRecyclePage] = useState(1);
+  const page = readPageParam(searchParams.get('page'));
   const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const datesReady = useIsClient();
 
   const scansQuery = useQuery({
-    queryKey: ['scans', { page }],
-    queryFn: () => apiGet<PaginatedScans>(`/scans?page=${page}&limit=10`),
+    queryKey: scansListQueryKey(page),
+    queryFn: ({ signal }) => apiGet<PaginatedScans>(`/scans?page=${page}&limit=10`, { signal }),
     placeholderData: keepPreviousData,
     refetchInterval: (current) => (current.state.data?.hasActiveScan ? 2000 : false),
   });
-  const recycleBinQuery = useQuery({
-    queryKey: ['scans', 'recycle-bin', { page: recyclePage }],
-    queryFn: () =>
-      apiGet<PaginatedResult<RecycledScanSummary>>(
-        `/scans/recycle-bin?page=${recyclePage}&limit=10`,
-      ),
-    placeholderData: keepPreviousData,
-  });
-
   const scans = scansQuery.data?.items ?? [];
   const totalScans = scansQuery.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(totalScans / 10));
-  if (scansQuery.isSuccess && page > pageCount) {
-    setPage(pageCount);
+
+  useEffect(() => {
+    rememberScansListHref(scansListHref(page));
+  }, [page]);
+
+  useEffect(() => {
+    if (scansQuery.isSuccess && page > pageCount) {
+      router.replace(scansListHref(pageCount));
+    }
+  }, [page, pageCount, router, scansQuery.isSuccess]);
+
+  function setPage(nextPage: number) {
+    router.push(scansListHref(nextPage));
   }
 
   const scanMutation = useMutation({
@@ -112,13 +120,6 @@ export function ScanHomeView() {
       }
     },
   });
-  const restoreMutation = useMutation({
-    mutationFn: (scanId: string) => apiSend<ScanSummary>(`/scans/${scanId}/restore`, 'POST'),
-    onSuccess: async (scan) => {
-      await invalidateScanWorkspace(queryClient, scan.id);
-    },
-  });
-
   function readUrl(): string | null {
     const result = normalizeScanUrl(urlInput);
     if ('error' in result) {
@@ -144,14 +145,8 @@ export function ScanHomeView() {
     }
   }
 
-  const historyPending = scansQuery.isPending;
+  const historyPending = scansQuery.isPending && !scansQuery.data;
   const historyError = scansQuery.isError;
-  const recycledScans = recycleBinQuery.data?.items ?? [];
-  const recycledTotal = recycleBinQuery.data?.total ?? 0;
-  const recyclePageCount = Math.max(1, Math.ceil(recycledTotal / 10));
-  if (recycleBinQuery.isSuccess && recyclePage > recyclePageCount) {
-    setRecyclePage(recyclePageCount);
-  }
 
   return (
     <MainContent className="max-w-3xl gap-8 py-8">
@@ -251,12 +246,7 @@ export function ScanHomeView() {
 
       <section className="space-y-3">
         <h2 className="text-sm font-medium">Previous scans</h2>
-        {historyPending ? (
-          <div className="space-y-2" aria-busy="true">
-            <Skeleton className="h-16 w-full rounded-xl" />
-            <Skeleton className="h-16 w-full rounded-xl" />
-          </div>
-        ) : null}
+        {historyPending ? <ScanHistoryListSkeleton /> : null}
         {historyError ? (
           <ErrorState
             title="Unable to load previous scans"
@@ -285,6 +275,9 @@ export function ScanHomeView() {
                   <li key={scan.id}>
                     <Link
                       href={`/scans/${scan.id}`}
+                      prefetch
+                      onPointerEnter={() => prefetchScanWorkspace(queryClient, scan.id)}
+                      onFocus={() => prefetchScanWorkspace(queryClient, scan.id)}
                       className="flex flex-col gap-2 px-4 py-3 outline-none hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0">
@@ -322,106 +315,20 @@ export function ScanHomeView() {
         ) : null}
       </section>
 
-      {recycleBinQuery.isPending ? (
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium">Recycle bin</h2>
-          <div className="space-y-2" aria-busy="true" aria-label="Loading recycle bin">
-            <Skeleton className="h-16 w-full rounded-xl" />
-          </div>
-        </section>
-      ) : null}
-
-      {recycleBinQuery.isError ? (
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium">Recycle bin</h2>
-          <ErrorState
-            title="Unable to load recycle bin"
-            description={
-              recycleBinQuery.error instanceof Error
-                ? recycleBinQuery.error.message
-                : 'The API request failed.'
+      {aiConfirmOpen ? (
+        <AiScanConfirmDialog
+          open={aiConfirmOpen}
+          pending={scanMutation.isPending}
+          onOpenChange={setAiConfirmOpen}
+          onConfirm={() => {
+            const url = readUrl();
+            if (url) {
+              scanMutation.mutate({ url, mode: 'ai_advanced' });
             }
-            action={
-              <Button type="button" variant="outline" onClick={() => void recycleBinQuery.refetch()}>
-                Retry
-              </Button>
-            }
-          />
-        </section>
+          }}
+        />
       ) : null}
-
-      {recycleBinQuery.isSuccess && recycledScans.length > 0 ? (
-        <section className="space-y-3">
-          <h2 className="text-sm font-medium">Recycle bin</h2>
-          <p className="text-sm text-muted-foreground">
-            These scans were moved out of history. Restore a scan before it expires to keep its
-            findings, reports, and evidence.
-          </p>
-          {restoreMutation.isError ? (
-            <p className="text-sm text-destructive" role="alert">
-              {restoreMutation.error instanceof Error
-                ? restoreMutation.error.message
-                : 'The scan could not be restored.'}
-            </p>
-          ) : null}
-          <article className="overflow-hidden rounded-xl border border-border bg-surface">
-            <ul className="divide-y divide-border">
-              {recycledScans.map((scan) => {
-                const url = scan.applicationUrl ?? 'Scanned application';
-                return (
-                  <li
-                    key={scan.id}
-                    className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium" title={url}>
-                        {url}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {datesReady ? `Removed ${formatDateTime(scan.deletedAt)}` : '—'}
-                        {datesReady ? ` · Expires ${formatDateTime(scan.purgeAfter)}` : ''}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={restoreMutation.isPending}
-                      onClick={() => restoreMutation.mutate(scan.id)}
-                    >
-                      {restoreMutation.isPending && restoreMutation.variables === scan.id ? (
-                        <Spinner />
-                      ) : null}
-                      Restore
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-            <ListPagination
-              page={recyclePage}
-              pageCount={recyclePageCount}
-              rangeStart={recycledTotal === 0 ? 0 : (recyclePage - 1) * 10 + 1}
-              rangeEnd={(recyclePage - 1) * 10 + recycledScans.length}
-              total={recycledTotal}
-              noun="recycled scans"
-              onPageChange={setRecyclePage}
-            />
-          </article>
-        </section>
-      ) : null}
-
-      <AiScanConfirmDialog
-        open={aiConfirmOpen}
-        pending={scanMutation.isPending}
-        onOpenChange={setAiConfirmOpen}
-        onConfirm={() => {
-          const url = readUrl();
-          if (url) {
-            scanMutation.mutate({ url, mode: 'ai_advanced' });
-          }
-        }}
-      />
-      <AiUsageLimitDialog open={quotaOpen} onOpenChange={setQuotaOpen} />
+      {quotaOpen ? <AiUsageLimitDialog open={quotaOpen} onOpenChange={setQuotaOpen} /> : null}
     </MainContent>
   );
 }

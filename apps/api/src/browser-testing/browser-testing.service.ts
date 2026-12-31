@@ -6,7 +6,9 @@ import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma, type TestOutcome } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { persistCompletedPage, readCompletedPageSet } from '../scans/scan-checkpoint-persist.js';
 import { ScanControl } from '../scans/scan-control.js';
+import { shouldRethrowTransientFailure } from '../scans/scan-retry.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
 import {
   BrowserTestingCancelledError,
@@ -117,9 +119,18 @@ export class BrowserTestingService {
     let completed = 0;
 
     try {
+      const completedUrls = await readCompletedPageSet(this.prisma, scanId, 'browser');
       for (const route of routes) {
         this.assertActive(startedAt, limits.executionTimeoutMs);
+        if (completedUrls.has(route.url)) {
+          completed += 1;
+          if (onProgress) {
+            await onProgress(completed, total);
+          }
+          continue;
+        }
         await this.testRoute(scanId, page, route, elements, origin, limits, startedAt);
+        await persistCompletedPage(this.prisma, scanId, 'browser', route.url);
         completed += 1;
         if (onProgress) {
           await onProgress(completed, total);
@@ -334,15 +345,15 @@ export class BrowserTestingService {
       if (this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new BrowserTestingCancelledError();
       }
+      if (shouldRethrowTransientFailure(error)) {
+        throw error;
+      }
       await this.record(scanId, page, {
         checkId: 'page.unreachable',
         target: route.url,
         outcome: 'fail',
         screenshot: true,
       });
-      if (error instanceof Error && error.message.toLowerCase().includes('timeout')) {
-        throw error;
-      }
     } finally {
       page.off('console', onConsole);
       page.off('pageerror', onPageError);

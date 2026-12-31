@@ -1,8 +1,9 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { Suspense, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import logo from '@/assets/prevue-logo.png';
 import { OwnerLabel } from '@/components/layout/owner-label';
+import { RecycleBinNavLink } from '@/components/layout/recycle-bin-nav-link';
 import { ThemeSwitcher } from '@/components/theme/theme-switcher';
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -18,6 +19,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-[var(--page-padding)] py-3 sm:flex-row sm:items-center sm:justify-between">
           <Link
             href="/"
+            prefetch
             className="flex min-w-0 items-center gap-2 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <Image
@@ -36,11 +38,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           <div className="flex items-center gap-3">
+            <RecycleBinNavLink />
             <ThemeSwitcher />
             <p className="text-xs text-muted-foreground sm:text-sm">
-              <Suspense fallback={<span aria-busy="true" className="inline-block min-w-[8.5rem]" />}>
-                <OwnerLabel />
-              </Suspense>
+              <OwnerLabel />
             </p>
           </div>
         </div>
