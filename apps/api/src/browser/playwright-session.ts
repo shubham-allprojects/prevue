@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
-import { normalizeAndValidateTargetUrl } from '../applications/target-url.js';
+import { assertBrowserRequestAllowed } from '../applications/target-url.js';
 
 @Injectable()
 export class PlaywrightSession {
@@ -48,21 +48,16 @@ export class PlaywrightSession {
     });
     await this.context.route('**/*', async (route) => {
       const request = route.request();
-      if (request.resourceType() === 'document' || request.isNavigationRequest()) {
-        try {
-          const normalized = await normalizeAndValidateTargetUrl(request.url());
-          if (new URL(normalized).origin !== origin) {
-            await route.abort();
-            return;
-          }
-          await route.continue();
-          return;
-        } catch {
-          await route.abort();
-          return;
-        }
+      try {
+        await assertBrowserRequestAllowed(
+          request.url(),
+          origin,
+          request.resourceType() === 'document' || request.isNavigationRequest(),
+        );
+        await route.continue();
+      } catch {
+        await route.abort();
       }
-      await route.continue();
     });
     this.page = await this.context.newPage();
     return this.page;

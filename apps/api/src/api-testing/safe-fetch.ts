@@ -22,10 +22,13 @@ export async function assertAllowedApiUrl(url: string, allowedOrigins: Set<strin
   return normalized;
 }
 
+const MAX_REDIRECTS = 5;
+
 export async function safeGet(
   url: string,
   allowedOrigins: Set<string>,
   limits: ApiLimits,
+  redirectCount = 0,
 ): Promise<SafeFetchResult> {
   const normalized = await assertAllowedApiUrl(url, allowedOrigins);
   const startedAt = Date.now();
@@ -45,8 +48,11 @@ export async function safeGet(
       if (location === null) {
         throw new Error('Redirect response did not include a location.');
       }
+      if (redirectCount >= MAX_REDIRECTS) {
+        throw new Error('API request exceeded the redirect limit.');
+      }
       const redirected = new URL(location, normalized).toString();
-      return safeGet(redirected, allowedOrigins, limits);
+      return safeGet(redirected, allowedOrigins, limits, redirectCount + 1);
     }
 
     const contentType = response.headers.get('content-type');

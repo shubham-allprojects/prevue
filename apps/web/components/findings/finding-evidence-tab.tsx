@@ -85,6 +85,7 @@ export function FindingEvidenceTab({
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [downloadPending, setDownloadPending] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const datesReady = useIsClient();
 
   const resolvedId = evidence.some((item) => item.id === selectedId)
@@ -148,6 +149,7 @@ export function FindingEvidenceTab({
     setDimensions('—');
     setImageFailed(false);
     setImageLoaded(false);
+    setActionError(null);
   }
 
   function selectIndex(index: number) {
@@ -162,6 +164,7 @@ export function FindingEvidenceTab({
       return;
     }
     setDownloadPending(true);
+    setActionError(null);
     try {
       const blob = await apiGetBlob(evidenceFilePath(findingId, selected, true));
       const objectUrl = URL.createObjectURL(blob);
@@ -170,6 +173,10 @@ export function FindingEvidenceTab({
       link.download = fileNameFromPath(selected.relativePath);
       link.click();
       URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'The evidence file could not be downloaded.',
+      );
     } finally {
       setDownloadPending(false);
     }
@@ -180,11 +187,18 @@ export function FindingEvidenceTab({
     if (node === null) {
       return;
     }
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
-      return;
+    setActionError(null);
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      await node.requestFullscreen();
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : 'Fullscreen preview is unavailable in this browser.',
+      );
     }
-    await node.requestFullscreen();
   }
 
   if (evidence.length === 0) {
@@ -307,6 +321,8 @@ export function FindingEvidenceTab({
               <img
                 src={apiUrl(evidenceFilePath(findingId, selected))}
                 alt="Screenshot of the affected page"
+                loading="lazy"
+                decoding="async"
                 className={cn(
                   'max-h-[28rem] max-w-full origin-center transition-opacity duration-200 motion-reduce:transition-none',
                   imageLoaded ? 'opacity-100' : 'pointer-events-none absolute opacity-0',
@@ -395,8 +411,8 @@ export function FindingEvidenceTab({
           <article className="min-w-0 rounded-xl border border-border bg-surface p-4 shadow-xs">
             <h2 className="mb-3 text-sm font-medium">Notes</h2>
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              {notes.map((note) => (
-                <li key={note}>{note.replace(/Screenshot stored at \S+/gi, 'Screenshot saved.')}</li>
+              {notes.map((note, index) => (
+                <li key={`${index}-${note}`}>{note.replace(/Screenshot stored at \S+/gi, 'Screenshot saved.')}</li>
               ))}
             </ul>
           </article>
@@ -429,6 +445,11 @@ export function FindingEvidenceTab({
           {previewStatus === 'missing' ? (
             <p className="mt-3 text-xs text-muted-foreground">
               The original file could not be retrieved from storage.
+            </p>
+          ) : null}
+          {actionError ? (
+            <p className="mt-3 text-xs text-destructive" role="alert">
+              {actionError}
             </p>
           ) : null}
         </article>

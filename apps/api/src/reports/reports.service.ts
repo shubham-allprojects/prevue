@@ -47,7 +47,7 @@ export class ReportsService {
 
   async getReport(scanId: string): Promise<ScanReportResponse> {
     const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (scan === null) {
+    if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
 

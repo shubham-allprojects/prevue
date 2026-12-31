@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
 import { UpdateFindingDto } from './dto/update-finding.dto.js';
+import { paginateItems, type PaginatedResult } from '../common/pagination.js';
 import { FindingsService, type FindingResponse } from './findings.service.js';
 
 @Controller('findings')
@@ -10,8 +11,10 @@ export class FindingsController {
   constructor(private readonly findingsService: FindingsService) {}
 
   @Get()
-  findAll(@Query() query: ListFindingsDto): Promise<FindingResponse[]> {
-    return this.findingsService.findAll(query);
+  async findAll(
+    @Query() query: ListFindingsDto,
+  ): Promise<FindingResponse[] | PaginatedResult<FindingResponse>> {
+    return paginateItems(await this.findingsService.findAll(query), query);
   }
 
   @Get('compare')

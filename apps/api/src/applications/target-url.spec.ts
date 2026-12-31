@@ -38,5 +38,27 @@ describe('normalizeAndValidateTargetUrl', () => {
     await expect(normalizeAndValidateTargetUrl('http://2130706433')).rejects.toBeInstanceOf(
       TargetUrlValidationError,
     );
+    await expect(normalizeAndValidateTargetUrl('http://localtest.me/')).rejects.toBeInstanceOf(
+      TargetUrlValidationError,
+    );
+    await expect(normalizeAndValidateTargetUrl('http://127.0.0.1.nip.io/')).rejects.toBeInstanceOf(
+      TargetUrlValidationError,
+    );
+  });
+
+  it('blocks loopback subresources when the scan origin is public', async () => {
+    const { assertBrowserRequestAllowed } = await import('./target-url.js');
+    await expect(
+      assertBrowserRequestAllowed('http://127.0.0.1:3101/health', 'https://example.com', false),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
+    await expect(
+      assertBrowserRequestAllowed('http://169.254.169.254/', 'https://example.com', false),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
+    await expect(
+      assertBrowserRequestAllowed('https://cdn.example.com/app.js', 'https://example.com', false),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertBrowserRequestAllowed('http://127.0.0.1:3100/app.js', 'http://127.0.0.1:3100', false),
+    ).resolves.toBeUndefined();
   });
 });

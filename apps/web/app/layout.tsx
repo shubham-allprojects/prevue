@@ -3,9 +3,11 @@ import { Suspense } from 'react';
 import './globals.css';
 import { Geist } from 'next/font/google';
 import { AppShell } from '@/components/layout/app-shell';
+import { MainContent } from '@/components/layout/main-content';
 import { QueryProvider } from '@/components/providers/query-provider';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { ThemeScript } from '@/components/theme/theme-script';
+import { LoadingIndicator } from '@/components/ui/loading-indicator';
 import { Toaster } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 
@@ -26,9 +28,17 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         <ThemeProvider>
           <QueryProvider>
             <Toaster>
-              <Suspense fallback={<div className="min-h-svh bg-background" />}>
-                <AppShell>{children}</AppShell>
-              </Suspense>
+              <AppShell>
+                <Suspense
+                  fallback={
+                    <MainContent>
+                      <LoadingIndicator label="Loading" />
+                    </MainContent>
+                  }
+                >
+                  {children}
+                </Suspense>
+              </AppShell>
             </Toaster>
           </QueryProvider>
         </ThemeProvider>

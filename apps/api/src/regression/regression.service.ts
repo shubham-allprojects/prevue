@@ -100,7 +100,7 @@ export class RegressionTestingService {
 
   private async buildSummary(scanId: string, requestedBaselineScanId?: string): Promise<RegressionSummary> {
     const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (scan === null) {
+    if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
     if (scan.status !== 'completed' && scan.currentStage !== 'regression' && scan.currentStage !== 'intelligence') {
@@ -223,7 +223,7 @@ export class RegressionTestingService {
     const baselineScanId = requestedBaselineScanId ?? scan.parentScanId;
     if (baselineScanId) {
       const baseline = await this.prisma.scan.findUnique({ where: { id: baselineScanId } });
-      if (baseline === null) {
+      if (baseline === null || baseline.deletedAt !== null) {
         throw new NotFoundException(`Scan ${baselineScanId} was not found.`);
       }
       if (baseline.targetApplicationId !== scan.targetApplicationId) {
@@ -239,6 +239,7 @@ export class RegressionTestingService {
       where: {
         targetApplicationId: scan.targetApplicationId,
         status: 'completed',
+        deletedAt: null,
         id: { not: scan.id },
         createdAt: { lt: scan.createdAt },
       },

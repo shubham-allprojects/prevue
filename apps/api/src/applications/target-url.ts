@@ -70,6 +70,30 @@ export async function normalizeAndValidateTargetUrl(value: string): Promise<stri
   return normalizeUrl(parsed);
 }
 
+export function isLoopbackHostname(hostname: string): boolean {
+  return isLocalDevelopmentHostname(stripIpv6Brackets(hostname).toLowerCase());
+}
+
+export async function assertBrowserRequestAllowed(
+  requestUrl: string,
+  scanOrigin: string,
+  isNavigation: boolean,
+): Promise<void> {
+  if (!requestUrl.startsWith('http://') && !requestUrl.startsWith('https://')) {
+    return;
+  }
+
+  const normalized = await normalizeAndValidateTargetUrl(requestUrl);
+  const destination = new URL(normalized);
+  const scan = new URL(scanOrigin);
+  if (isLoopbackHostname(destination.hostname) && !isLoopbackHostname(scan.hostname)) {
+    throw new TargetUrlValidationError('URL must not target a private or reserved address.');
+  }
+  if (isNavigation && destination.origin !== scan.origin) {
+    throw new TargetUrlValidationError('URL is outside the registered origin.');
+  }
+}
+
 function normalizeUrl(parsed: URL): string {
   parsed.hash = '';
   if (
@@ -113,12 +137,12 @@ function assertAllowedAddress(address: string): void {
 function isAllowedAddress(address: string): boolean {
   const mappedIpv4 = ipv4FromMappedIpv6(address);
   if (mappedIpv4 !== null) {
-    return isAllowedIpv4(mappedIpv4, true);
+    return isAllowedIpv4(mappedIpv4, false);
   }
 
   const version = isIP(address);
   if (version === 4) {
-    return isAllowedIpv4(address, true);
+    return isAllowedIpv4(address, false);
   }
   if (version === 6) {
     return isAllowedIpv6(address);
@@ -154,7 +178,7 @@ function isAllowedIpv4(address: string, allowLoopback: boolean): boolean {
 function isAllowedIpv6(address: string): boolean {
   const normalized = address.toLowerCase();
   if (normalized === '::1') {
-    return true;
+    return false;
   }
   if (normalized === '::' || normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) {
     return false;
@@ -177,9 +201,6 @@ async function assertResolvedAddressesAllowed(hostname: string): Promise<void> {
   try {
     const records = await withTimeout(lookup(hostname, { all: true, verbatim: true }), DNS_TIMEOUT_MS);
     for (const record of records) {
-      if (isLocalDevelopmentHostname(record.address) || record.address === '::1') {
-        continue;
-      }
       assertAllowedAddress(record.address);
     }
   } catch (error) {

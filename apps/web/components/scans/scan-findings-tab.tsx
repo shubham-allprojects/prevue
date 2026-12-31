@@ -17,22 +17,15 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Finding } from '@/lib/api-types';
-import { displayFindingTitle } from '@/lib/finding-display';
+import {
+  displayFindingTitle,
+  findingSeverityLabel,
+  findingSeverityVariant,
+} from '@/lib/finding-display';
 
 const SEVERITY_FILTERS = ['All Severity', 'Critical', 'High', 'Medium', 'Low', 'Informational'] as const;
 
 type SeverityFilter = (typeof SEVERITY_FILTERS)[number];
-
-function severityLabel(severity: string) {
-  return severity.charAt(0).toUpperCase() + severity.slice(1);
-}
-
-function severityVariant(severity: string) {
-  if (severity === 'critical' || severity === 'high') return 'destructive' as const;
-  if (severity === 'medium') return 'warning' as const;
-  if (severity === 'low') return 'info' as const;
-  return 'secondary' as const;
-}
 
 export function ScanFindingsTab({
   scanId,
@@ -74,7 +67,7 @@ export function ScanFindingsTab({
     return scanFindings.filter((finding) => {
       const title = displayFindingTitle(finding).toLowerCase();
       const url = (finding.affectedUrl ?? '').toLowerCase();
-      const severity = severityLabel(finding.severity);
+      const severity = findingSeverityLabel(finding.severity);
       const matchesSearch = needle.length === 0 || title.includes(needle) || url.includes(needle);
       const matchesSeverity = severityFilter === 'All Severity' || severity === severityFilter;
       return matchesSearch && matchesSeverity;
@@ -180,8 +173,8 @@ export function ScanFindingsTab({
                           </span>
                         ) : null}
                       </span>
-                      <Badge variant={severityVariant(finding.severity)}>
-                        {severityLabel(finding.severity)}
+                      <Badge variant={findingSeverityVariant(finding.severity)}>
+                        {findingSeverityLabel(finding.severity)}
                       </Badge>
                     </button>
                   </li>

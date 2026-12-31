@@ -8,6 +8,9 @@ export class ApiError extends Error {
   }
 }
 
+const GET_TIMEOUT_MS = 20_000;
+const SEND_TIMEOUT_MS = 30_000;
+
 function getApiBaseUrl(): string {
   if (typeof window === 'undefined') {
     return process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3101';
@@ -32,33 +35,67 @@ async function parseError(response: Response): Promise<string> {
   return `Request failed with status ${response.status}.`;
 }
 
+function networkError(error: unknown): ApiError {
+  if (error instanceof ApiError) {
+    return error;
+  }
+  if (
+    error instanceof DOMException &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError')
+  ) {
+    return new ApiError('The API request timed out. Try again.', 408);
+  }
+  if (error instanceof SyntaxError) {
+    return new ApiError('The API returned an invalid response. Try again.', 0);
+  }
+  return new ApiError('Unable to reach Prevue. Check that the API is running and try again.', 0);
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError('The API returned an invalid response. Try again.', response.status);
+  }
+}
+
 export function apiUrl(path: string): string {
   return `${getApiBaseUrl()}${path}`;
 }
 
 export async function apiGetBlob(path: string): Promise<Blob> {
-  const response = await fetch(apiUrl(path), {
-    cache: 'no-store',
-  });
+  try {
+    const response = await fetch(apiUrl(path), {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(GET_TIMEOUT_MS),
+    });
 
-  if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status);
+    if (!response.ok) {
+      throw new ApiError(await parseError(response), response.status);
+    }
+
+    return response.blob();
+  } catch (error) {
+    throw networkError(error);
   }
-
-  return response.blob();
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-  });
+  try {
+    const response = await fetch(`${getApiBaseUrl()}${path}`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(GET_TIMEOUT_MS),
+    });
 
-  if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status);
+    if (!response.ok) {
+      throw new ApiError(await parseError(response), response.status);
+    }
+
+    return readJson<T>(response);
+  } catch (error) {
+    throw networkError(error);
   }
-
-  return (await response.json()) as T;
 }
 
 export async function apiSend<T>(
@@ -66,22 +103,27 @@ export async function apiSend<T>(
   method: 'POST' | 'PATCH',
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    method,
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  try {
+    const response = await fetch(`${getApiBaseUrl()}${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
 
-  if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status);
+    if (!response.ok) {
+      throw new ApiError(await parseError(response), response.status);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    return readJson<T>(response);
+  } catch (error) {
+    throw networkError(error);
   }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return (await response.json()) as T;
 }

@@ -1,0 +1,342 @@
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { paginateItems, type PaginatedResult } from '../common/pagination.js';
+import { getEvidenceDir, isInside } from '../database/storage-paths.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isActiveRetentionStatus,
+  isTerminalRetentionStatus,
+  readRetentionConfig,
+  recyclePurgeAfter,
+  selectScansToRecycle,
+} from './scan-retention.js';
+import type { ListScansDto } from './dto/list-scans.dto.js';
+import type { ScanSummary } from './scans.service.js';
+
+export type RecycledScanSummary = ScanSummary & {
+  deletedAt: Date;
+  purgeAfter: Date;
+};
+
+@Injectable()
+export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ScanRetentionService.name);
+  private cleanupTimer: NodeJS.Timeout | null = null;
+  private cleanupChain: Promise<void> = Promise.resolve();
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  onModuleInit(): void {
+    const config = readRetentionConfig();
+    this.cleanupTimer = setInterval(() => {
+      void this.runCleanup().catch((error: unknown) => {
+        this.logger.error(
+          `Scheduled scan cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      });
+    }, config.cleanupIntervalMs);
+    this.cleanupTimer.unref?.();
+
+    setImmediate(() => {
+      void this.runCleanup().catch((error: unknown) => {
+        this.logger.error(
+          `Startup scan cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      });
+    });
+  }
+
+  onModuleDestroy(): void {
+    if (this.cleanupTimer !== null) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
+  }
+
+  async listRecycled(
+    query: ListScansDto = {},
+  ): Promise<RecycledScanSummary[] | PaginatedResult<RecycledScanSummary>> {
+    const scans = await this.prisma.scan.findMany({
+      where: { deletedAt: { not: null } },
+      orderBy: { deletedAt: 'desc' },
+      select: {
+        id: true,
+        targetApplicationId: true,
+        status: true,
+        currentStage: true,
+        progressPercent: true,
+        failureReason: true,
+        startedAt: true,
+        finishedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        deletedAt: true,
+        purgeAfter: true,
+        targetApplication: { select: { baseUrl: true } },
+        _count: { select: { findings: true } },
+      },
+    });
+    const items = scans
+      .filter((scan) => scan.deletedAt !== null && scan.purgeAfter !== null)
+      .map((scan) => ({
+        id: scan.id,
+        applicationId: scan.targetApplicationId,
+        applicationUrl: scan.targetApplication.baseUrl,
+        problemCount: scan._count.findings,
+        status: scan.status,
+        currentStage: scan.currentStage,
+        progressPercent: scan.progressPercent,
+        failureReason: scan.failureReason,
+        startedAt: scan.startedAt,
+        finishedAt: scan.finishedAt,
+        createdAt: scan.createdAt,
+        updatedAt: scan.updatedAt,
+        deletedAt: scan.deletedAt as Date,
+        purgeAfter: scan.purgeAfter as Date,
+      }));
+    return paginateItems(items, query);
+  }
+
+  async restore(id: string): Promise<ScanSummary> {
+    const scan = await this.prisma.scan.findUnique({ where: { id } });
+    if (scan === null || scan.deletedAt === null) {
+      throw new NotFoundException(`Recycled scan ${id} was not found.`);
+    }
+    if (scan.purgeAfter !== null && scan.purgeAfter.getTime() <= Date.now()) {
+      throw new ConflictException('This recycled scan has expired and can no longer be restored.');
+    }
+
+    const restored = await this.prisma.scan.updateMany({
+      where: {
+        id,
+        deletedAt: { not: null },
+        OR: [{ purgeAfter: null }, { purgeAfter: { gt: new Date() } }],
+      },
+      data: {
+        deletedAt: null,
+        purgeAfter: null,
+      },
+    });
+    if (restored.count === 0) {
+      throw new ConflictException('This recycled scan could not be restored.');
+    }
+
+    const current = await this.prisma.scan.findUnique({ where: { id } });
+    if (current === null) {
+      throw new NotFoundException(`Scan ${id} was not found.`);
+    }
+    return {
+      id: current.id,
+      applicationId: current.targetApplicationId,
+      status: current.status,
+      currentStage: current.currentStage,
+      progressPercent: current.progressPercent,
+      failureReason: current.failureReason,
+      startedAt: current.startedAt,
+      finishedAt: current.finishedAt,
+      createdAt: current.createdAt,
+      updatedAt: current.updatedAt,
+    };
+  }
+
+  async runCleanup(now: Date = new Date()): Promise<void> {
+    const run = this.cleanupChain.then(() => this.executeCleanup(now));
+    this.cleanupChain = run.catch(() => undefined);
+    await run;
+  }
+
+  private async executeCleanup(now: Date): Promise<void> {
+    try {
+      await this.moveOverflowScansToRecycleBin(now);
+      await this.purgeExpiredRecycledScans(now);
+      await this.removeOrphanEvidenceDirectories();
+    } catch (error) {
+      this.logger.error(
+        `Scan cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      throw error;
+    }
+  }
+
+  private async moveOverflowScansToRecycleBin(now: Date): Promise<void> {
+    const config = readRetentionConfig();
+    const visible = await this.prisma.scan.findMany({
+      where: { deletedAt: null },
+      select: { id: true, status: true, createdAt: true, deletedAt: true },
+    });
+    const recycleIds = selectScansToRecycle(visible, config.retainLimit);
+    if (recycleIds.length === 0) {
+      return;
+    }
+
+    const purgeAfter = recyclePurgeAfter(now, config.recycleBinDays);
+    for (const scanId of recycleIds) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const current = await tx.scan.findUnique({ where: { id: scanId } });
+          if (
+            current === null ||
+            current.deletedAt !== null ||
+            isActiveRetentionStatus(current.status) ||
+            !isTerminalRetentionStatus(current.status)
+          ) {
+            return;
+          }
+          await tx.scan.updateMany({
+            where: {
+              id: scanId,
+              deletedAt: null,
+              status: { in: ['completed', 'failed', 'cancelled'] },
+            },
+            data: {
+              deletedAt: now,
+              purgeAfter,
+            },
+          });
+        });
+      } catch (error) {
+        this.logger.error(
+          `Failed to move scan ${scanId} to the recycle bin: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+  }
+
+  private async purgeExpiredRecycledScans(now: Date): Promise<void> {
+    const expired = await this.prisma.scan.findMany({
+      where: {
+        deletedAt: { not: null },
+        purgeAfter: { lte: now },
+        status: { in: ['completed', 'failed', 'cancelled'] },
+      },
+      select: { id: true },
+    });
+
+    for (const scan of expired) {
+      try {
+        await this.permanentlyDeleteScan(scan.id, now);
+      } catch (error) {
+        this.logger.error(
+          `Failed to permanently delete recycled scan ${scan.id}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+  }
+
+  private async permanentlyDeleteScan(scanId: string, now: Date): Promise<void> {
+    const evidence = await this.prisma.evidence.findMany({
+      where: { scanId },
+      select: { relativePath: true },
+    });
+
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.scan.findUnique({ where: { id: scanId } });
+      if (
+        current === null ||
+        current.deletedAt === null ||
+        current.purgeAfter === null ||
+        current.purgeAfter.getTime() > now.getTime() ||
+        isActiveRetentionStatus(current.status) ||
+        !isTerminalRetentionStatus(current.status)
+      ) {
+        return false;
+      }
+
+      await tx.scan.updateMany({
+        where: { parentScanId: scanId },
+        data: { parentScanId: null },
+      });
+      await tx.scan.delete({ where: { id: scanId } });
+      return true;
+    });
+
+    if (!deleted) {
+      return;
+    }
+
+    this.deleteScanEvidenceFiles(
+      scanId,
+      evidence.map((item) => item.relativePath),
+    );
+  }
+
+  private deleteScanEvidenceFiles(scanId: string, relativePaths: string[]): void {
+    const evidenceDir = getEvidenceDir();
+    const scanDir = resolve(evidenceDir, scanId);
+    if (isInside(evidenceDir, scanDir) && existsSync(scanDir)) {
+      try {
+        rmSync(scanDir, { recursive: true, force: true });
+      } catch (error) {
+        this.logger.error(
+          `Failed to delete evidence directory for scan ${scanId}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+
+    for (const relativePath of relativePaths) {
+      const normalized = relativePath.replaceAll('\\', '/');
+      if (!normalized.startsWith(`${scanId}/`)) {
+        this.logger.error(
+          `Skipped evidence path ${relativePath} because it does not belong to scan ${scanId}.`,
+        );
+        continue;
+      }
+      const absolutePath = resolve(evidenceDir, normalized);
+      if (!isInside(evidenceDir, absolutePath) || !existsSync(absolutePath)) {
+        continue;
+      }
+      try {
+        rmSync(absolutePath, { force: true });
+      } catch (error) {
+        this.logger.error(
+          `Failed to delete evidence file ${relativePath}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+  }
+
+  private async removeOrphanEvidenceDirectories(): Promise<void> {
+    const evidenceDir = getEvidenceDir();
+    if (!existsSync(evidenceDir)) {
+      return;
+    }
+
+    const scanIds = new Set(
+      (await this.prisma.scan.findMany({ select: { id: true } })).map((scan) => scan.id),
+    );
+    for (const entry of readdirSync(evidenceDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || scanIds.has(entry.name)) {
+        continue;
+      }
+      const orphanDir = resolve(evidenceDir, entry.name);
+      if (!isInside(evidenceDir, orphanDir)) {
+        continue;
+      }
+      try {
+        rmSync(orphanDir, { recursive: true, force: true });
+      } catch (error) {
+        this.logger.error(
+          `Failed to delete orphan evidence directory ${entry.name}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+  }
+}

@@ -11,6 +11,7 @@ import { PrismaModule } from '../prisma/prisma.module.js';
 import { RegressionModule } from '../regression/regression.module.js';
 import { ReportsModule } from '../reports/reports.module.js';
 import { SecurityTestingModule } from '../security/security.module.js';
+import { ScanRetentionModule } from './scan-retention.module.js';
 import { ScansController } from './scans.controller.js';
 import { ScansService } from './scans.service.js';
 
@@ -26,6 +27,7 @@ import { ScansService } from './scans.service.js';
     FindingsModule,
     RegressionModule,
     ReportsModule,
+    ScanRetentionModule,
     SecurityTestingModule,
     forwardRef(() => DiscoveryModule),
   ],

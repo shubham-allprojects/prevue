@@ -80,6 +80,25 @@ export type FindingResponse = {
   }>;
 };
 
+type FindingReadContext = {
+  evidenceByScan: Map<
+    string,
+    Array<{
+      id: string;
+      type: string;
+      relativePath: string;
+      sha256: string;
+      byteSize: number;
+      contentType: string;
+      redacted: boolean;
+      createdAt: Date;
+    }>
+  >;
+  discoveredUrlByKey: Map<string, string | null>;
+  jsonByPath: Map<string, Record<string, unknown> | null>;
+  availableByPath: Map<string, boolean>;
+};
+
 @Injectable()
 export class FindingsService {
   private cancelled = false;
@@ -130,15 +149,26 @@ export class FindingsService {
         status: query.status as FindingStatus | undefined,
         module: query.module as FindingModule | undefined,
         comparison: query.comparison as FindingComparison | undefined,
-        scan: query.applicationId ? { targetApplicationId: query.applicationId } : undefined,
+        scan: {
+          ...(query.scanId ? {} : { deletedAt: null }),
+          ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
+        },
       },
       include: {
         scan: true,
-        evidence: { orderBy: { createdAt: 'asc' } },
+        ...(query.view === 'summary' ? {} : { evidence: { orderBy: { createdAt: 'asc' as const } } }),
       },
       orderBy: this.sortOrder(query),
     });
-    return Promise.all(findings.map((finding) => this.toResponse(finding)));
+    if (query.view === 'summary') {
+      return this.toSummaryResponses(
+        findings.map((finding) => ({
+          ...finding,
+          evidence: [],
+        })),
+      );
+    }
+    return this.toResponses(findings);
   }
 
   async findOne(id: string): Promise<FindingResponse> {
@@ -149,15 +179,19 @@ export class FindingsService {
         evidence: { orderBy: { createdAt: 'asc' } },
       },
     });
-    if (finding === null) {
+    if (finding === null || finding.scan.deletedAt !== null) {
       throw new NotFoundException(`Finding ${id} was not found.`);
     }
-    return this.toResponse(finding);
+    const [response] = await this.toResponses([finding]);
+    return response;
   }
 
   async update(id: string, dto: UpdateFindingDto): Promise<FindingResponse> {
-    const current = await this.prisma.finding.findUnique({ where: { id } });
-    if (current === null) {
+    const current = await this.prisma.finding.findUnique({
+      where: { id },
+      include: { scan: true },
+    });
+    if (current === null || current.scan.deletedAt !== null) {
       throw new NotFoundException(`Finding ${id} was not found.`);
     }
     this.assertStatusTransition(current.status, dto.status);
@@ -179,9 +213,9 @@ export class FindingsService {
   }> {
     const finding = await this.prisma.finding.findUnique({
       where: { id: findingId },
-      include: { evidence: true },
+      include: { evidence: true, scan: true },
     });
-    if (finding === null) {
+    if (finding === null || finding.scan.deletedAt !== null) {
       throw new NotFoundException(`Finding ${findingId} was not found.`);
     }
 
@@ -213,7 +247,7 @@ export class FindingsService {
     reopened: FindingResponse[];
   }> {
     const scan = await this.prisma.scan.findUnique({ where: { id: query.scanId } });
-    if (scan === null) {
+    if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${query.scanId} was not found.`);
     }
     const baselineScanId = query.baselineScanId ?? scan.parentScanId;
@@ -221,7 +255,7 @@ export class FindingsService {
       throw new BadRequestException('A baseline scan is required for comparison.');
     }
     const baseline = await this.prisma.scan.findUnique({ where: { id: baselineScanId } });
-    if (baseline === null) {
+    if (baseline === null || baseline.deletedAt !== null) {
       throw new NotFoundException(`Scan ${baselineScanId} was not found.`);
     }
     if (baseline.targetApplicationId !== scan.targetApplicationId) {
@@ -424,8 +458,9 @@ export class FindingsService {
     scanId: string,
     checkId: string,
     target: string,
+    context?: FindingReadContext,
   ): Promise<Array<{ id: string }>> {
-    const evidence = await this.prisma.evidence.findMany({ where: { scanId } });
+    const evidence = context?.evidenceByScan.get(scanId) ?? (await this.prisma.evidence.findMany({ where: { scanId } }));
     const matchedIds = new Set(
       evidence.filter((item) => evidenceMatchesFinding(item.relativePath, checkId, target)).map((item) => item.id),
     );
@@ -434,7 +469,7 @@ export class FindingsService {
       if (!matchedIds.has(item.id) || item.type !== 'correlation') {
         continue;
       }
-      for (const path of relatedEvidencePaths(this.readJson(item.relativePath))) {
+      for (const path of relatedEvidencePaths(this.readJson(item.relativePath, context))) {
         relatedPaths.add(path);
       }
     }
@@ -444,7 +479,7 @@ export class FindingsService {
       if (matchedIds.has(item.id) || relatedPaths.has(item.relativePath)) {
         continue;
       }
-      const payload = item.type === 'screenshot' ? null : this.readJson(item.relativePath);
+      const payload = item.type === 'screenshot' ? null : this.readJson(item.relativePath, context);
       if (payload === null || routeUrl === null || item.type === 'correlation') {
         continue;
       }
@@ -477,7 +512,7 @@ export class FindingsService {
       redacted: boolean;
       createdAt: Date;
     }>;
-  }): Promise<
+  }, context?: FindingReadContext): Promise<
     Array<{
       id: string;
       type: string;
@@ -490,9 +525,13 @@ export class FindingsService {
     }>
   > {
     const { checkId, target } = splitFingerprint(finding.fingerprint);
-    const matched = await this.matchEvidence(finding.scanId, checkId, target);
+    const matched = await this.matchEvidence(finding.scanId, checkId, target, context);
     if (matched.length === 0) {
       return finding.evidence;
+    }
+    if (context !== undefined) {
+      const matchedIds = new Set(matched.map((item) => item.id));
+      return (context.evidenceByScan.get(finding.scanId) ?? []).filter((item) => matchedIds.has(item.id));
     }
     return this.prisma.evidence.findMany({
       where: { id: { in: matched.map((item) => item.id) } },
@@ -500,9 +539,16 @@ export class FindingsService {
     });
   }
 
-  private async discoveredUrlFor(scanId: string, target: string): Promise<string | null> {
+  private async discoveredUrlFor(
+    scanId: string,
+    target: string,
+    context?: FindingReadContext,
+  ): Promise<string | null> {
     if (target.startsWith('http://') || target.startsWith('https://') || target.includes('http://') || target.includes('https://')) {
       return null;
+    }
+    if (context !== undefined) {
+      return context.discoveredUrlByKey.get(`${scanId}:${target}`) ?? null;
     }
     const element = await this.prisma.discoveredElement.findFirst({
       where: { scanId, id: target },
@@ -524,11 +570,14 @@ export class FindingsService {
     }
   }
 
-  private toFact(item: {
-    type: string;
-    relativePath: string;
-  }): EvidenceFact {
-    const payload = this.readJson(item.relativePath);
+  private toFact(
+    item: {
+      type: string;
+      relativePath: string;
+    },
+    context?: FindingReadContext,
+  ): EvidenceFact {
+    const payload = this.readJson(item.relativePath, context);
     if (item.type === 'screenshot') {
       return {
         type: item.type,
@@ -577,18 +626,26 @@ export class FindingsService {
     return undefined;
   }
 
-  private readJson(relativePath: string): Record<string, unknown> | null {
+  private readJson(relativePath: string, context?: FindingReadContext): Record<string, unknown> | null {
+    if (context?.jsonByPath.has(relativePath)) {
+      return context.jsonByPath.get(relativePath) ?? null;
+    }
     const stored = resolveStoredEvidenceFile(relativePath);
     if (stored === null) {
+      context?.jsonByPath.set(relativePath, null);
       return null;
     }
     try {
       const parsed = JSON.parse(readFileSync(stored.absolutePath, 'utf8')) as unknown;
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
+        const payload = parsed as Record<string, unknown>;
+        context?.jsonByPath.set(relativePath, payload);
+        return payload;
       }
+      context?.jsonByPath.set(relativePath, null);
       return null;
     } catch {
+      context?.jsonByPath.set(relativePath, null);
       return null;
     }
   }
@@ -635,6 +692,124 @@ export class FindingsService {
     throw new BadRequestException(`Finding status cannot change from ${current} to ${next}.`);
   }
 
+  private async toResponses(
+    findings: Array<Parameters<FindingsService['toResponse']>[0]>,
+  ): Promise<FindingResponse[]> {
+    const context = await this.loadReadContext(findings.map((finding) => finding.scanId));
+    return Promise.all(findings.map((finding) => this.toResponse(finding, context)));
+  }
+
+  private async toSummaryResponses(
+    findings: Array<Parameters<FindingsService['toResponse']>[0]>,
+  ): Promise<FindingResponse[]> {
+    const discoveredUrlByKey = await this.loadDiscoveredUrls(findings.map((finding) => finding.scanId));
+    return findings.map((finding) => {
+      const { target } = splitFingerprint(finding.fingerprint);
+      const discoveredUrl = discoveredUrlByKey.get(`${finding.scanId}:${target}`) ?? null;
+      const handoff = buildFindingHandoff({
+        fingerprint: finding.fingerprint,
+        title: finding.title,
+        classification: finding.classification,
+        rootCause: finding.rootCause,
+        evidenceNotes: [],
+        reproductionSteps: this.parseStringArray(finding.reproductionSteps),
+        evidence: [],
+        discoveredUrl,
+      });
+      return {
+        id: finding.id,
+        scanId: finding.scanId,
+        applicationId: finding.scan.targetApplicationId,
+        fingerprint: finding.fingerprint,
+        classification: finding.classification,
+        module: finding.module,
+        severity: finding.severity,
+        title: finding.title,
+        status: finding.status,
+        comparison: finding.comparison,
+        description: handoff.description,
+        affectedUrl: handoff.affectedUrl,
+        expectedBehavior: handoff.expectedBehavior,
+        actualBehavior: handoff.actualBehavior,
+        probableRootCause: handoff.probableRootCause,
+        suggestedFix: handoff.suggestedFix,
+        rootCause: finding.rootCause,
+        evidenceNotes: [],
+        assumptions: this.parseStringArray(finding.assumptions),
+        reproductionSteps: handoff.reproductionSteps,
+        createdAt: finding.createdAt,
+        updatedAt: finding.updatedAt,
+        evidence: [],
+      };
+    });
+  }
+
+  private async loadDiscoveredUrls(scanIds: string[]): Promise<Map<string, string | null>> {
+    const uniqueScanIds = [...new Set(scanIds)];
+    const discoveredUrlByKey = new Map<string, string | null>();
+    if (uniqueScanIds.length === 0) {
+      return discoveredUrlByKey;
+    }
+    const elements = await this.prisma.discoveredElement.findMany({
+      where: { scanId: { in: uniqueScanIds } },
+      include: { route: true },
+    });
+    for (const element of elements) {
+      discoveredUrlByKey.set(`${element.scanId}:${element.id}`, element.route?.url ?? null);
+    }
+    return discoveredUrlByKey;
+  }
+
+  private async loadReadContext(scanIds: string[]): Promise<FindingReadContext> {
+    const uniqueScanIds = [...new Set(scanIds)];
+    const context: FindingReadContext = {
+      evidenceByScan: new Map(),
+      discoveredUrlByKey: new Map(),
+      jsonByPath: new Map(),
+      availableByPath: new Map(),
+    };
+    if (uniqueScanIds.length === 0) {
+      return context;
+    }
+
+    const [evidence, elements] = await Promise.all([
+      this.prisma.evidence.findMany({
+        where: { scanId: { in: uniqueScanIds } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.discoveredElement.findMany({
+        where: { scanId: { in: uniqueScanIds } },
+        include: { route: true },
+      }),
+    ]);
+
+    for (const item of evidence) {
+      const current = context.evidenceByScan.get(item.scanId) ?? [];
+      current.push(item);
+      context.evidenceByScan.set(item.scanId, current);
+      context.availableByPath.set(
+        item.relativePath,
+        resolveStoredEvidenceFile(item.relativePath) !== null,
+      );
+      if (item.type !== 'screenshot') {
+        this.readJson(item.relativePath, context);
+      }
+    }
+    for (const element of elements) {
+      context.discoveredUrlByKey.set(`${element.scanId}:${element.id}`, element.route?.url ?? null);
+    }
+    return context;
+  }
+
+  private isEvidenceAvailable(relativePath: string, context?: FindingReadContext): boolean {
+    if (context?.availableByPath.has(relativePath)) {
+      return context.availableByPath.get(relativePath) ?? false;
+    }
+    const available = resolveStoredEvidenceFile(relativePath) !== null;
+    context?.availableByPath.set(relativePath, available);
+    return available;
+  }
+
   private async toResponse(finding: {
     id: string;
     scanId: string;
@@ -662,17 +837,20 @@ export class FindingsService {
       redacted: boolean;
       createdAt: Date;
     }>;
-  }): Promise<FindingResponse> {
-    const evidence = await this.supportingEvidence(finding);
+  }, context?: FindingReadContext): Promise<FindingResponse> {
+    const evidence = await this.supportingEvidence(finding, context);
     const { target } = splitFingerprint(finding.fingerprint);
-    const discoveredUrl = await this.discoveredUrlFor(finding.scanId, target);
+    const discoveredUrl = await this.discoveredUrlFor(finding.scanId, target, context);
     const storedSteps = this.parseStringArray(finding.reproductionSteps);
     const evidencePayloads = evidence.map((item) => ({
       type: item.type,
       relativePath: item.relativePath,
-      payload: item.contentType === 'application/json' || item.type !== 'screenshot' ? this.readJson(item.relativePath) : null,
+      payload:
+        item.contentType === 'application/json' || item.type !== 'screenshot'
+          ? this.readJson(item.relativePath, context)
+          : null,
     }));
-    const evidenceNotes = evidence.map((item) => this.toFact(item).summary);
+    const evidenceNotes = evidence.map((item) => this.toFact(item, context).summary);
     const handoff = buildFindingHandoff({
       fingerprint: finding.fingerprint,
       title: finding.title,
@@ -716,7 +894,7 @@ export class FindingsService {
         contentType: item.contentType,
         redacted: item.redacted,
         createdAt: item.createdAt,
-        available: resolveStoredEvidenceFile(item.relativePath) !== null,
+        available: this.isEvidenceAvailable(item.relativePath, context),
         fileUrl: `/findings/${finding.id}/evidence/${item.id}/file`,
       })),
     };

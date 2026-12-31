@@ -20,6 +20,9 @@ export function normalizeScanUrl(value: string): { url: string } | { error: stri
     if (parsed.username !== '' || parsed.password !== '') {
       return { error: 'URL must not include a username or password.' };
     }
+    if (isBlockedLiteralIpv4(parsed.hostname)) {
+      return { error: 'URL must not target a private or reserved address.' };
+    }
     if (!isUsableHostname(parsed.hostname)) {
       return { error: 'Enter a valid URL, such as https://example.com.' };
     }
@@ -40,6 +43,30 @@ function isUsableHostname(hostname: string): boolean {
     return true;
   }
   return hostname.includes('.') && /^[a-z0-9.-]+$/i.test(hostname);
+}
+
+function isBlockedLiteralIpv4(hostname: string): boolean {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {
+    return false;
+  }
+  const octets = hostname.split('.').map((part) => Number(part));
+  if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
+    return true;
+  }
+  const [first, second] = octets;
+  if (first === 127) {
+    return false;
+  }
+  return (
+    first === 0 ||
+    first === 10 ||
+    first === 255 ||
+    (first === 100 && second >= 64 && second <= 127) ||
+    (first === 169 && second === 254) ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168) ||
+    first >= 224
+  );
 }
 
 export function applicationNameFromUrl(url: string): string {

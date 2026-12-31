@@ -53,7 +53,9 @@ import { RegressionTestingService } from '../regression/regression.service.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { SecurityCancelledError, SecurityTimeoutError } from '../security/security.errors.js';
 import { SecurityTestingService } from '../security/security.service.js';
+import { paginateItems, wantsPagination } from '../common/pagination.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
+import type { ListScansDto } from './dto/list-scans.dto.js';
 import { ScanCancelledSignal, ScanControl } from './scan-control.js';
 import {
   ACTIVE_SCAN_STATUSES,
@@ -66,6 +68,8 @@ import {
 export type ScanSummary = {
   id: string;
   applicationId: string;
+  applicationUrl?: string;
+  problemCount?: number;
   status: string;
   currentStage: string | null;
   progressPercent: number;
@@ -74,6 +78,14 @@ export type ScanSummary = {
   finishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+};
+
+export type PaginatedScans = {
+  items: ScanSummary[];
+  page: number;
+  limit: number;
+  total: number;
+  hasActiveScan: boolean;
 };
 
 export type ScanDetails = ScanSummary & {
@@ -167,7 +179,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     const scan = await this.withLifecycleLock(async () => {
       const created = await this.prisma.$transaction(async (tx) => {
         const anyActive = await tx.scan.findFirst({
-          where: { status: { in: [...ACTIVE_SCAN_STATUSES] } },
+          where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
         });
         if (anyActive !== null || this.scanControl.activeScanId() !== null) {
           throw new ConflictException('A scan is already queued, running, or paused.');
@@ -204,15 +216,87 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     return this.findOne(scan.id);
   }
 
-  async findAll(applicationId?: string): Promise<ScanSummary[]> {
+  async findAll(query: ListScansDto = {}): Promise<ScanSummary[] | PaginatedScans> {
     const scans = await this.prisma.scan.findMany({
-      where: applicationId ? { targetApplicationId: applicationId } : undefined,
+      where: {
+        deletedAt: null,
+        ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
+      },
       orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        targetApplicationId: true,
+        status: true,
+        currentStage: true,
+        progressPercent: true,
+        failureReason: true,
+        startedAt: true,
+        finishedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        targetApplication: { select: { baseUrl: true } },
+        _count: { select: { findings: true } },
+      },
     });
-    return scans.map((scan) => this.toSummary(scan));
+    const items = scans.map((scan) =>
+      this.toSummary(scan, {
+        applicationUrl: scan.targetApplication.baseUrl,
+        problemCount: scan._count.findings,
+      }),
+    );
+    if (!wantsPagination(query)) {
+      return items;
+    }
+    const paged = paginateItems(items, query);
+    if (Array.isArray(paged)) {
+      return paged;
+    }
+    return {
+      ...paged,
+      hasActiveScan: items.some((scan) => isActiveScanStatus(scan.status))
+        ? true
+        : (await this.prisma.scan.findFirst({
+            where: {
+              deletedAt: null,
+              status: { in: [...ACTIVE_SCAN_STATUSES] },
+              ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),
+            },
+            select: { id: true },
+          })) !== null,
+    };
   }
 
-  async findOne(id: string): Promise<ScanDetails> {
+  async findOne(id: string, view: 'status'): Promise<ScanSummary>;
+  async findOne(id: string, view?: 'full'): Promise<ScanDetails>;
+  async findOne(id: string, view: 'full' | 'status' = 'full'): Promise<ScanDetails | ScanSummary> {
+    if (view === 'status') {
+      const scan = await this.prisma.scan.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          targetApplicationId: true,
+          status: true,
+          currentStage: true,
+          progressPercent: true,
+          failureReason: true,
+          startedAt: true,
+          finishedAt: true,
+          createdAt: true,
+          updatedAt: true,
+          deletedAt: true,
+          targetApplication: { select: { baseUrl: true } },
+          _count: { select: { findings: true } },
+        },
+      });
+      if (scan === null || scan.deletedAt !== null) {
+        throw new NotFoundException(`Scan ${id} was not found.`);
+      }
+      return this.toSummary(scan, {
+        applicationUrl: scan.targetApplication.baseUrl,
+        problemCount: scan._count.findings,
+      });
+    }
+
     const scan = await this.prisma.scan.findUnique({
       where: { id },
       include: {
@@ -221,7 +305,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
         testResults: { orderBy: { createdAt: 'asc' } },
       },
     });
-    if (scan === null) {
+    if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${id} was not found.`);
     }
 
@@ -514,7 +598,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
 
   private async recoverInterruptedScans(reason: string): Promise<void> {
     const interrupted = await this.prisma.scan.findMany({
-      where: { status: { in: [...ACTIVE_SCAN_STATUSES] } },
+      where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
       select: { id: true },
     });
     if (interrupted.length === 0) {
@@ -569,7 +653,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
 
   private async requireScan(id: string) {
     const scan = await this.prisma.scan.findUnique({ where: { id } });
-    if (scan === null) {
+    if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${id} was not found.`);
     }
     return scan;
@@ -591,7 +675,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const parent = await this.prisma.scan.findUnique({ where: { id: parentScanId } });
-    if (parent === null) {
+    if (parent === null || parent.deletedAt !== null) {
       throw new NotFoundException(`Scan ${parentScanId} was not found.`);
     }
     if (parent.targetApplicationId !== applicationId) {
@@ -651,10 +735,12 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     finishedAt: Date | null;
     createdAt: Date;
     updatedAt: Date;
-  }): ScanSummary {
+  }, extra?: { applicationUrl?: string; problemCount?: number }): ScanSummary {
     return {
       id: scan.id,
       applicationId: scan.targetApplicationId,
+      ...(extra?.applicationUrl ? { applicationUrl: extra.applicationUrl } : {}),
+      ...(extra?.problemCount !== undefined ? { problemCount: extra.problemCount } : {}),
       status: scan.status,
       currentStage: scan.currentStage,
       progressPercent: scan.progressPercent,

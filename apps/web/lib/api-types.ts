@@ -10,6 +10,8 @@ export type Application = {
 export type ScanSummary = {
   id: string;
   applicationId: string;
+  applicationUrl?: string;
+  problemCount?: number;
   status: string;
   currentStage: string | null;
   progressPercent: number;
@@ -18,6 +20,22 @@ export type ScanSummary = {
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type PaginatedResult<T> = {
+  items: T[];
+  page: number;
+  limit: number;
+  total: number;
+};
+
+export type PaginatedScans = PaginatedResult<ScanSummary> & {
+  hasActiveScan: boolean;
+};
+
+export type RecycledScanSummary = ScanSummary & {
+  deletedAt: string;
+  purgeAfter: string;
 };
 
 export type ScanDetails = ScanSummary & {
@@ -87,58 +105,4 @@ export type Finding = {
   createdAt: string;
   updatedAt: string;
   evidence?: FindingEvidence[];
-};
-
-export type FindingAnalysis = {
-  findingId: string;
-  model: string;
-  explanation: string;
-  probableCause: string;
-  suggestedFix: string;
-  improvements: string[];
-  hypothesis: true;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type ScanAnalysis = {
-  scanId: string;
-  analyzed: number;
-  reused: number;
-  failed: number;
-  results: FindingAnalysis[];
-};
-
-export type ReadinessVerdict = 'ready' | 'ready_with_warnings' | 'not_ready';
-
-export type ReportModule = {
-  id: string;
-  status: 'completed' | 'partial' | 'not_run';
-  checks: {
-    total: number;
-    passed: number;
-    failed: number;
-    potential: number;
-    untested: number;
-  };
-};
-
-export type ScanReport = {
-  scanId: string;
-  applicationId: string;
-  scanStatus: string;
-  failureReason?: string | null;
-  verdict: string;
-  generatedAt?: string;
-  counts: {
-    findings: number;
-    openFindings: number;
-    introduced: number;
-  };
-  modules: ReportModule[];
-  readiness: {
-    verdict: ReadinessVerdict;
-    blockers: string[];
-    warnings: string[];
-  };
 };

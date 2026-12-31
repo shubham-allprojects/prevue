@@ -1,11 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
-import { FindingReviewPanel } from '@/components/findings/finding-review-panel';
 import { MainContent } from '@/components/layout/main-content';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
 import { ScanProgress } from '@/components/scans/scan-progress';
@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { ApiError, apiGet, apiSend } from '@/lib/api';
-import type { Application, Finding, ScanDetails } from '@/lib/api-types';
+import type { Finding, ScanDetails, ScanSummary } from '@/lib/api-types';
 import { displayScanUrl } from '@/lib/finding-display';
 import { formatDateTime, isTerminalScan } from '@/lib/format';
 import { invalidateScanWorkspace } from '@/lib/query-keys';
@@ -31,6 +31,26 @@ import {
 } from '@/lib/scan-status';
 import { useIsClient } from '@/lib/use-is-client';
 
+const FindingReviewPanel = dynamic(
+  () => import('@/components/findings/finding-review-panel').then((module) => module.FindingReviewPanel),
+);
+
+function replaceFindingQuery(findingId: string | null) {
+  const url = new URL(window.location.href);
+  if (findingId) {
+    url.searchParams.set('finding', findingId);
+  } else {
+    url.searchParams.delete('finding');
+  }
+
+  const search = url.searchParams.toString();
+  window.history.replaceState(
+    window.history.state,
+    '',
+    search ? `${url.pathname}?${search}` : url.pathname,
+  );
+}
+
 function pauseUnsupportedMessage(error: unknown, action: 'pause' | 'resume'): string {
   if (error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501)) {
     return action === 'pause'
@@ -40,53 +60,45 @@ function pauseUnsupportedMessage(error: unknown, action: 'pause' | 'resume'): st
   return error instanceof Error ? error.message : 'The API request failed.';
 }
 
-export function ScanDetailView({
-  scanId,
-  initialFindingId,
-}: {
-  scanId: string;
-  initialFindingId?: string;
-}) {
+export function ScanDetailView({ scanId }: { scanId: string }) {
   const router = useRouter();
-  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [reportPending, setReportPending] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(initialFindingId ?? null);
+  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(
+    () => searchParams.get('finding'),
+  );
+  const [findingPanelMounted, setFindingPanelMounted] = useState(selectedFindingId !== null);
   const datesReady = useIsClient();
 
   const scanQuery = useQuery({
     queryKey: ['scan', scanId],
-    queryFn: () => apiGet<ScanDetails>(`/scans/${scanId}`),
+    queryFn: () => apiGet<ScanSummary>(`/scans/${scanId}?view=status`),
     refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
   });
   const findingsQuery = useQuery({
     queryKey: ['findings', { scanId }],
-    queryFn: () => apiGet<Finding[]>(`/findings?scanId=${scanId}`),
+    queryFn: () => apiGet<Finding[]>(`/findings?scanId=${scanId}&view=summary`),
     refetchInterval: () => (isActiveScan(scanQuery.data?.status ?? '') ? 2000 : false),
-  });
-  const applicationQuery = useQuery({
-    queryKey: ['application', scanQuery.data?.applicationId],
-    queryFn: () => apiGet<Application>(`/applications/${scanQuery.data?.applicationId}`),
-    enabled: Boolean(scanQuery.data?.applicationId),
   });
 
   const scan = scanQuery.data;
-  const application = applicationQuery.data;
   const findings = useMemo(() => findingsQuery.data ?? [], [findingsQuery.data]);
   const active = scan ? isActiveScan(scan.status) : false;
   const paused = scan?.status === 'paused';
-  const scanUrl = displayScanUrl(application?.baseUrl);
+  const scanUrl = displayScanUrl(scan?.applicationUrl);
   const scanDate = scan && datesReady ? formatDateTime(scan.startedAt ?? scan.createdAt) : '—';
 
   function openFinding(findingId: string) {
+    setFindingPanelMounted(true);
     setSelectedFindingId(findingId);
-    router.replace(`${pathname}?finding=${encodeURIComponent(findingId)}`, { scroll: false });
+    replaceFindingQuery(findingId);
   }
 
   function closeFinding() {
     setSelectedFindingId(null);
-    router.replace(pathname, { scroll: false });
+    replaceFindingQuery(null);
   }
 
   const rerunMutation = useMutation({
@@ -116,7 +128,11 @@ export function ScanDetailView({
     mutationFn: (action: 'pause' | 'resume') =>
       apiSend<ScanDetails>(`/scans/${scanId}/${action}`, 'POST'),
     onSuccess: async (nextScan, action) => {
-      queryClient.setQueryData(['scan', scanId], nextScan);
+      queryClient.setQueryData(['scan', scanId], {
+        ...nextScan,
+        applicationUrl: scan?.applicationUrl,
+        problemCount: scan?.problemCount,
+      });
       await invalidateScanWorkspace(queryClient, scanId);
       if (action === 'pause' && nextScan.status !== 'paused') {
         toast.add({
@@ -155,7 +171,11 @@ export function ScanDetailView({
   const cancelMutation = useMutation({
     mutationFn: () => apiSend<ScanDetails>(`/scans/${scanId}/cancel`, 'POST'),
     onSuccess: async (nextScan) => {
-      queryClient.setQueryData(['scan', scanId], nextScan);
+      queryClient.setQueryData(['scan', scanId], {
+        ...nextScan,
+        applicationUrl: scan?.applicationUrl,
+        problemCount: scan?.problemCount,
+      });
       await invalidateScanWorkspace(queryClient, scanId);
       setCancelOpen(false);
       if (nextScan.status !== 'cancelled') {
@@ -381,15 +401,17 @@ export function ScanDetailView({
         }}
       />
 
-      <FindingReviewPanel
-        findingId={selectedFindingId}
-        open={selectedFindingId !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            closeFinding();
-          }
-        }}
-      />
+      {findingPanelMounted || selectedFindingId !== null ? (
+        <FindingReviewPanel
+          findingId={selectedFindingId}
+          open={selectedFindingId !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              closeFinding();
+            }
+          }}
+        />
+      ) : null}
     </MainContent>
   );
 }

@@ -16,7 +16,12 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiGet } from '@/lib/api';
 import type { Finding } from '@/lib/api-types';
-import { displayFindingText, displayFindingTitle } from '@/lib/finding-display';
+import {
+  displayFindingText,
+  displayFindingTitle,
+  findingSeverityLabel,
+  findingSeverityVariant,
+} from '@/lib/finding-display';
 
 const FindingEvidenceTab = dynamic(
   () => import('@/components/findings/finding-evidence-tab').then((module) => module.FindingEvidenceTab),
@@ -24,17 +29,6 @@ const FindingEvidenceTab = dynamic(
     loading: () => <Skeleton className="h-64 w-full rounded-xl" />,
   },
 );
-
-function severityLabel(severity: string) {
-  return severity.charAt(0).toUpperCase() + severity.slice(1);
-}
-
-function severityVariant(severity: string) {
-  if (severity === 'critical' || severity === 'high') return 'destructive' as const;
-  if (severity === 'medium') return 'warning' as const;
-  if (severity === 'low') return 'info' as const;
-  return 'secondary' as const;
-}
 
 export function FindingReviewPanel({
   findingId,
@@ -103,8 +97,8 @@ export function FindingReviewPanel({
           {finding ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={severityVariant(finding.severity)}>
-                  {severityLabel(finding.severity)}
+                <Badge variant={findingSeverityVariant(finding.severity)}>
+                  {findingSeverityLabel(finding.severity)}
                 </Badge>
               </div>
 

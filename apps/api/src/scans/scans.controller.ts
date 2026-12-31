@@ -1,10 +1,16 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import type { PaginatedResult } from '../common/pagination.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
-import { ScansService, ScanDetails, ScanSummary } from './scans.service.js';
+import { GetScanDto, ListScansDto } from './dto/list-scans.dto.js';
+import { ScanRetentionService, type RecycledScanSummary } from './scan-retention.service.js';
+import { ScansService, type PaginatedScans, ScanDetails, ScanSummary } from './scans.service.js';
 
 @Controller('scans')
 export class ScansController {
-  constructor(private readonly scansService: ScansService) {}
+  constructor(
+    private readonly scansService: ScansService,
+    private readonly scanRetentionService: ScanRetentionService,
+  ) {}
 
   @Post()
   create(@Body() dto: CreateScanDto): Promise<ScanDetails> {
@@ -12,13 +18,31 @@ export class ScansController {
   }
 
   @Get()
-  findAll(@Query('applicationId') applicationId?: string): Promise<ScanSummary[]> {
-    return this.scansService.findAll(applicationId);
+  findAll(@Query() query: ListScansDto): Promise<ScanSummary[] | PaginatedScans> {
+    return this.scansService.findAll(query);
+  }
+
+  @Get('recycle-bin')
+  listRecycled(
+    @Query() query: ListScansDto,
+  ): Promise<RecycledScanSummary[] | PaginatedResult<RecycledScanSummary>> {
+    return this.scanRetentionService.listRecycled(query);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string): Promise<ScanDetails> {
+  findOne(
+    @Param('id') id: string,
+    @Query() query: GetScanDto,
+  ): Promise<ScanDetails | ScanSummary> {
+    if (query.view === 'status') {
+      return this.scansService.findOne(id, 'status');
+    }
     return this.scansService.findOne(id);
+  }
+
+  @Post(':id/restore')
+  restore(@Param('id') id: string): Promise<ScanSummary> {
+    return this.scanRetentionService.restore(id);
   }
 
   @Post(':id/pause')

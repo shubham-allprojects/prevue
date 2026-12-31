@@ -5,21 +5,14 @@ import { LoadingIndicator } from '@/components/ui/loading-indicator';
 
 async function ScanDetailLoader({
   params,
-  searchParams,
 }: {
   params: PageProps<'/scans/[id]'>['params'];
-  searchParams: PageProps<'/scans/[id]'>['searchParams'];
 }) {
   const { id } = await params;
-  const query = await searchParams;
-  const findingId = typeof query.finding === 'string' ? query.finding : undefined;
-  return <ScanDetailView scanId={id} initialFindingId={findingId} />;
+  return <ScanDetailView scanId={id} />;
 }
 
-export default function ScanDetailPage({
-  params,
-  searchParams,
-}: PageProps<'/scans/[id]'>) {
+export default function ScanDetailPage({ params }: PageProps<'/scans/[id]'>) {
   return (
     <Suspense
       fallback={
@@ -28,7 +21,7 @@ export default function ScanDetailPage({
         </MainContent>
       }
     >
-      <ScanDetailLoader params={params} searchParams={searchParams} />
+      <ScanDetailLoader params={params} />
     </Suspense>
   );
 }

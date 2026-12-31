@@ -54,6 +54,17 @@ export function displayFindingText(
   return displayFindingTitle({ title: withoutPaths, affectedUrl: finding.affectedUrl });
 }
 
+export function findingSeverityLabel(severity: string) {
+  return severity.charAt(0).toUpperCase() + severity.slice(1);
+}
+
+export function findingSeverityVariant(severity: string) {
+  if (severity === 'critical' || severity === 'high') return 'destructive' as const;
+  if (severity === 'medium') return 'warning' as const;
+  if (severity === 'low') return 'info' as const;
+  return 'secondary' as const;
+}
+
 export function displayScanUrl(
   applicationUrl: string | null | undefined,
   fallback = 'Scanned application',

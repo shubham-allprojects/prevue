@@ -27,7 +27,8 @@ export function ScanProgress({
   currentStage: string | null;
   progressPercent: number;
 }) {
-  const percent = clampPercent(progressPercent);
+  const rawPercent = clampPercent(progressPercent);
+  const percent = status === 'completed' ? rawPercent : Math.min(rawPercent, 99);
   const running = status === 'running' || status === 'queued';
   const active = running || status === 'paused';
   const label = active ? scanStageLabel(currentStage, status) : scanStatusLabel(status);
