@@ -2,7 +2,8 @@
 
 import * as React from 'react';
 import { Toast as ToastPrimitive } from '@base-ui/react/toast';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
+import { bindToastManager } from '@/components/ui/toast-manager';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 
 const toast = ToastPrimitive.createToastManager();
+bindToastManager(toast);
 
 function ToastProvider({ ...props }: ToastPrimitive.Provider.Props) {
   return <ToastPrimitive.Provider {...props} />;

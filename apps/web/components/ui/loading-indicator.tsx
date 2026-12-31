@@ -1,5 +1,5 @@
 import { Spinner } from '@/components/ui/spinner';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 
 type LoadingIndicatorProps = {
   label?: string;

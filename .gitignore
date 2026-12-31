@@ -37,6 +37,7 @@ Thumbs.db
 
 # Next.js
 apps/web/next-env.d.ts
+apps/web/lib/cn-tables.ts
 .vercel/
 
 # NestJS

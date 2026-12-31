@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { ArrowLeftIcon, ChevronRightIcon } from 'lucide-react';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import {
   closeFindingQuery,
   getFindingQuery,

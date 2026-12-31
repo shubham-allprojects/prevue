@@ -7,17 +7,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
 import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
-import { FindingReviewPanel } from '@/components/findings/finding-review-panel';
 import { DialogSkeleton } from '@/components/loading/dialog-skeleton';
+import { FindingPanelSkeleton } from '@/components/loading/finding-panel-skeleton';
 import { ScanDetailBodySkeleton } from '@/components/loading/scan-detail-skeleton';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
 import { ScanProgress } from '@/components/scans/scan-progress';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/error-state';
 import { Spinner } from '@/components/ui/spinner';
-import { toast } from '@/components/ui/toast';
+import { toast } from '@/components/ui/toast-manager';
 import { ApiError, apiGet, apiSend } from '@/lib/api';
 import type { Finding, ScanDetails, ScanSummary } from '@/lib/api-types';
 import { displayScanUrl } from '@/lib/finding-display';
@@ -62,6 +61,18 @@ const AiUsageLimitDialog = dynamic(
   () => import('@/components/scan/ai-usage-limit-dialog').then((module) => module.AiUsageLimitDialog),
   {
     loading: () => <DialogSkeleton label="Loading AI usage limit" wide />,
+  },
+);
+const ConfirmDialog = dynamic(
+  () => import('@/components/ui/confirm-dialog').then((module) => module.ConfirmDialog),
+  {
+    loading: () => <DialogSkeleton label="Loading cancel confirmation" />,
+  },
+);
+const FindingReviewPanel = dynamic(
+  () => import('@/components/findings/finding-review-panel').then((module) => module.FindingReviewPanel),
+  {
+    loading: () => <FindingPanelSkeleton />,
   },
 );
 
@@ -523,20 +534,22 @@ export function ScanDetailView({
         />
       ) : null}
 
-      <ConfirmDialog
-        open={cancelOpen}
-        title="Cancel this scan?"
-        description="The scan will stop. Problems already found will stay available."
-        confirmLabel="Cancel Scan"
-        pending={cancelMutation.isPending}
-        pendingLabel="Cancelling…"
-        onOpenChange={setCancelOpen}
-        onConfirm={() => {
-          if (!cancelMutation.isPending) {
-            cancelMutation.mutate();
-          }
-        }}
-      />
+      {cancelOpen ? (
+        <ConfirmDialog
+          open={cancelOpen}
+          title="Cancel this scan?"
+          description="The scan will stop. Problems already found will stay available."
+          confirmLabel="Cancel Scan"
+          pending={cancelMutation.isPending}
+          pendingLabel="Cancelling…"
+          onOpenChange={setCancelOpen}
+          onConfirm={() => {
+            if (!cancelMutation.isPending) {
+              cancelMutation.mutate();
+            }
+          }}
+        />
+      ) : null}
 
       {findingPanelMounted || selectedFindingId !== null ? (
         <FindingReviewPanel

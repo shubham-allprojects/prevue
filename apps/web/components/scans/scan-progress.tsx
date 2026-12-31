@@ -1,6 +1,6 @@
 'use client';
 
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import { scanStageLabel, scanStatusLabel } from '@/lib/scan-status';
 
 function clampPercent(value: number): number {

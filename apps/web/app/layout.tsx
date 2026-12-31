@@ -5,7 +5,7 @@ import { AppShell } from '@/components/layout/app-shell';
 import { QueryProvider } from '@/components/providers/query-provider';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { ThemeScript } from '@/components/theme/theme-script';
-import { Toaster } from '@/components/ui/toast';
+import { DeferredToaster } from '@/components/ui/deferred-toaster';
 import { cn } from '@/lib/utils';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
@@ -24,9 +24,8 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       <body>
         <ThemeProvider>
           <QueryProvider>
-            <Toaster>
-              <AppShell>{children}</AppShell>
-            </Toaster>
+            <AppShell>{children}</AppShell>
+            <DeferredToaster />
           </QueryProvider>
         </ThemeProvider>
       </body>

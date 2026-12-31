@@ -22,7 +22,7 @@ import { apiGetBlob, apiUrl } from '@/lib/api';
 import type { FindingEvidence } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { useIsClient } from '@/lib/use-is-client';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 
 function fileNameFromPath(relativePath: string): string {
   const parts = relativePath.replaceAll('\\', '/').split('/');

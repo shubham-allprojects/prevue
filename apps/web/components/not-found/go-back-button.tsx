@@ -2,7 +2,7 @@
 
 import { ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 
 export function GoBackButton({ className }: { className?: string }) {
   const router = useRouter();

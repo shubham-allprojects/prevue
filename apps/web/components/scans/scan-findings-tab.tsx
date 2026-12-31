@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { SearchIcon, XIcon } from 'lucide-react';
@@ -10,13 +11,6 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
 import { Input } from '@/components/ui/input';
 import { ListPagination } from '@/components/ui/list-pagination';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   ScanFindingsListSkeleton,
   ScanFindingsRowsSkeleton,
@@ -37,6 +31,13 @@ import {
   findingSeverityLabel,
   findingSeverityVariant,
 } from '@/lib/finding-display';
+
+const SeverityFilterSelect = dynamic(
+  () => import('@/components/scans/severity-filter-select').then((module) => module.SeverityFilterSelect),
+  {
+    loading: () => <ScanFindingsSelectSkeleton />,
+  },
+);
 
 const SEVERITY_FILTERS = ['All Severity', 'Critical', 'High', 'Medium', 'Low', 'Informational'] as const;
 const FINDINGS_PAGE_SIZE = 10;
@@ -409,25 +410,13 @@ export function ScanFindingsTab({
             </Button>
           </div>
         ) : (
-          <Select
+          <SeverityFilterSelect
             value={severityFilter}
+            options={severityOptions}
             onValueChange={(value) => {
-              if (typeof value === 'string') {
-                writeFindingListQuery({ severity: value as SeverityFilter, page: 1 }, 'replace');
-              }
+              writeFindingListQuery({ severity: value as SeverityFilter, page: 1 }, 'replace');
             }}
-          >
-            <SelectTrigger aria-label="Filter by severity" className="w-full sm:w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {severityOptions.map((severityOption) => (
-                <SelectItem key={severityOption} value={severityOption}>
-                  {severityOption}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         )}
         {filtersActive ? (
           <Button type="button" variant="ghost" size="sm" onClick={clearAllFilters}>
