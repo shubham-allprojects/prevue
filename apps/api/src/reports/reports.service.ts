@@ -1,0 +1,288 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { getEvidenceDir } from '../database/storage-paths.js';
+import { resolveDiscoveryLimits } from '../discovery/discovery-limits.js';
+import { FindingsService, type FindingResponse } from '../findings/findings.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { RegressionTestingService, type RegressionSummary } from '../regression/regression.service.js';
+import { renderReportHtml } from './html.js';
+import { assessReadiness, countOutcomes, emptyCheckCounts } from './readiness.js';
+import type { ReportFinding, ReportModuleId, ScanReportResponse } from './report.types.js';
+
+const MODULE_ORDER: ReportModuleId[] = [
+  'discovery',
+  'browser',
+  'api',
+  'cross_layer',
+  'accessibility',
+  'performance',
+  'security',
+  'regression',
+];
+
+@Injectable()
+export class ReportsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly findingsService: FindingsService,
+    private readonly regressionService: RegressionTestingService,
+  ) {}
+
+  async generateAndStore(scanId: string): Promise<ScanReportResponse> {
+    const report = await this.buildReport(scanId);
+    await this.prisma.report.upsert({
+      where: { scanId },
+      update: {
+        verdict: report.verdict,
+        payload: JSON.stringify(report),
+      },
+      create: {
+        scanId,
+        verdict: report.verdict,
+        payload: JSON.stringify(report),
+      },
+    });
+    return report;
+  }
+
+  async getReport(scanId: string): Promise<ScanReportResponse> {
+    const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
+    if (scan === null) {
+      throw new NotFoundException(`Scan ${scanId} was not found.`);
+    }
+
+    const stored = await this.prisma.report.findUnique({ where: { scanId } });
+    if (stored !== null) {
+      const parsed = JSON.parse(stored.payload) as Partial<ScanReportResponse>;
+      if (parsed.modules !== undefined && parsed.readiness !== undefined) {
+        return parsed as ScanReportResponse;
+      }
+    }
+
+    if (scan.status === 'queued' || scan.status === 'running') {
+      throw new NotFoundException(`Report for scan ${scanId} was not found.`);
+    }
+
+    return this.generateAndStore(scanId);
+  }
+
+  async getHtml(scanId: string): Promise<string> {
+    return renderReportHtml(await this.getReport(scanId));
+  }
+
+  private async buildReport(scanId: string): Promise<ScanReportResponse> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      include: {
+        discoveredRoutes: true,
+        discoveredElements: { include: { route: true } },
+        testResults: true,
+        evidence: true,
+      },
+    });
+    if (scan === null) {
+      throw new NotFoundException(`Scan ${scanId} was not found.`);
+    }
+
+    const limits = this.readLimits(scan.configSnapshot);
+    const findings = await this.findingsService.findAll({ scanId });
+    const reportFindings = findings.map((finding) => this.toReportFinding(finding));
+    const regression = await this.loadRegression(scan);
+    const modules = MODULE_ORDER.map((id) => this.buildModule(id, scan, regression));
+    const checks = countOutcomes(scan.testResults.map((result) => result.outcome));
+    const uncoveredRoutes = scan.discoveredRoutes
+      .filter((route) => !scan.testResults.some((result) => result.target.includes(route.url)))
+      .map((route) => route.url);
+    const untestedElements = scan.testResults
+      .filter((result) => result.checkId === 'element.untested' || result.outcome === 'untested')
+      .filter((result) => result.checkId === 'element.untested')
+      .map((result) => result.target);
+    const untestedAreas = [
+      ...modules.filter((module) => module.status === 'not_run').map((module) => `${module.id} did not run`),
+      ...scan.testResults
+        .filter((result) => result.outcome === 'untested' || result.outcome === 'skipped')
+        .map((result) => `${result.checkId} ${result.target}`),
+    ];
+    const coverageLimited = scan.discoveredRoutes.length >= limits.maxPages;
+    const findingsMissingEvidence = reportFindings.filter((finding) => finding.evidence.length === 0).length;
+    const modulesNotRun =
+      scan.status === 'completed' ? [] : modules.filter((module) => module.status === 'not_run').map((module) => module.id);
+    const readiness = assessReadiness({
+      scanStatus: scan.status,
+      failureReason: scan.failureReason,
+      modulesNotRun,
+      openFindings: reportFindings
+        .filter((finding) => finding.status !== 'resolved')
+        .map((finding) => ({
+          severity: finding.severity,
+          title: finding.title,
+          fingerprint: finding.fingerprint,
+        })),
+      untestedChecks: checks.untested,
+      potentialChecks: checks.potential,
+      findingsMissingEvidence,
+      coverageLimited,
+    });
+
+    const introduced = regression?.introduced.length ?? reportFindings.filter((finding) => finding.comparison === 'introduced').length;
+    const persistent = regression?.persistent.length ?? reportFindings.filter((finding) => finding.comparison === 'persistent').length;
+    const resolved = regression?.resolved.length ?? reportFindings.filter((finding) => finding.comparison === 'resolved').length;
+    const reopened = regression?.reopened.length ?? reportFindings.filter((finding) => finding.status === 'reopened').length;
+
+    return {
+      scanId: scan.id,
+      applicationId: scan.targetApplicationId,
+      scanStatus: scan.status,
+      failureReason: scan.failureReason,
+      verdict: readiness.verdict,
+      generatedAt: new Date().toISOString(),
+      counts: {
+        routes: scan.discoveredRoutes.length,
+        elements: scan.discoveredElements.length,
+        testResults: scan.testResults.length,
+        findings: reportFindings.length,
+        openFindings: reportFindings.filter((finding) => finding.status !== 'resolved').length,
+        introduced,
+        persistent,
+        resolved,
+        reopened,
+        regressions: regression?.regressions.length ?? 0,
+        expectedChanges: regression?.expectedChanges.length ?? 0,
+      },
+      checks,
+      modules,
+      findings: reportFindings,
+      findingsBySeverity: this.groupFindings(reportFindings, (finding) => finding.severity),
+      findingsByClassification: this.groupFindings(reportFindings, (finding) => finding.classification),
+      coverage: {
+        routes: scan.discoveredRoutes.length,
+        elements: scan.discoveredElements.length,
+        maxPages: limits.maxPages,
+        maxDepth: limits.maxDepth,
+        coverageLimited,
+        uncoveredRoutes,
+        untestedElements,
+        untestedAreas,
+      },
+      regressionCounts: { introduced, persistent, resolved, reopened },
+      regression: regression !== null && regression.baselineScanId !== null ? regression : null,
+      readiness,
+    };
+  }
+
+  private async loadRegression(scan: {
+    id: string;
+    status: string;
+    currentStage: string | null;
+  }): Promise<RegressionSummary | null> {
+    if (scan.status !== 'completed' && scan.currentStage !== 'regression' && scan.currentStage !== 'intelligence') {
+      return null;
+    }
+    try {
+      return await this.regressionService.getSummary({ scanId: scan.id });
+    } catch {
+      return null;
+    }
+  }
+
+  private buildModule(
+    id: ReportModuleId,
+    scan: {
+      status: string;
+      discoveredRoutes: unknown[];
+      testResults: Array<{ checkId: string; target: string; outcome: string }>;
+    },
+    regression: RegressionSummary | null,
+  ): ScanReportResponse['modules'][number] {
+    if (id === 'discovery') {
+      return {
+        id,
+        status: scan.discoveredRoutes.length > 0 || scan.status === 'completed' ? 'completed' : 'not_run',
+        checks: emptyCheckCounts(),
+        untested: [],
+      };
+    }
+    if (id === 'regression') {
+      return {
+        id,
+        status: regression !== null || scan.status === 'completed' ? 'completed' : 'not_run',
+        checks: emptyCheckCounts(),
+        untested: [],
+      };
+    }
+
+    const results = scan.testResults.filter((result) => this.moduleForCheck(result.checkId) === id);
+    const status =
+      results.length > 0 ? (scan.status === 'completed' ? 'completed' : 'partial') : scan.status === 'completed' ? 'completed' : 'not_run';
+    return {
+      id,
+      status,
+      checks: countOutcomes(results.map((result) => result.outcome)),
+      untested: results
+        .filter((result) => result.outcome === 'untested' || result.outcome === 'skipped')
+        .map((result) => ({ checkId: result.checkId, target: result.target, outcome: result.outcome })),
+    };
+  }
+
+  private moduleForCheck(checkId: string): ReportModuleId {
+    if (checkId.startsWith('api.')) {
+      return 'api';
+    }
+    if (checkId.startsWith('flow.')) {
+      return 'cross_layer';
+    }
+    if (checkId.startsWith('a11y.')) {
+      return 'accessibility';
+    }
+    if (checkId.startsWith('perf.')) {
+      return 'performance';
+    }
+    if (checkId.startsWith('sec.')) {
+      return 'security';
+    }
+    return 'browser';
+  }
+
+  private toReportFinding(finding: FindingResponse): ReportFinding {
+    return {
+      fingerprint: finding.fingerprint,
+      title: finding.title,
+      severity: finding.severity,
+      classification: finding.classification,
+      status: finding.status,
+      comparison: finding.comparison,
+      module: finding.module,
+      reproductionSteps: finding.reproductionSteps,
+      evidence: finding.evidence
+        .filter((item) => existsSync(resolve(getEvidenceDir(), item.relativePath)))
+        .map((item) => ({
+          id: item.id,
+          type: item.type,
+          relativePath: item.relativePath,
+          sha256: item.sha256,
+        })),
+    };
+  }
+
+  private groupFindings(
+    findings: ReportFinding[],
+    keyFor: (finding: ReportFinding) => string,
+  ): Record<string, ReportFinding[]> {
+    const grouped: Record<string, ReportFinding[]> = {};
+    for (const finding of findings) {
+      const key = keyFor(finding);
+      grouped[key] = grouped[key] ?? [];
+      grouped[key].push(finding);
+    }
+    return grouped;
+  }
+
+  private readLimits(configSnapshot: string): { maxPages: number; maxDepth: number } {
+    try {
+      return resolveDiscoveryLimits(JSON.parse(configSnapshot) as { maxPages?: number; maxDepth?: number });
+    } catch {
+      return resolveDiscoveryLimits();
+    }
+  }
+}

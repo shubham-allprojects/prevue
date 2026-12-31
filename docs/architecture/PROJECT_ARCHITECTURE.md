@@ -1,0 +1,198 @@
+# Prevue project architecture
+
+Status: approved MVP architecture  
+Date: 31 December 2026
+
+Prevue inspects a running web application, executes deterministic browser and API checks, stores evidence, and produces a readiness report. The current repository is a pnpm modular monorepo with a Next.js frontend and a NestJS REST API. Product modules are not implemented yet.
+
+## Current baseline
+
+| Surface | Location | Runtime | Current behavior |
+| --- | --- | --- | --- |
+| Web | `apps/web` | Next.js 16, React 19, TypeScript, Tailwind CSS, shadcn/ui | Foundation landing page on `http://localhost:3100` |
+| API | `apps/api` | NestJS 12, Node.js, TypeScript, REST | `GET /health` on `http://localhost:3101` |
+| Shared code | `packages` | reserved | empty |
+| Docs | `docs` | markdown | foundation notes only |
+
+Development servers bind to localhost. There is no database, Playwright runner, scan pipeline, or product UI yet.
+
+## System context
+
+```text
+Operator browser
+    -> Next.js web (3100)
+        -> NestJS REST API (3101)
+            -> SQLite via Prisma
+            -> local evidence files
+            -> Playwright Chromium
+                -> target application under test
+            -> target HTTP APIs
+            -> optional AI provider
+```
+
+The browser never talks to Playwright, SQLite, or the target application. The NestJS process owns scan execution. Playwright is a library inside that process, not a separate service.
+
+## Runtime topology
+
+- One Next.js app and one NestJS app in the existing monorepo.
+- One SQLite database file owned by the API.
+- One local evidence directory owned by the API.
+- Playwright Chromium launched by the API for browser work.
+- No authentication, Redis, Kafka, or Docker requirement.
+- AI remains optional and disabled unless configured.
+
+SQLite is the MVP store because Prevue is a local single-operator tool. Evidence binaries stay on disk. The database stores metadata, paths, hashes, and structured results.
+
+## Frontend boundaries
+
+`apps/web` is the operator console. It uses App Router Server Components by default and Client Components only for forms, polling, and interactive review.
+
+| Area | Responsibility |
+| --- | --- |
+| Applications | Register and review target applications |
+| Scans | Configure, launch, cancel, and re-run scans |
+| Discovery | Review discovered routes, elements, and observed APIs |
+| Findings | Review classified findings and attached evidence |
+| Reports | Review readiness reports and scan history |
+| Investigation | Optional AI explanation of an existing finding |
+
+The frontend calls only the NestJS REST API. It does not execute checks, write evidence, or open the SQLite file.
+
+## Backend boundaries
+
+`apps/api` is a modular monolith. Each NestJS module owns one responsibility and talks to other modules through exported services, not through extra network hops.
+
+| Module | Responsibility |
+| --- | --- |
+| `health` | Process liveness |
+| `applications` | Target registration, base URL validation, scan defaults |
+| `scans` | Scan lifecycle, configuration snapshot, status, cancellation, re-run |
+| `runner` | In-process scan orchestration and stage sequencing |
+| `discovery` | Same-origin route crawl and interactive-element inventory |
+| `browser` | Playwright session, navigation, UI checks, screenshots, console and network capture |
+| `api-verification` | Direct HTTP checks against configured or discovered endpoints |
+| `cross-layer` | Correlation of UI actions with observed API calls and outcomes |
+| `evidence` | Persist screenshots, logs, request/response captures, and hashes |
+| `findings` | Deterministic classification, severity, fingerprinting, and deduplication |
+| `reports` | Readiness summary generated from stored scan results |
+| `history` | Prior scans, re-run comparison, and fix verification |
+| `ai-investigation` | Optional commentary on an existing finding; never required to create one |
+
+`packages` stays unused until a contract is genuinely shared by web and API.
+
+## Communication
+
+1. The operator uses the Next.js UI.
+2. The UI sends REST requests to NestJS for applications, scans, findings, evidence metadata, and reports.
+3. NestJS validates input, writes SQLite records, and starts the in-process runner.
+4. The runner calls discovery, Playwright, API verification, and cross-layer checks in order.
+5. Evidence files are written under the scan evidence directory. Structured results are written through Prisma.
+6. The UI polls scan status and reads findings, evidence, and reports from the API.
+7. Evidence files are served by the API through controlled download endpoints, not by exposing the filesystem.
+
+Scan progress uses polling for MVP. WebSockets are out of scope.
+
+## Scan execution
+
+A scan is a durable job with a frozen configuration snapshot.
+
+States: `queued` -> `running` -> `completed` | `failed` | `cancelled`.
+
+Stage order:
+
+1. Validate the target is reachable.
+2. Discover same-origin routes and interactive elements.
+3. Execute browser checks on discovered pages.
+4. Execute API checks on configured and observed endpoints.
+5. Correlate UI actions with API traffic.
+6. Classify findings from collected evidence.
+7. Generate the readiness report.
+8. If this scan is a re-run, compare fingerprints with the parent scan.
+
+The runner executes one scan at a time in MVP. A second launch request is rejected while a scan is `running`. Cancellation stops Playwright work and marks the scan `cancelled` without deleting collected evidence.
+
+There is no external queue. Job state lives in SQLite so a process restart can mark an interrupted `running` scan as `failed` with a recorded reason.
+
+## Evidence collection
+
+Every finding must point to stored evidence. A finding without evidence is not created.
+
+| Evidence type | Source | Storage |
+| --- | --- | --- |
+| Screenshot | Playwright | file + DB row |
+| Console log | Playwright page events | file or JSON row |
+| Network entry | Playwright request/response | structured row, bodies truncated |
+| Page snapshot | Discovery and browser stages | structured row |
+| API exchange | API verification | structured row, bodies truncated |
+| Correlation record | Cross-layer stage | structured row |
+
+Evidence paths are relative to a configured local directory. Each file stores size, content type, and SHA-256. Secrets, cookies, and authorization headers are redacted before persistence.
+
+## Results storage
+
+Prisma owns schema and migrations. SQLite is accessed only through Prisma from the API.
+
+Core entities:
+
+- `Application`: name, base URL, optional API base URL, created timestamps
+- `Scan`: application, status, config snapshot, parent scan for re-runs, started and finished timestamps
+- `DiscoveredRoute`: scan, URL, status, title, discovery source
+- `DiscoveredElement`: scan, route, role, name, selector hint, interactivity
+- `ObservedEndpoint`: scan, method, URL, status, source (`browser` or `direct`)
+- `CheckResult`: scan, check id, target, outcome (`pass`, `fail`, `error`, `skipped`)
+- `Evidence`: scan, type, path or payload reference, hash, redaction flag
+- `Finding`: scan, fingerprint, module, severity, title, status, evidence links
+- `Report`: scan, readiness verdict, counts, generated timestamp
+- `InvestigationNote`: optional AI or operator note attached to a finding
+
+Indexes follow access patterns: scans by application and created time, findings by scan and severity, fingerprints by application for re-run comparison.
+
+Deletion of an application is blocked while scans exist, or cascades only through an explicit operator action that also removes evidence files. Schema changes go through Prisma migrations.
+
+## Deterministic checks
+
+MVP findings come from rules, not from model output.
+
+Browser checks:
+
+- unreachable page or non-success document status
+- uncaught console error
+- failed same-origin request
+- broken internal link
+- missing document title
+- interactive control with no observable result after a safe activation
+
+API checks:
+
+- unreachable endpoint
+- unexpected status
+- non-JSON response when JSON is required
+- missing required field in a configured contract
+- response time above the configured timeout
+
+Cross-layer checks:
+
+- UI action that triggers a failed API call
+- successful UI confirmation with a failed or missing API mutation
+- API success with no corresponding UI update when that update is part of the recorded flow
+
+AI may later explain a finding. It does not create, suppress, or change severity of a deterministic finding in MVP.
+
+## Security and operating constraints
+
+- No login system. The tool is local and single-operator.
+- Target URLs are validated before any request is sent.
+- The crawler stays on the registered origin unless an explicit allowlist is added later.
+- Destructive actions such as delete, payment, or logout are not auto-activated in MVP.
+- Secrets stay in local environment files and are never committed.
+- Frontend permission checks are irrelevant because there is no auth; the API still validates every request.
+
+## Out of scope for this architecture
+
+- Authentication and multi-user tenancy
+- Microservices, Redis, Kafka, Docker as a runtime requirement
+- Multi-browser coverage beyond Chromium
+- Authenticated target flows
+- Visual regression baselines
+- CI plugins and hosted execution
+- Mandatory AI investigation

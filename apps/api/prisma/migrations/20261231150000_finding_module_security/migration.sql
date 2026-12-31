@@ -1,0 +1,1 @@
+-- FindingModule is stored as TEXT in SQLite; the new security value requires no table rewrite.

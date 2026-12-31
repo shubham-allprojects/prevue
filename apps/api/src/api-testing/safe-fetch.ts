@@ -1,0 +1,73 @@
+import {
+  normalizeAndValidateTargetUrl,
+  TargetUrlValidationError,
+} from '../applications/target-url.js';
+import type { ApiLimits } from './api-limits.js';
+
+export type SafeFetchResult = {
+  url: string;
+  status: number;
+  contentType: string | null;
+  durationMs: number;
+  body: string;
+  truncated: boolean;
+};
+
+export async function assertAllowedApiUrl(url: string, allowedOrigins: Set<string>): Promise<string> {
+  const normalized = await normalizeAndValidateTargetUrl(url);
+  const origin = new URL(normalized).origin;
+  if (!allowedOrigins.has(origin)) {
+    throw new TargetUrlValidationError('URL is outside the authorized API destinations.');
+  }
+  return normalized;
+}
+
+export async function safeGet(
+  url: string,
+  allowedOrigins: Set<string>,
+  limits: ApiLimits,
+): Promise<SafeFetchResult> {
+  const normalized = await assertAllowedApiUrl(url, allowedOrigins);
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), limits.requestTimeoutMs);
+
+  try {
+    const response = await fetch(normalized, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: { accept: 'application/json, text/plain, */*' },
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (location === null) {
+        throw new Error('Redirect response did not include a location.');
+      }
+      const redirected = new URL(location, normalized).toString();
+      return safeGet(redirected, allowedOrigins, limits);
+    }
+
+    const contentType = response.headers.get('content-type');
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const truncated = buffer.byteLength > limits.maxResponseBytes;
+    const body = buffer.subarray(0, limits.maxResponseBytes).toString('utf8');
+
+    return {
+      url: normalized,
+      status: response.status,
+      contentType,
+      durationMs: Date.now() - startedAt,
+      body,
+      truncated,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('API request timed out.', { cause: error });
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}

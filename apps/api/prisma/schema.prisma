@@ -1,0 +1,201 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum ScanStatus {
+  queued
+  running
+  completed
+  failed
+  cancelled
+}
+
+enum TestOutcome {
+  pass
+  fail
+  error
+  skipped
+  potential_issue
+  untested
+}
+
+enum FindingSeverity {
+  critical
+  high
+  medium
+  low
+  informational
+}
+
+enum FindingModule {
+  browser
+  api
+  cross_layer
+  accessibility
+  performance
+  security
+}
+
+enum FindingStatus {
+  open
+  resolved
+  reopened
+}
+
+enum FindingComparison {
+  introduced
+  persistent
+  resolved
+}
+
+enum EvidenceType {
+  screenshot
+  console
+  network
+  snapshot
+  api_exchange
+  correlation
+}
+
+model TargetApplication {
+  id         String   @id @default(cuid())
+  name       String
+  baseUrl    String   @unique
+  apiBaseUrl String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  scans      Scan[]
+}
+
+model Scan {
+  id                   String            @id @default(cuid())
+  targetApplicationId  String
+  parentScanId         String?
+  status               ScanStatus        @default(queued)
+  currentStage         String?
+  progressPercent      Int               @default(0)
+  configSnapshot       String
+  failureReason        String?
+  startedAt            DateTime?
+  finishedAt           DateTime?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  targetApplication    TargetApplication @relation(fields: [targetApplicationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  parentScan           Scan?             @relation("ScanRerun", fields: [parentScanId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reruns               Scan[]            @relation("ScanRerun")
+  discoveredRoutes     DiscoveredRoute[]
+  discoveredElements   DiscoveredElement[]
+  testResults          TestResult[]
+  findings             Finding[]
+  evidence             Evidence[]
+  report               Report?
+
+  @@index([targetApplicationId, createdAt])
+  @@index([status])
+  @@index([parentScanId])
+}
+
+model DiscoveredRoute {
+  id              String              @id @default(cuid())
+  scanId          String
+  url             String
+  httpStatus      Int?
+  title           String?
+  discoverySource String
+  createdAt       DateTime            @default(now())
+  scan            Scan                @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  elements        DiscoveredElement[]
+
+  @@unique([scanId, url])
+  @@index([scanId])
+}
+
+model DiscoveredElement {
+  id            String           @id @default(cuid())
+  scanId        String
+  routeId       String?
+  role          String?
+  name          String?
+  selectorHint  String?
+  isInteractive Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  scan          Scan             @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  route         DiscoveredRoute? @relation(fields: [routeId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([scanId, routeId, role, selectorHint])
+  @@index([scanId])
+  @@index([routeId])
+}
+
+model TestResult {
+  id        String      @id @default(cuid())
+  scanId    String
+  checkId   String
+  target    String
+  outcome   TestOutcome
+  createdAt DateTime    @default(now())
+  scan      Scan        @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([scanId, checkId, target])
+  @@index([scanId, outcome])
+}
+
+model Finding {
+  id                 String              @id @default(cuid())
+  scanId             String
+  fingerprint        String
+  classification     String
+  module             FindingModule
+  severity           FindingSeverity
+  title              String
+  status             FindingStatus       @default(open)
+  comparison         FindingComparison?
+  rootCause          String?
+  evidenceNotes      String?
+  assumptions        String?
+  reproductionSteps  String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  scan               Scan                @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  evidence           Evidence[]
+
+  @@unique([scanId, fingerprint])
+  @@index([scanId, severity])
+  @@index([scanId, status])
+  @@index([fingerprint])
+}
+
+model Report {
+  id         String   @id @default(cuid())
+  scanId     String   @unique
+  verdict    String
+  payload    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  scan       Scan     @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+}
+
+model Evidence {
+  id           String       @id @default(cuid())
+  scanId       String
+  findingId    String?
+  type         EvidenceType
+  relativePath String
+  sha256       String
+  byteSize     Int
+  contentType  String
+  redacted     Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+  scan         Scan         @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  finding      Finding?     @relation(fields: [findingId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([scanId, relativePath])
+  @@index([scanId])
+  @@index([findingId])
+}

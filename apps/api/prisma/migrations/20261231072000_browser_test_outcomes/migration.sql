@@ -1,0 +1,1 @@
+-- TestOutcome is stored as TEXT in SQLite; new values require no table rewrite.

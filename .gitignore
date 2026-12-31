@@ -41,3 +41,13 @@ apps/web/next-env.d.ts
 
 # NestJS
 apps/api/dist/
+
+# Generated Prisma client
+apps/api/src/generated/
+
+# Local Prevue data, SQLite database, and evidence files
+/data/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal

@@ -1,0 +1,79 @@
+import type { RegressionSummary } from '../regression/regression.service.js';
+import type { CheckCounts, ReadinessAssessment } from './readiness.js';
+
+export type ReportModuleId =
+  | 'discovery'
+  | 'browser'
+  | 'api'
+  | 'cross_layer'
+  | 'accessibility'
+  | 'performance'
+  | 'security'
+  | 'regression';
+
+export type ReportFinding = {
+  fingerprint: string;
+  title: string;
+  severity: string;
+  classification: string;
+  status: string;
+  comparison: string | null;
+  module: string;
+  reproductionSteps: string[];
+  evidence: Array<{
+    id: string;
+    type: string;
+    relativePath: string;
+    sha256: string;
+  }>;
+};
+
+export type ScanReportResponse = {
+  scanId: string;
+  applicationId: string;
+  scanStatus: string;
+  failureReason: string | null;
+  verdict: string;
+  generatedAt: string;
+  counts: {
+    routes: number;
+    elements: number;
+    testResults: number;
+    findings: number;
+    openFindings: number;
+    introduced: number;
+    persistent: number;
+    resolved: number;
+    reopened: number;
+    regressions: number;
+    expectedChanges: number;
+  };
+  checks: CheckCounts;
+  modules: Array<{
+    id: ReportModuleId;
+    status: 'completed' | 'partial' | 'not_run';
+    checks: CheckCounts;
+    untested: Array<{ checkId: string; target: string; outcome: string }>;
+  }>;
+  findings: ReportFinding[];
+  findingsBySeverity: Record<string, ReportFinding[]>;
+  findingsByClassification: Record<string, ReportFinding[]>;
+  coverage: {
+    routes: number;
+    elements: number;
+    maxPages: number;
+    maxDepth: number;
+    coverageLimited: boolean;
+    uncoveredRoutes: string[];
+    untestedElements: string[];
+    untestedAreas: string[];
+  };
+  regressionCounts: {
+    introduced: number;
+    persistent: number;
+    resolved: number;
+    reopened: number;
+  };
+  regression: RegressionSummary | null;
+  readiness: ReadinessAssessment;
+};

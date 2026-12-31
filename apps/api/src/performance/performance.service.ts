@@ -1,0 +1,309 @@
+import { Injectable } from '@nestjs/common';
+import { createServer } from 'node:net';
+import type { Page } from 'playwright';
+import { normalizeAndValidateTargetUrl } from '../applications/target-url.js';
+import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { PlaywrightSession } from '../browser/playwright-session.js';
+import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
+import { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { runLighthouseAudit } from './lighthouse-runner.js';
+import { PerformanceCancelledError, PerformanceTimeoutError } from './performance.errors.js';
+import { lighthouseSessionLock } from './session-lock.js';
+import { evaluateThresholds, metric, type MetricValue } from './thresholds.js';
+
+const LAB_DISCLAIMER =
+  'These values are laboratory measurements from Lighthouse and Chrome DevTools Protocol. They are not real-user performance.';
+
+@Injectable()
+export class PerformanceTestingService {
+  private cancelled = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly session: PlaywrightSession,
+  ) {}
+
+  isBrowserOpen(): boolean {
+    return this.session.isOpen();
+  }
+
+  async cancel(): Promise<void> {
+    this.cancelled = true;
+    await this.session.cancel();
+  }
+
+  async execute(
+    scanId: string,
+    origin: string,
+    limits: DiscoveryLimits,
+    onProgress?: (completed: number, total: number) => Promise<void>,
+  ): Promise<void> {
+    this.cancelled = false;
+    const startedAt = Date.now();
+    await lighthouseSessionLock.runExclusive(async () => {
+      const routes = await this.prisma.discoveredRoute.findMany({
+        where: { scanId },
+        orderBy: { createdAt: 'asc' },
+      });
+      const port = await allocateDebuggingPort();
+      const page = await this.session.open(origin, { remoteDebuggingPort: port });
+      const total = Math.max(routes.length, 1);
+      let completed = 0;
+
+      try {
+        for (const route of routes) {
+          this.assertActive(startedAt, limits.executionTimeoutMs);
+          await this.auditRoute(scanId, page, route.url, origin, limits, port);
+          completed += 1;
+          if (onProgress) {
+            await onProgress(completed, total);
+          }
+        }
+      } finally {
+        await this.session.close();
+      }
+    });
+  }
+
+  private async auditRoute(
+    scanId: string,
+    page: Page,
+    routeUrl: string,
+    origin: string,
+    limits: DiscoveryLimits,
+    port: number,
+  ): Promise<void> {
+    try {
+      const normalized = await normalizeAndValidateTargetUrl(routeUrl);
+      if (new URL(normalized).origin !== origin) {
+        await this.recordResult(scanId, 'perf.audit', routeUrl, 'untested');
+        return;
+      }
+
+      const lighthouseResult = await runLighthouseAudit(
+        normalized,
+        port,
+        limits.navigationTimeoutMs,
+      );
+      const cdpMetrics = await this.collectCdpMetrics(page, normalized, limits.navigationTimeoutMs);
+      const metrics = mergeMetrics(lighthouseResult.metrics, cdpMetrics);
+      const thresholds = evaluateThresholds(metrics);
+      const failed = thresholds.some((item) => item.outcome === 'fail');
+
+      await this.recordResult(scanId, 'perf.audit', routeUrl, failed ? 'fail' : 'pass');
+
+      const screenshotPath = failed ? await this.persistScreenshot(scanId, page, routeUrl) : null;
+      const payload = {
+        routeUrl: normalized,
+        measurementType: 'laboratory',
+        disclaimer: LAB_DISCLAIMER,
+        performanceScore: lighthouseResult.performanceScore,
+        metrics,
+        thresholds,
+        audits: lighthouseResult.audits,
+        cdpMetrics,
+        runtimeError: lighthouseResult.runtimeError,
+        screenshotPath,
+      };
+      const evidenceId = await this.persistJson(scanId, `perf-${routeUrl}`, payload);
+
+      for (const threshold of thresholds) {
+        await this.recordResult(scanId, threshold.checkId, routeUrl, threshold.outcome);
+        if (threshold.outcome !== 'fail') {
+          continue;
+        }
+        await this.recordFinding(scanId, threshold, routeUrl, evidenceId, screenshotPath);
+      }
+    } catch (error) {
+      if (this.cancelled || this.session.isCancelled()) {
+        throw new PerformanceCancelledError();
+      }
+      await this.recordResult(scanId, 'perf.audit', routeUrl, 'error');
+      if (error instanceof Error && error.message.toLowerCase().includes('timeout')) {
+        throw error;
+      }
+    }
+  }
+
+  private async collectCdpMetrics(
+    page: Page,
+    url: string,
+    navigationTimeoutMs: number,
+  ): Promise<MetricValue[]> {
+    try {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navigationTimeoutMs });
+      const client = await page.context().newCDPSession(page);
+      await client.send('Performance.enable');
+      const response = await client.send('Performance.getMetrics');
+      await client.detach().catch(() => undefined);
+      const values = new Map(response.metrics.map((item) => [item.name, item.value]));
+      return [
+        metric('cdp-js-heap-used', values.get('JSHeapUsedSize') ?? null, 'bytes'),
+        metric('cdp-documents', values.get('Documents') ?? null, 'count'),
+        metric('cdp-nodes', values.get('Nodes') ?? null, 'count'),
+        metric('cdp-layout-duration', values.get('LayoutDuration') ?? null, 'seconds'),
+      ];
+    } catch {
+      return [
+        metric('cdp-js-heap-used', null, 'bytes'),
+        metric('cdp-documents', null, 'count'),
+        metric('cdp-nodes', null, 'count'),
+        metric('cdp-layout-duration', null, 'seconds'),
+      ];
+    }
+  }
+
+  private async recordFinding(
+    scanId: string,
+    threshold: ReturnType<typeof evaluateThresholds>[number],
+    routeUrl: string,
+    evidenceId: string | null,
+    screenshotPath: string | null,
+  ): Promise<void> {
+    const fingerprint = `${threshold.checkId}:${routeUrl}`;
+    try {
+      const finding = await this.prisma.finding.create({
+        data: {
+          scanId,
+          fingerprint,
+          classification: 'confirmed_defect',
+          module: 'performance',
+          severity: threshold.severity === 'informational' ? 'medium' : threshold.severity,
+          title: `Laboratory ${threshold.checkId} exceeded the configured threshold on ${routeUrl}.`,
+          status: 'open',
+        },
+      });
+      if (evidenceId !== null) {
+        await this.prisma.evidence.update({
+          where: { id: evidenceId },
+          data: { findingId: finding.id },
+        });
+      }
+      if (screenshotPath !== null) {
+        const screenshot = await this.prisma.evidence.findUnique({
+          where: { scanId_relativePath: { scanId, relativePath: screenshotPath } },
+        });
+        if (screenshot !== null && screenshot.findingId === null) {
+          await this.prisma.evidence.update({
+            where: { id: screenshot.id },
+            data: { findingId: finding.id },
+          });
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+        throw error;
+      }
+    }
+  }
+
+  private async persistScreenshot(scanId: string, page: Page, routeUrl: string): Promise<string | null> {
+    const image = await page.screenshot({ fullPage: true }).catch(() => null);
+    if (image === null) {
+      return null;
+    }
+    const stored = storeEvidenceFile(
+      scanId,
+      `perf-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
+      image,
+      'image/png',
+    );
+    try {
+      await this.prisma.evidence.create({
+        data: {
+          scanId,
+          type: 'screenshot',
+          relativePath: stored.relativePath,
+          sha256: stored.sha256,
+          byteSize: stored.byteSize,
+          contentType: stored.contentType,
+          redacted: false,
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+        throw error;
+      }
+    }
+    return stored.relativePath;
+  }
+
+  private async persistJson(scanId: string, name: string, payload: unknown): Promise<string | null> {
+    const stored = storeEvidenceFile(
+      scanId,
+      `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
+      Buffer.from(JSON.stringify(payload), 'utf8'),
+      'application/json',
+    );
+    try {
+      const evidence = await this.prisma.evidence.create({
+        data: {
+          scanId,
+          type: 'snapshot',
+          relativePath: stored.relativePath,
+          sha256: stored.sha256,
+          byteSize: stored.byteSize,
+          contentType: stored.contentType,
+          redacted: true,
+        },
+      });
+      return evidence.id;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const existing = await this.prisma.evidence.findUnique({
+          where: { scanId_relativePath: { scanId, relativePath: stored.relativePath } },
+        });
+        return existing?.id ?? null;
+      }
+      throw error;
+    }
+  }
+
+  private async recordResult(
+    scanId: string,
+    checkId: string,
+    target: string,
+    outcome: 'pass' | 'fail' | 'error' | 'untested',
+  ): Promise<void> {
+    try {
+      await this.prisma.testResult.create({
+        data: { scanId, checkId, target, outcome },
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+        throw error;
+      }
+    }
+  }
+
+  private assertActive(startedAt: number, executionTimeoutMs: number): void {
+    if (this.cancelled || this.session.isCancelled()) {
+      throw new PerformanceCancelledError();
+    }
+    if (Date.now() - startedAt >= executionTimeoutMs) {
+      throw new PerformanceTimeoutError();
+    }
+  }
+}
+
+function mergeMetrics(lighthouseMetrics: MetricValue[], cdpMetrics: MetricValue[]): MetricValue[] {
+  return [...lighthouseMetrics, ...cdpMetrics];
+}
+
+async function allocateDebuggingPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        server.close();
+        reject(new Error('Unable to allocate a Chromium debugging port.'));
+        return;
+      }
+      const port = address.port;
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+    server.on('error', reject);
+  });
+}
