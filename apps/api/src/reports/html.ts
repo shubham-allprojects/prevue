@@ -1,80 +1,111 @@
-import type { ScanReportResponse } from './report.types.js';
+import type { ReportFinding, ScanReportResponse } from './report.types.js';
 
-export function renderReportHtml(report: ScanReportResponse): string {
-  const moduleRows = report.modules
-    .map(
-      (module) => `<tr>
-        <td>${escapeHtml(module.id)}</td>
-        <td>${escapeHtml(module.status)}</td>
-        <td>${module.checks.total}</td>
-        <td>${module.checks.passed}</td>
-        <td>${module.checks.failed}</td>
-        <td>${module.checks.potential}</td>
-        <td>${module.checks.untested}</td>
-      </tr>`,
-    )
-    .join('');
+export type HtmlReportEvidence = ReportFinding['evidence'][number] & {
+  previewDataUri?: string;
+};
 
-  const findingRows = report.findings
-    .map(
-      (finding) => `<tr>
-        <td>${escapeHtml(finding.fingerprint)}</td>
-        <td>${escapeHtml(finding.module)}</td>
-        <td>${escapeHtml(finding.severity)}</td>
-        <td>${escapeHtml(finding.classification)}</td>
-        <td>${escapeHtml(finding.status)}</td>
-        <td>${escapeHtml(finding.comparison ?? '')}</td>
-        <td>${escapeHtml(finding.reproductionSteps.join(' '))}</td>
-        <td>${escapeHtml(finding.evidence.map((item) => item.relativePath).join(', ') || 'none')}</td>
-      </tr>`,
-    )
-    .join('');
+export type HtmlScanReport = Omit<ScanReportResponse, 'findings'> & {
+  findings: Array<Omit<ReportFinding, 'evidence'> & { evidence: HtmlReportEvidence[] }>;
+};
+
+const INTERNAL_ID = /\b[a-z0-9]{20,}\b/gi;
+const CHECK_ID = /\b[a-z][a-z0-9]*(?:\.[a-z0-9_-]+)+\b/gi;
+
+export function renderReportHtml(report: HtmlScanReport | ScanReportResponse): string {
+  const applicationUrl = report.applicationUrl ?? 'Scanned application';
+  const findingSections = report.findings.map((finding) => renderFinding(finding)).join('');
+  const problemCount = report.findings.length;
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Prevue scan report ${escapeHtml(report.scanId)}</title>
+  <title>Prevue fix report</title>
   <style>
     body { font-family: sans-serif; margin: 24px; color: #111; }
-    table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }
-    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
-    h1, h2 { margin-top: 24px; }
+    h1, h2, h3 { margin-top: 24px; }
+    article { border: 1px solid #ccc; padding: 12px 16px; margin-bottom: 16px; }
+    img { max-width: 100%; height: auto; border: 1px solid #ddd; }
+    .muted { color: #555; }
   </style>
 </head>
 <body>
-  <h1>Prevue scan report</h1>
-  <p>Scan ${escapeHtml(report.scanId)} for application ${escapeHtml(report.applicationId)}</p>
-  <p>Status: ${escapeHtml(report.scanStatus)}. Verdict: ${escapeHtml(report.verdict)}</p>
-  <p>${escapeHtml(report.readiness.disclaimer)}</p>
-  <h2>Readiness blockers</h2>
-  ${renderList(report.readiness.blockers)}
-  <h2>Warnings</h2>
-  ${renderList(report.readiness.warnings)}
-  <h2>Limitations</h2>
-  ${renderList(report.readiness.limitations)}
-  <h2>Check totals</h2>
-  <p>Total ${report.checks.total}, passed ${report.checks.passed}, failed ${report.checks.failed}, potential ${report.checks.potential}, untested ${report.checks.untested}</p>
-  <h2>Modules</h2>
-  <table>
-    <thead><tr><th>Module</th><th>Status</th><th>Total</th><th>Passed</th><th>Failed</th><th>Potential</th><th>Untested</th></tr></thead>
-    <tbody>${moduleRows}</tbody>
-  </table>
-  <h2>Coverage gaps</h2>
-  ${renderList([
-    ...report.coverage.uncoveredRoutes.map((item) => `Route not tested: ${item}`),
-    ...report.coverage.untestedElements.map((item) => `Element not tested: ${item}`),
-    ...report.coverage.untestedAreas.map((item) => `Untested area: ${item}`),
-  ])}
-  <h2>Findings</h2>
-  <table>
-    <thead><tr><th>Fingerprint</th><th>Module</th><th>Severity</th><th>Classification</th><th>Status</th><th>Comparison</th><th>Reproduction</th><th>Evidence</th></tr></thead>
-    <tbody>${findingRows}</tbody>
-  </table>
-  <h2>Regression</h2>
-  <p>Introduced ${report.regressionCounts.introduced}, persistent ${report.regressionCounts.persistent}, resolved ${report.regressionCounts.resolved}, reopened ${report.regressionCounts.reopened}</p>
+  <h1>Prevue fix report</h1>
+  <p>Application: ${escapeHtml(applicationUrl)}</p>
+  <p>Scan status: ${escapeHtml(report.scanStatus)}. Problems found: ${problemCount}.</p>
+  ${report.failureReason ? `<p>The scan did not complete: ${escapeHtml(report.failureReason)}</p>` : ''}
+  <h2>Problems</h2>
+  ${problemCount === 0 ? '<p>No problems were recorded.</p>' : findingSections}
 </body>
 </html>`;
+}
+
+function renderFinding(finding: HtmlScanReport['findings'][number]): string {
+  const title = displayText(finding.title, finding.affectedUrl);
+  const screenshots = finding.evidence
+    .filter((item) => item.previewDataUri)
+    .map(
+      (item) =>
+        `<p><img src="${escapeHtml(item.previewDataUri ?? '')}" alt="Screenshot of the affected page" /></p>`,
+    )
+    .join('');
+  const otherEvidence = finding.evidence
+    .filter((item) => !item.previewDataUri)
+    .map((item) => `<li>${escapeHtml(evidenceLabel(item.type))}${item.available === false ? ' (unavailable)' : ''}</li>`)
+    .join('');
+
+  return `<article>
+    <h3>${escapeHtml(title)}</h3>
+    <p>Severity: ${escapeHtml(finding.severity)}</p>
+    <p>Affected URL: ${escapeHtml(finding.affectedUrl ?? 'Not recorded.')}</p>
+    <p>${escapeHtml(displayText(finding.description ?? finding.title, finding.affectedUrl))}</p>
+    <h4>Steps to reproduce</h4>
+    ${renderList(finding.reproductionSteps.map((step) => displayText(step, finding.affectedUrl)))}
+    <h4>Expected behaviour</h4>
+    <p>${escapeHtml(displayText(finding.expectedBehavior ?? 'Expected behaviour was not recorded.', finding.affectedUrl))}</p>
+    <h4>Actual behaviour</h4>
+    <p>${escapeHtml(displayText(finding.actualBehavior ?? 'Actual behaviour was not recorded.', finding.affectedUrl))}</p>
+    <h4>Suggested fix</h4>
+    <p>${escapeHtml(displayText(finding.suggestedFix ?? 'No suggested fix was recorded.', finding.affectedUrl))}</p>
+    <h4>Evidence</h4>
+    ${screenshots.length > 0 ? screenshots : ''}
+    ${otherEvidence.length > 0 ? `<ul>${otherEvidence}</ul>` : screenshots.length === 0 ? '<p>None.</p>' : ''}
+  </article>`;
+}
+
+function displayText(value: string, affectedUrl?: string | null): string {
+  let text = value.replace(/Screenshot stored at \S+/gi, '').replace(/\S+\.png\b/gi, '').trim();
+  INTERNAL_ID.lastIndex = 0;
+  text = text.replace(INTERNAL_ID, affectedUrl && affectedUrl.length > 0 ? affectedUrl : 'this page');
+  CHECK_ID.lastIndex = 0;
+  text = text.replace(CHECK_ID, (checkId) =>
+    checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,
+  );
+  return text
+    .replace(/\bfailed for\b/gi, 'on')
+    .replace(/\bfailed on\b/gi, 'on')
+    .replace(/\breported a potential issue for\b/gi, 'may have a problem on')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function humanizeCheckId(checkId: string): string {
+  const last = checkId.split('.').pop() ?? checkId;
+  const words = last.replaceAll('_', ' ').replaceAll('-', ' ').trim();
+  if (words.length === 0) {
+    return checkId;
+  }
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function evidenceLabel(type: string): string {
+  if (type === 'screenshot') return 'Screenshot';
+  if (type === 'console') return 'Console output';
+  if (type === 'network') return 'Network record';
+  if (type === 'snapshot') return 'Page snapshot';
+  if (type === 'api_exchange') return 'API exchange';
+  if (type === 'correlation') return 'Related failure';
+  return 'Evidence';
 }
 
 function renderList(items: string[]): string {

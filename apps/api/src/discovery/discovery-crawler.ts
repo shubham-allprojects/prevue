@@ -5,6 +5,8 @@ import {
   TargetUrlValidationError,
 } from '../applications/target-url.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import type { DiscoveryLimits } from './discovery-limits.js';
 
 export type DiscoveredElementDraft = {
@@ -44,7 +46,10 @@ type QueueItem = {
 
 @Injectable()
 export class DiscoveryCrawler {
-  constructor(private readonly session: PlaywrightSession) {}
+  constructor(
+    private readonly session: PlaywrightSession,
+    private readonly scanControl: ScanControl,
+  ) {}
 
   isBrowserOpen(): boolean {
     return this.session.isOpen();
@@ -52,6 +57,10 @@ export class DiscoveryCrawler {
 
   async cancel(): Promise<void> {
     await this.session.cancel();
+  }
+
+  resetCancellation(): void {
+    this.session.resetCancellation();
   }
 
   async crawl(
@@ -64,7 +73,9 @@ export class DiscoveryCrawler {
     const visited = new Set<string>();
     const queue: QueueItem[] = [{ url: startUrl, depth: 0, source: 'seed' }];
 
+    this.scanControl.throwIfCancelled();
     await this.session.open(origin);
+    this.scanControl.throwIfCancelled();
 
     try {
       while (queue.length > 0) {
@@ -122,7 +133,7 @@ export class DiscoveryCrawler {
       }
       title = (await page.title()).trim() || null;
     } catch (error) {
-      if (this.session.isCancelled()) {
+      if (this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new DiscoveryCancelledError();
       }
       if (item.source === 'seed') {
@@ -279,10 +290,10 @@ export class DiscoveryCrawler {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.session.isCancelled()) {
+    if (this.session.isCancelled() || this.scanControl.isCancelled()) {
       throw new DiscoveryCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new DiscoveryTimeoutError();
     }
   }

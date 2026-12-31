@@ -6,6 +6,8 @@ import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma, type TestOutcome } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import {
   BrowserTestingCancelledError,
   BrowserTestingTimeoutError,
@@ -81,6 +83,7 @@ export class BrowserTestingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly session: PlaywrightSession,
+    private readonly scanControl: ScanControl,
   ) {}
 
   isBrowserOpen(): boolean {
@@ -107,7 +110,9 @@ export class BrowserTestingService {
       orderBy: { createdAt: 'asc' },
     });
 
+    this.scanControl.throwIfCancelled();
     const page = await this.session.open(origin);
+    this.scanControl.throwIfCancelled();
     const total = Math.max(routes.length, 1);
     let completed = 0;
 
@@ -326,7 +331,7 @@ export class BrowserTestingService {
         );
       }
     } catch (error) {
-      if (this.session.isCancelled()) {
+      if (this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new BrowserTestingCancelledError();
       }
       await this.record(scanId, page, {
@@ -868,10 +873,10 @@ export class BrowserTestingService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.session.isCancelled()) {
+    if (this.session.isCancelled() || this.scanControl.isCancelled()) {
       throw new BrowserTestingCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new BrowserTestingTimeoutError();
     }
   }

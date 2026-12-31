@@ -1,30 +1,69 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { usePathname, useRouter } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
+import { FindingReviewPanel } from '@/components/findings/finding-review-panel';
 import { MainContent } from '@/components/layout/main-content';
-import { PageHeader } from '@/components/layout/page-header';
-import { QueryState } from '@/components/resources/query-state';
+import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
+import { ScanProgress } from '@/components/scans/scan-progress';
 import { Badge } from '@/components/ui/badge';
-import { apiGet } from '@/lib/api';
-import type { Application, Finding, ScanDetails, ScanReport } from '@/lib/api-types';
-import { formatDateTime, readinessLabel } from '@/lib/format';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { ErrorState } from '@/components/ui/error-state';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
+import { ApiError, apiGet, apiSend } from '@/lib/api';
+import type { Application, Finding, ScanDetails } from '@/lib/api-types';
+import { displayScanUrl } from '@/lib/finding-display';
+import { formatDateTime, isTerminalScan } from '@/lib/format';
+import { invalidateScanWorkspace } from '@/lib/query-keys';
+import { downloadReportFile } from '@/lib/reports';
+import {
+  isActiveScan,
+  isPausableScan,
+  problemCountLabel,
+  scanStatusLabel,
+  scanStatusVariant,
+} from '@/lib/scan-status';
+import { useIsClient } from '@/lib/use-is-client';
 
-export function ScanDetailView({ scanId }: { scanId: string }) {
+function pauseUnsupportedMessage(error: unknown, action: 'pause' | 'resume'): string {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501)) {
+    return action === 'pause'
+      ? 'Pause is not available. The scan is still running.'
+      : 'Resume is not available. The scan was not resumed.';
+  }
+  return error instanceof Error ? error.message : 'The API request failed.';
+}
+
+export function ScanDetailView({
+  scanId,
+  initialFindingId,
+}: {
+  scanId: string;
+  initialFindingId?: string;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const queryClient = useQueryClient();
+  const [reportPending, setReportPending] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(initialFindingId ?? null);
+  const datesReady = useIsClient();
+
   const scanQuery = useQuery({
     queryKey: ['scan', scanId],
     queryFn: () => apiGet<ScanDetails>(`/scans/${scanId}`),
+    refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
   });
   const findingsQuery = useQuery({
     queryKey: ['findings', { scanId }],
     queryFn: () => apiGet<Finding[]>(`/findings?scanId=${scanId}`),
-  });
-  const reportQuery = useQuery({
-    queryKey: ['report', scanId],
-    queryFn: () => apiGet<ScanReport>(`/scans/${scanId}/report`),
-    enabled: scanQuery.data
-      ? scanQuery.data.status !== 'queued' && scanQuery.data.status !== 'running'
-      : false,
+    refetchInterval: () => (isActiveScan(scanQuery.data?.status ?? '') ? 2000 : false),
   });
   const applicationQuery = useQuery({
     queryKey: ['application', scanQuery.data?.applicationId],
@@ -33,68 +72,324 @@ export function ScanDetailView({ scanId }: { scanId: string }) {
   });
 
   const scan = scanQuery.data;
-  const readiness = reportQuery.data
-    ? readinessLabel(reportQuery.data.readiness.verdict, scan?.status ?? '')
-    : readinessLabel(null, scan?.status ?? '');
+  const application = applicationQuery.data;
+  const findings = useMemo(() => findingsQuery.data ?? [], [findingsQuery.data]);
+  const active = scan ? isActiveScan(scan.status) : false;
+  const paused = scan?.status === 'paused';
+  const scanUrl = displayScanUrl(application?.baseUrl);
+  const scanDate = scan && datesReady ? formatDateTime(scan.startedAt ?? scan.createdAt) : '—';
+
+  function openFinding(findingId: string) {
+    setSelectedFindingId(findingId);
+    router.replace(`${pathname}?finding=${encodeURIComponent(findingId)}`, { scroll: false });
+  }
+
+  function closeFinding() {
+    setSelectedFindingId(null);
+    router.replace(pathname, { scroll: false });
+  }
+
+  const rerunMutation = useMutation({
+    mutationFn: () => {
+      if (!scan) {
+        throw new Error('Scan details are unavailable.');
+      }
+      return apiSend<ScanDetails>('/scans', 'POST', {
+        applicationId: scan.applicationId,
+        ...(scan.status === 'completed' ? { parentScanId: scan.id } : {}),
+      });
+    },
+    onSuccess: async (nextScan) => {
+      await invalidateScanWorkspace(queryClient, nextScan.id);
+      router.push(`/scans/${nextScan.id}`);
+    },
+    onError: (error) => {
+      toast.add({
+        title: 'Unable to scan again',
+        description: error instanceof Error ? error.message : 'The API request failed.',
+        type: 'error',
+      });
+    },
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: (action: 'pause' | 'resume') =>
+      apiSend<ScanDetails>(`/scans/${scanId}/${action}`, 'POST'),
+    onSuccess: async (nextScan, action) => {
+      queryClient.setQueryData(['scan', scanId], nextScan);
+      await invalidateScanWorkspace(queryClient, scanId);
+      if (action === 'pause' && nextScan.status !== 'paused') {
+        toast.add({
+          title: 'Scan was not paused',
+          description: 'The scan status did not change to Paused.',
+          type: 'error',
+        });
+        return;
+      }
+      if (action === 'resume' && nextScan.status === 'paused') {
+        toast.add({
+          title: 'Scan was not resumed',
+          description: 'The scan is still paused.',
+          type: 'error',
+        });
+        return;
+      }
+      toast.add({
+        title: nextScan.status === 'paused' ? 'Scan paused' : 'Scan resumed',
+        description:
+          nextScan.status === 'paused'
+            ? 'The scan is paused.'
+            : 'The scan is running again.',
+        type: 'success',
+      });
+    },
+    onError: (error, action) => {
+      toast.add({
+        title: action === 'pause' ? 'Unable to pause scan' : 'Unable to resume scan',
+        description: pauseUnsupportedMessage(error, action),
+        type: 'error',
+      });
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () => apiSend<ScanDetails>(`/scans/${scanId}/cancel`, 'POST'),
+    onSuccess: async (nextScan) => {
+      queryClient.setQueryData(['scan', scanId], nextScan);
+      await invalidateScanWorkspace(queryClient, scanId);
+      setCancelOpen(false);
+      if (nextScan.status !== 'cancelled') {
+        toast.add({
+          title: 'Scan was not cancelled',
+          description: 'The scan status did not change to Cancelled.',
+          type: 'error',
+        });
+        return;
+      }
+      toast.add({
+        title: 'Scan cancelled',
+        description: 'The scan was stopped.',
+        type: 'success',
+      });
+    },
+    onError: (error) => {
+      toast.add({
+        title: 'Unable to cancel scan',
+        description: error instanceof Error ? error.message : 'The API request failed.',
+        type: 'error',
+      });
+    },
+  });
+
+  const actionPending = pauseMutation.isPending || cancelMutation.isPending;
+
+  async function downloadReport(format: 'html' | 'json') {
+    if (!scan) {
+      return;
+    }
+    setReportPending(true);
+    try {
+      await downloadReportFile(scan.id, format);
+    } catch (error) {
+      toast.add({
+        title: 'Unable to download report',
+        description:
+          error instanceof Error ? error.message : `The ${format.toUpperCase()} report could not be downloaded.`,
+        type: 'error',
+      });
+    } finally {
+      setReportPending(false);
+    }
+  }
 
   return (
-    <MainContent>
-      <PageHeader title="Scan details" description={applicationQuery.data?.name ?? 'Scan record'} />
-      <QueryState
-        isPending={scanQuery.isPending}
-        isError={scanQuery.isError}
-        error={scanQuery.error}
-        isEmpty={false}
-        emptyTitle="Scan not found"
-        emptyDescription="The requested scan is unavailable."
-        onRetry={() => void scanQuery.refetch()}
-      >
-        {scan ? (
-          <div className="space-y-4">
-            <dl className="grid gap-3 rounded-xl border border-border bg-surface p-4 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="text-muted-foreground">Status</dt>
-                <dd className="mt-1 font-medium">{scan.status}</dd>
+    <MainContent className="max-w-4xl">
+      <p>
+        <Link href="/" className="text-sm text-muted-foreground hover:underline">
+          Scan another application
+        </Link>
+      </p>
+
+      {scanQuery.isPending ? (
+        <div className="space-y-3" aria-busy="true">
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+        </div>
+      ) : null}
+
+      {scanQuery.isError ? (
+        <ErrorState
+          title="Unable to load scan"
+          description={
+            scanQuery.error instanceof Error ? scanQuery.error.message : 'The API request failed.'
+          }
+          action={
+            <Button type="button" variant="outline" onClick={() => void scanQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
+      ) : null}
+
+      {scan ? (
+        <div className="min-w-0 space-y-5">
+          <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-semibold tracking-tight" title={scanUrl}>
+                  {scanUrl}
+                </h1>
+                <Badge variant={scanStatusVariant(scan.status)}>{scanStatusLabel(scan.status)}</Badge>
               </div>
-              <div>
-                <dt className="text-muted-foreground">Readiness</dt>
-                <dd className="mt-1">
-                  <Badge>{readiness}</Badge>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">Started</dt>
-                <dd className="mt-1 font-medium">{formatDateTime(scan.startedAt ?? scan.createdAt)}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">Finished</dt>
-                <dd className="mt-1 font-medium">{formatDateTime(scan.finishedAt)}</dd>
-              </div>
-            </dl>
-            <section className="rounded-xl border border-border bg-surface">
-              <h2 className="border-b border-border px-4 py-3 text-sm font-medium">Findings</h2>
-              {(findingsQuery.data?.length ?? 0) === 0 ? (
-                <p className="px-4 py-3 text-sm text-muted-foreground">
-                  No findings recorded for this scan.
-                </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {scanDate}
+                {findingsQuery.isSuccess ? ` · ${problemCountLabel(findings.length)}` : ''}
+              </p>
+            </div>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+              {active ? (
+                <>
+                  {isPausableScan(scan.status) ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full sm:w-auto"
+                      disabled={actionPending}
+                      onClick={() => pauseMutation.mutate(paused ? 'resume' : 'pause')}
+                    >
+                      {pauseMutation.isPending ? (
+                        <Spinner />
+                      ) : paused ? (
+                        <PlayIcon />
+                      ) : (
+                        <PauseIcon />
+                      )}
+                      {pauseMutation.isPending
+                        ? paused
+                          ? 'Resuming…'
+                          : 'Pausing…'
+                        : paused
+                          ? 'Resume'
+                          : 'Pause'}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    className="w-full sm:w-auto"
+                    disabled={actionPending || scan.status === 'cancelled'}
+                    onClick={() => setCancelOpen(true)}
+                  >
+                    {cancelMutation.isPending ? <Spinner /> : null}
+                    {cancelMutation.isPending ? 'Cancelling…' : 'Cancel Scan'}
+                  </Button>
+                </>
               ) : (
-                <ul>
-                  {findingsQuery.data?.map((finding) => (
-                    <li key={finding.id} className="border-b border-border last:border-0">
-                      <Link
-                        href={`/findings/${finding.id}`}
-                        className="block px-4 py-3 hover:bg-muted/40"
-                      >
-                        {finding.title}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <Button
+                    type="button"
+                    className="w-full sm:w-auto"
+                    disabled={!isTerminalScan(scan.status) || reportPending}
+                    onClick={() => void downloadReport('html')}
+                  >
+                    {reportPending ? <Spinner /> : <DownloadIcon />}
+                    {reportPending ? 'Exporting…' : 'Export Fix Report'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full sm:w-auto"
+                    disabled={rerunMutation.isPending}
+                    onClick={() => rerunMutation.mutate()}
+                  >
+                    {rerunMutation.isPending ? <Spinner /> : null}
+                    {rerunMutation.isPending ? 'Starting…' : 'Scan again'}
+                  </Button>
+                </>
               )}
-            </section>
-          </div>
-        ) : null}
-      </QueryState>
+            </div>
+          </header>
+
+          {paused ? (
+            <p className="rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
+              This scan is paused.
+            </p>
+          ) : null}
+
+          {scan.failureReason ? (
+            <ErrorState title="Scan did not complete" description={scan.failureReason} />
+          ) : null}
+
+          <ScanProgress
+            status={scan.status}
+            currentStage={scan.currentStage}
+            progressPercent={scan.progressPercent}
+          />
+
+          {isTerminalScan(scan.status) ? (
+            <p className="text-sm text-muted-foreground">
+              Also download as{' '}
+              <button
+                type="button"
+                className="underline-offset-4 hover:underline disabled:opacity-50"
+                disabled={reportPending}
+                onClick={() => void downloadReport('html')}
+              >
+                HTML
+              </button>
+              {' or '}
+              <button
+                type="button"
+                className="underline-offset-4 hover:underline disabled:opacity-50"
+                disabled={reportPending}
+                onClick={() => void downloadReport('json')}
+              >
+                JSON
+              </button>
+              .
+            </p>
+          ) : null}
+
+          <section className="space-y-3">
+            <h2 className="text-sm font-medium">Problems found</h2>
+            <ScanFindingsTab
+              scanId={scan.id}
+              findings={findings}
+              isPending={findingsQuery.isPending}
+              isError={findingsQuery.isError}
+              error={findingsQuery.error}
+              onRetry={() => void findingsQuery.refetch()}
+              onOpenFinding={openFinding}
+            />
+          </section>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={cancelOpen}
+        title="Cancel this scan?"
+        description="The scan will stop. Problems already found will stay available."
+        confirmLabel="Cancel Scan"
+        pending={cancelMutation.isPending}
+        pendingLabel="Cancelling…"
+        onOpenChange={setCancelOpen}
+        onConfirm={() => {
+          if (!cancelMutation.isPending) {
+            cancelMutation.mutate();
+          }
+        }}
+      />
+
+      <FindingReviewPanel
+        findingId={selectedFindingId}
+        open={selectedFindingId !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            closeFinding();
+          }
+        }}
+      />
     </MainContent>
   );
 }

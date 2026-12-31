@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { FindingsService, type FindingResponse } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import { RegressionQueryDto } from './dto/regression-query.dto.js';
 import {
   classifyIntroducedFinding,
@@ -64,6 +66,7 @@ export class RegressionTestingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly findingsService: FindingsService,
+    private readonly scanControl: ScanControl,
   ) {}
 
   cancel(): void {
@@ -75,7 +78,8 @@ export class RegressionTestingService {
     executionTimeoutMs: number,
     onProgress?: (completed: number, total: number) => Promise<void>,
   ): Promise<void> {
-    this.cancelled = false;
+    this.cancelled = this.scanControl.isCancelled();
+    await this.scanControl.checkpoint(scanId);
     const startedAt = Date.now();
     this.assertActive(startedAt, executionTimeoutMs);
 
@@ -344,10 +348,10 @@ export class RegressionTestingService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.cancelled) {
+    if (this.cancelled || this.scanControl.isCancelled()) {
       throw new RegressionCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new RegressionTimeoutError();
     }
   }

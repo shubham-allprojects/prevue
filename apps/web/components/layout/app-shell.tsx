@@ -1,64 +1,51 @@
-'use client';
-
-import { useState, type ReactNode } from 'react';
-import { usePathname } from 'next/navigation';
-import { MenuIcon } from 'lucide-react';
-import { AppSidebar } from '@/components/layout/app-sidebar';
-import { Button } from '@/components/ui/button';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
+import Image from 'next/image';
+import Link from 'next/link';
+import type { ReactNode } from 'react';
+import logo from '@/assets/prevue-logo.png';
+import { OwnerLabel } from '@/components/layout/owner-label';
+import { ThemeSwitcher } from '@/components/theme/theme-switcher';
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const [openPath, setOpenPath] = useState<string | null>(null);
-  const mobileNavOpen = openPath === pathname;
-
   return (
-    <div className="flex min-h-svh bg-background">
+    <div className="flex min-h-svh flex-col bg-background">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-sm"
       >
         Skip to content
       </a>
-      <div className="hidden md:sticky md:top-0 md:flex md:h-svh">
-        <AppSidebar />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[var(--header-height)] items-center gap-2 border-b border-border px-3 md:hidden">
-          <Sheet
-            open={mobileNavOpen}
-            onOpenChange={(open) => setOpenPath(open ? pathname : null)}
+      <header className="border-b border-border">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-[var(--page-padding)] py-3 sm:flex-row sm:items-center sm:justify-between">
+          <Link
+            href="/"
+            className="flex min-w-0 items-center gap-2 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            <SheetTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label="Open navigation" />}
-            >
-              <MenuIcon />
-            </SheetTrigger>
-            <SheetContent side="left" className="w-[var(--sidebar-width)] p-0" showCloseButton>
-              <SheetHeader className="sr-only">
-                <SheetTitle>Navigation</SheetTitle>
-                <SheetDescription>Prevue application layout</SheetDescription>
-              </SheetHeader>
-              <AppSidebar className="w-full border-r-0" />
-            </SheetContent>
-          </Sheet>
-          <p className="text-sm font-semibold tracking-tight">Prevue</p>
-        </header>
-        <main
-          id="main-content"
-          className="flex min-h-0 flex-1 flex-col overflow-x-hidden"
-          tabIndex={-1}
-        >
-          {children}
-        </main>
-      </div>
+            <Image
+              src={logo}
+              alt=""
+              width={36}
+              height={31}
+              className="h-8 w-auto object-contain"
+              priority
+            />
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold tracking-tight">Prevue</span>
+              <span className="block truncate text-[0.7rem] text-muted-foreground">
+                Scan an application
+              </span>
+            </span>
+          </Link>
+          <div className="flex items-center gap-3">
+            <ThemeSwitcher />
+            <p className="text-xs text-muted-foreground sm:text-sm">
+              <OwnerLabel />
+            </p>
+          </div>
+        </div>
+      </header>
+      <main id="main-content" className="flex min-h-0 flex-1 flex-col overflow-x-hidden" tabIndex={-1}>
+        {children}
+      </main>
     </div>
   );
 }

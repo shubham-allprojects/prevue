@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query, StreamableFile } from '@nestjs/common';
+import { createReadStream } from 'node:fs';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
 import { UpdateFindingDto } from './dto/update-finding.dto.js';
@@ -23,6 +24,22 @@ export class FindingsController {
     reopened: FindingResponse[];
   }> {
     return this.findingsService.compare(query);
+  }
+
+  @Get(':id/evidence/:evidenceId/file')
+  async getEvidenceFile(
+    @Param('id') id: string,
+    @Param('evidenceId') evidenceId: string,
+    @Query('download') download?: string,
+  ): Promise<StreamableFile> {
+    const file = await this.findingsService.getEvidenceFile(id, evidenceId);
+    const safeName = file.fileName.replaceAll(/["\r\n]/g, '_');
+    const asAttachment = download === '1' || download === 'true';
+    return new StreamableFile(createReadStream(file.absolutePath), {
+      type: file.contentType,
+      length: file.byteSize,
+      disposition: `${asAttachment ? 'attachment' : 'inline'}; filename="${safeName}"`,
+    });
   }
 
   @Get(':id')

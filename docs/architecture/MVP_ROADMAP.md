@@ -9,12 +9,12 @@ This roadmap implements the architecture in `docs/architecture/PROJECT_ARCHITECT
 
 By 11 January 2027 an operator can:
 
-1. Register a target application.
-2. Configure and launch a scan.
+1. Enter a URL and start a scan.
+2. Watch scan progress, including pause, resume, and cancel.
 3. Discover routes and interactive elements.
-4. Run supported browser, API, and cross-layer checks.
+4. Run supported browser, API, accessibility, performance, security, and cross-layer checks.
 5. Review evidence-backed findings.
-6. Generate a readiness report.
+6. Export a JSON or HTML report.
 7. Re-run the scan to verify fixes.
 
 The product is usable without an AI provider.

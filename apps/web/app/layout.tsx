@@ -7,14 +7,13 @@ import { QueryProvider } from '@/components/providers/query-provider';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { ThemeScript } from '@/components/theme/theme-script';
 import { Toaster } from '@/components/ui/toast';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
 
 export const metadata: Metadata = {
   title: 'Prevue',
-  description: 'Prevue Pre-QA testing platform.',
+  description: 'Scan an application URL and review detected problems.',
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
@@ -26,13 +25,11 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       <body>
         <ThemeProvider>
           <QueryProvider>
-            <TooltipProvider>
-              <Toaster>
-                <Suspense fallback={<div className="min-h-svh bg-background" />}>
-                  <AppShell>{children}</AppShell>
-                </Suspense>
-              </Toaster>
-            </TooltipProvider>
+            <Toaster>
+              <Suspense fallback={<div className="min-h-svh bg-background" />}>
+                <AppShell>{children}</AppShell>
+              </Suspense>
+            </Toaster>
           </QueryProvider>
         </ThemeProvider>
       </body>

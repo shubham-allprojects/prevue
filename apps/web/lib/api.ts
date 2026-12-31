@@ -32,6 +32,22 @@ async function parseError(response: Response): Promise<string> {
   return `Request failed with status ${response.status}.`;
 }
 
+export function apiUrl(path: string): string {
+  return `${getApiBaseUrl()}${path}`;
+}
+
+export async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await fetch(apiUrl(path), {
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    throw new ApiError(await parseError(response), response.status);
+  }
+
+  return response.blob();
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
   const response = await fetch(`${getApiBaseUrl()}${path}`, {
     headers: { Accept: 'application/json' },

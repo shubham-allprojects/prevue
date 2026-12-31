@@ -1,12 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { getEvidenceDir } from '../database/storage-paths.js';
+import { readFileSync } from 'node:fs';
+import { resolveStoredEvidenceFile } from '../browser/evidence-files.js';
 import { resolveDiscoveryLimits } from '../discovery/discovery-limits.js';
 import { FindingsService, type FindingResponse } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegressionTestingService, type RegressionSummary } from '../regression/regression.service.js';
-import { renderReportHtml } from './html.js';
+import { renderReportHtml, type HtmlReportEvidence, type HtmlScanReport } from './html.js';
 import { assessReadiness, countOutcomes, emptyCheckCounts } from './readiness.js';
 import type { ReportFinding, ReportModuleId, ScanReportResponse } from './report.types.js';
 
@@ -55,12 +54,17 @@ export class ReportsService {
     const stored = await this.prisma.report.findUnique({ where: { scanId } });
     if (stored !== null) {
       const parsed = JSON.parse(stored.payload) as Partial<ScanReportResponse>;
-      if (parsed.modules !== undefined && parsed.readiness !== undefined) {
+      if (
+        parsed.modules !== undefined &&
+        parsed.readiness !== undefined &&
+        parsed.executiveSummary !== undefined &&
+        parsed.handoffVersion === 2
+      ) {
         return parsed as ScanReportResponse;
       }
     }
 
-    if (scan.status === 'queued' || scan.status === 'running') {
+    if (scan.status === 'queued' || scan.status === 'running' || scan.status === 'paused') {
       throw new NotFoundException(`Report for scan ${scanId} was not found.`);
     }
 
@@ -68,13 +72,14 @@ export class ReportsService {
   }
 
   async getHtml(scanId: string): Promise<string> {
-    return renderReportHtml(await this.getReport(scanId));
+    return renderReportHtml(this.withEmbeddedScreenshots(await this.getReport(scanId)));
   }
 
   private async buildReport(scanId: string): Promise<ScanReportResponse> {
     const scan = await this.prisma.scan.findUnique({
       where: { id: scanId },
       include: {
+        targetApplication: true,
         discoveredRoutes: true,
         discoveredElements: { include: { route: true } },
         testResults: true,
@@ -130,13 +135,31 @@ export class ReportsService {
     const resolved = regression?.resolved.length ?? reportFindings.filter((finding) => finding.comparison === 'resolved').length;
     const reopened = regression?.reopened.length ?? reportFindings.filter((finding) => finding.status === 'reopened').length;
 
+    const applicationName = scan.targetApplication.name;
+    const applicationUrl = scan.targetApplication.baseUrl;
+    const confirmedDefects = reportFindings.filter(
+      (finding) => finding.classification === 'confirmed_defect' && finding.status !== 'resolved',
+    ).length;
+    const executiveSummary = {
+      statement: `Scan ${scan.id} of ${applicationName} (${applicationUrl}) finished with status ${scan.status} and verdict ${readiness.verdict}. ${reportFindings.filter((finding) => finding.status !== 'resolved').length} open finding(s) were recorded, including ${confirmedDefects} confirmed defect(s). ${checks.untested} check(s) were untested and are not treated as passed.`,
+      applicationName,
+      applicationUrl,
+      openFindings: reportFindings.filter((finding) => finding.status !== 'resolved').length,
+      confirmedDefects,
+      untestedChecks: checks.untested,
+    };
+
     return {
       scanId: scan.id,
       applicationId: scan.targetApplicationId,
+      applicationName,
+      applicationUrl,
       scanStatus: scan.status,
       failureReason: scan.failureReason,
       verdict: readiness.verdict,
       generatedAt: new Date().toISOString(),
+      handoffVersion: 2,
+      executiveSummary,
       counts: {
         routes: scan.discoveredRoutes.length,
         elements: scan.discoveredElements.length,
@@ -246,22 +269,62 @@ export class ReportsService {
 
   private toReportFinding(finding: FindingResponse): ReportFinding {
     return {
+      id: finding.id,
       fingerprint: finding.fingerprint,
       title: finding.title,
+      description: finding.description,
       severity: finding.severity,
       classification: finding.classification,
       status: finding.status,
       comparison: finding.comparison,
       module: finding.module,
+      affectedUrl: finding.affectedUrl,
+      expectedBehavior: finding.expectedBehavior,
+      actualBehavior: finding.actualBehavior,
+      probableRootCause: finding.probableRootCause,
+      suggestedFix: finding.suggestedFix,
+      assumptions: finding.assumptions,
+      evidenceNotes: finding.evidenceNotes,
       reproductionSteps: finding.reproductionSteps,
-      evidence: finding.evidence
-        .filter((item) => existsSync(resolve(getEvidenceDir(), item.relativePath)))
-        .map((item) => ({
-          id: item.id,
-          type: item.type,
-          relativePath: item.relativePath,
-          sha256: item.sha256,
-        })),
+      evidence: finding.evidence.map((item) => ({
+        id: item.id,
+        type: item.type,
+        relativePath: item.relativePath,
+        sha256: item.sha256,
+        contentType: item.contentType,
+        available: item.available,
+        fileUrl: item.fileUrl,
+      })),
+    };
+  }
+
+  private withEmbeddedScreenshots(report: ScanReportResponse): HtmlScanReport {
+    return {
+      ...report,
+      findings: report.findings.map((finding) => ({
+        ...finding,
+        evidence: finding.evidence.map((item) => this.toHtmlEvidence(item)),
+      })),
+    };
+  }
+
+  private toHtmlEvidence(item: ReportFinding['evidence'][number]): HtmlReportEvidence {
+    const stored = resolveStoredEvidenceFile(item.relativePath);
+    const available = stored !== null;
+    if (
+      !available ||
+      stored === null ||
+      stored.byteSize > 2 * 1024 * 1024 ||
+      !(item.contentType ?? '').startsWith('image/')
+    ) {
+      return { ...item, available };
+    }
+
+    const contents = readFileSync(stored.absolutePath);
+    return {
+      ...item,
+      available: true,
+      previewDataUri: `data:${item.contentType};base64,${contents.toString('base64')}`,
     };
   }
 

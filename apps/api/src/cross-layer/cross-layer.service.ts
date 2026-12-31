@@ -5,6 +5,8 @@ import { storeEvidenceFile } from '../browser/evidence-store.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type TestOutcome } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import {
   correlate,
   type ApiExchangeObservation,
@@ -18,7 +20,10 @@ import { CrossLayerCancelledError, CrossLayerTimeoutError } from './cross-layer.
 export class CrossLayerService {
   private cancelled = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scanControl: ScanControl,
+  ) {}
 
   cancel(): void {
     this.cancelled = true;
@@ -29,7 +34,7 @@ export class CrossLayerService {
     executionTimeoutMs: number,
     onProgress?: (completed: number, total: number) => Promise<void>,
   ): Promise<void> {
-    this.cancelled = false;
+    this.cancelled = this.scanControl.isCancelled();
     const startedAt = Date.now();
     this.assertActive(startedAt, executionTimeoutMs);
 
@@ -236,10 +241,10 @@ export class CrossLayerService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.cancelled) {
+    if (this.cancelled || this.scanControl.isCancelled()) {
       throw new CrossLayerCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new CrossLayerTimeoutError();
     }
   }

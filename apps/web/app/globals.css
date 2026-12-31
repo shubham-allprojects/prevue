@@ -203,3 +203,32 @@
     @apply bg-background text-foreground text-base antialiased;
   }
 }
+
+@keyframes scan-progress-sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.scan-progress-running {
+  position: relative;
+  overflow: hidden;
+}
+
+.scan-progress-running::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.28), transparent);
+  animation: scan-progress-sheen 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-progress-running::after {
+    animation: none;
+    content: none;
+  }
+}

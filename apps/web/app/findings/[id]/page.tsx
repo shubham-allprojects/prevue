@@ -1,27 +1,22 @@
-import { Suspense } from 'react';
-import { MainContent } from '@/components/layout/main-content';
-import { FindingDetailView } from '@/components/resources/finding-detail-view';
-import { LoadingIndicator } from '@/components/ui/loading-indicator';
+import { redirect } from 'next/navigation';
+import { apiGet } from '@/lib/api';
+import type { Finding } from '@/lib/api-types';
 
-async function FindingDetailLoader({
+export default async function FindingDetailPage({
   params,
-}: {
-  params: PageProps<'/findings/[id]'>['params'];
-}) {
+}: PageProps<'/findings/[id]'>) {
   const { id } = await params;
-  return <FindingDetailView findingId={id} />;
-}
+  let scanId: string | null = null;
+  try {
+    const finding = await apiGet<Finding>(`/findings/${id}`);
+    scanId = finding.scanId;
+  } catch {
+    scanId = null;
+  }
 
-export default function FindingDetailPage({ params }: PageProps<'/findings/[id]'>) {
-  return (
-    <Suspense
-      fallback={
-        <MainContent>
-          <LoadingIndicator label="Loading finding" />
-        </MainContent>
-      }
-    >
-      <FindingDetailLoader params={params} />
-    </Suspense>
-  );
+  if (!scanId) {
+    redirect('/');
+  }
+
+  redirect(`/scans/${scanId}?finding=${encodeURIComponent(id)}`);
 }

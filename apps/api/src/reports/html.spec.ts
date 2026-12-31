@@ -2,10 +2,11 @@ import { renderReportHtml } from './html.js';
 import type { ScanReportResponse } from './report.types.js';
 
 describe('HTML report export', () => {
-  it('renders module totals, evidence gaps and escaped content', () => {
+  it('renders detected problems, evidence and escaped content', () => {
     const html = renderReportHtml({
       scanId: 'scan-1',
       applicationId: 'app-1',
+      applicationUrl: 'http://app',
       scanStatus: 'completed',
       failureReason: null,
       verdict: 'ready_with_warnings',
@@ -68,10 +69,15 @@ describe('HTML report export', () => {
       },
     } as ScanReportResponse);
 
-    expect(html).toContain('Prevue scan report');
-    expect(html).toContain('security');
-    expect(html).toContain('untested');
-    expect(html).toContain('console.error:&lt;script&gt;');
-    expect(html).toContain('none');
+    expect(html).toContain('Prevue fix report');
+    expect(html).toContain('http://app');
+    expect(html).toContain('Console error');
+    expect(html).toContain('Expected behaviour');
+    expect(html).toContain('Suggested fix');
+    expect(html).not.toContain('OpenAI');
+    expect(html).not.toContain('AI hypothesis');
+    expect(html).not.toContain('scan-1');
+    expect(html).not.toContain('Pre-QA');
+    expect(html).not.toContain('untested');
   });
 });

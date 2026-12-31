@@ -25,6 +25,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleInit(): Promise<void> {
     await this.$connect();
+    await this.appIdentity.upsert({
+      where: { id: 'prevue' },
+      update: { ownerName: 'Shubham Parab' },
+      create: { id: 'prevue', ownerName: 'Shubham Parab' },
+    });
   }
 
   async onModuleDestroy(): Promise<void> {

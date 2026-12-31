@@ -27,8 +27,14 @@ export class PlaywrightSession {
     await this.close();
   }
 
-  async open(origin: string, options?: { remoteDebuggingPort?: number }): Promise<Page> {
+  resetCancellation(): void {
     this.cancelled = false;
+  }
+
+  async open(origin: string, options?: { remoteDebuggingPort?: number }): Promise<Page> {
+    if (this.cancelled) {
+      throw new Error('Browser session was cancelled.');
+    }
     await this.close();
     const remoteDebuggingPort = options?.remoteDebuggingPort;
     this.debuggingPort = remoteDebuggingPort ?? null;

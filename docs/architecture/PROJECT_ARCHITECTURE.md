@@ -3,18 +3,18 @@
 Status: approved MVP architecture  
 Date: 31 December 2026
 
-Prevue inspects a running web application, executes deterministic browser and API checks, stores evidence, and produces a readiness report. The current repository is a pnpm modular monorepo with a Next.js frontend and a NestJS REST API. Product modules are not implemented yet.
+Prevue inspects a running web application, executes deterministic browser and API checks, stores evidence, and produces a readiness report. The current repository is a pnpm modular monorepo with a Next.js frontend and a NestJS REST API.
 
 ## Current baseline
 
 | Surface | Location | Runtime | Current behavior |
 | --- | --- | --- | --- |
-| Web | `apps/web` | Next.js 16, React 19, TypeScript, Tailwind CSS, shadcn/ui | Foundation landing page on `http://localhost:3100` |
-| API | `apps/api` | NestJS 12, Node.js, TypeScript, REST | `GET /health` on `http://localhost:3101` |
+| Web | `apps/web` | Next.js 16, React 19, TypeScript, Tailwind CSS, shadcn/ui | URL scan home, scan results, findings, evidence, and report export on `http://localhost:3100` |
+| API | `apps/api` | NestJS 12, Node.js, TypeScript, REST | Scan lifecycle, detection engines, findings, evidence, reports, and `GET /health` on `http://localhost:3101` |
 | Shared code | `packages` | reserved | empty |
-| Docs | `docs` | markdown | foundation notes only |
+| Docs | `docs` | markdown | architecture and MVP notes |
 
-Development servers bind to localhost. There is no database, Playwright runner, scan pipeline, or product UI yet.
+Development servers bind to localhost. SQLite, Playwright, the scan pipeline, and the product UI are implemented. OpenAI analysis remains optional and deferred unless configured.
 
 ## System context
 
@@ -49,12 +49,10 @@ SQLite is the MVP store because Prevue is a local single-operator tool. Evidence
 
 | Area | Responsibility |
 | --- | --- |
-| Applications | Register and review target applications |
-| Scans | Configure, launch, cancel, and re-run scans |
-| Discovery | Review discovered routes, elements, and observed APIs |
-| Findings | Review classified findings and attached evidence |
-| Reports | Review readiness reports and scan history |
-| Investigation | Optional AI explanation of an existing finding |
+| Home | Accept a URL, start a scan, and show previous scan history |
+| Scan results | Show progress, pause, resume, cancel, findings, and evidence |
+| Reports | Download JSON and HTML reports for a finished scan |
+| Investigation | Optional AI explanation of an existing finding; currently deferred |
 
 The frontend calls only the NestJS REST API. It does not execute checks, write evidence, or open the SQLite file.
 
@@ -96,7 +94,7 @@ Scan progress uses polling for MVP. WebSockets are out of scope.
 
 A scan is a durable job with a frozen configuration snapshot.
 
-States: `queued` -> `running` -> `completed` | `failed` | `cancelled`.
+States: `queued` -> `running` -> `paused` | `completed` | `failed` | `cancelled`.
 
 Stage order:
 
@@ -109,9 +107,9 @@ Stage order:
 7. Generate the readiness report.
 8. If this scan is a re-run, compare fingerprints with the parent scan.
 
-The runner executes one scan at a time in MVP. A second launch request is rejected while a scan is `running`. Cancellation stops Playwright work and marks the scan `cancelled` without deleting collected evidence.
+The runner executes one scan at a time in MVP. A second launch request is rejected while a scan is `queued`, `running`, or `paused`. Pause waits for a safe checkpoint. Resume continues the same in-process execution. Cancellation stops Playwright work and marks the scan `cancelled` without deleting collected evidence.
 
-There is no external queue. Job state lives in SQLite so a process restart can mark an interrupted `running` scan as `failed` with a recorded reason.
+There is no external queue. Job state lives in SQLite so a process restart can mark an interrupted `queued`, `running`, or `paused` scan as `failed` with a recorded reason. Browser sessions are not restored after a restart.
 
 ## Evidence collection
 

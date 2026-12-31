@@ -57,7 +57,7 @@ describe('Scans (e2e)', () => {
       where: { targetApplicationId: { in: ids } },
     });
     for (const scan of scans) {
-      if (scan.status === 'queued' || scan.status === 'running') {
+      if (scan.status === 'queued' || scan.status === 'running' || scan.status === 'paused') {
         await scansService.cancel(scan.id).catch(() => undefined);
       }
     }
@@ -87,7 +87,7 @@ describe('Scans (e2e)', () => {
     const started = created.body as ScanBody;
     expect(['queued', 'running']).toContain(started.status);
 
-    const finished = await waitForScan(started.id);
+    const finished = await waitForScan(started.id, true);
     expect(finished.status).toBe('completed');
     expect(finished.currentStage).toBe('completed');
     expect(finished.progressPercent).toBe(100);
@@ -165,6 +165,112 @@ describe('Scans (e2e)', () => {
 
     const persistedRoutes = await prisma.discoveredRoute.findMany({ where: { scanId } });
     expect(persistedRoutes.some((route) => route.url === `${origin}/retain`)).toBe(true);
+
+    const repeated = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    expect((repeated.body as ScanBody).status).toBe('cancelled');
+  });
+
+  it('pauses at a safe checkpoint, holds progress, resumes, and completes', async () => {
+    const applicationId = await createApplication(`${origin}/slow`);
+    const created = await request(app.getHttpServer())
+      .post('/scans')
+      .send({ applicationId, navigationTimeoutMs: 15000, executionTimeoutMs: 60000 })
+      .expect(201);
+    const scanId = (created.body as ScanBody).id;
+
+    const paused = await request(app.getHttpServer()).post(`/scans/${scanId}/pause`).expect(201);
+    expect((paused.body as ScanBody).status).toBe('paused');
+    const pausedPercent = (paused.body as ScanBody).progressPercent;
+    expect(pausedPercent).toBeLessThan(100);
+
+    const repeatedPause = await request(app.getHttpServer()).post(`/scans/${scanId}/pause`).expect(201);
+    expect((repeatedPause.body as ScanBody).status).toBe('paused');
+
+    await delay(400);
+    const stillPaused = await request(app.getHttpServer()).get(`/scans/${scanId}`).expect(200);
+    expect((stillPaused.body as ScanBody).status).toBe('paused');
+    expect((stillPaused.body as ScanBody).progressPercent).toBe(pausedPercent);
+
+    const resumed = await request(app.getHttpServer()).post(`/scans/${scanId}/resume`).expect(201);
+    expect(['running', 'completed']).toContain((resumed.body as ScanBody).status);
+
+    const repeatedResume = await request(app.getHttpServer()).post(`/scans/${scanId}/resume`).expect(201);
+    expect(['running', 'completed']).toContain((repeatedResume.body as ScanBody).status);
+
+    const finished = await waitForScan(scanId);
+    expect(finished.status).toBe('completed');
+    expect(finished.progressPercent).toBe(100);
+    expect(scansService.isBrowserOpen()).toBe(false);
+  });
+
+  it('cancels a paused scan and rejects invalid transitions', async () => {
+    const applicationId = await createApplication(`${origin}/slow`);
+    const created = await request(app.getHttpServer())
+      .post('/scans')
+      .send({ applicationId, navigationTimeoutMs: 15000, executionTimeoutMs: 60000 })
+      .expect(201);
+    const scanId = (created.body as ScanBody).id;
+
+    await request(app.getHttpServer()).post(`/scans/${scanId}/pause`).expect(201);
+    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    expect((cancelled.body as ScanBody).status).toBe('cancelled');
+    expect((cancelled.body as ScanBody).progressPercent).toBeLessThan(100);
+    expect(scansService.isBrowserOpen()).toBe(false);
+
+    await request(app.getHttpServer()).post(`/scans/${scanId}/pause`).expect(409);
+    await request(app.getHttpServer()).post(`/scans/${scanId}/resume`).expect(409);
+  });
+
+  it('handles overlapping pause and cancel requests without restarting work', async () => {
+    const applicationId = await createApplication(`${origin}/slow`);
+    const created = await request(app.getHttpServer())
+      .post('/scans')
+      .send({ applicationId, navigationTimeoutMs: 15000, executionTimeoutMs: 60000 })
+      .expect(201);
+    const scanId = (created.body as ScanBody).id;
+
+    const [pauseResult, cancelResult] = await Promise.all([
+      request(app.getHttpServer()).post(`/scans/${scanId}/pause`),
+      request(app.getHttpServer()).post(`/scans/${scanId}/cancel`),
+    ]);
+
+    expect([201, 409]).toContain(pauseResult.status);
+    expect(cancelResult.status).toBe(201);
+    expect((cancelResult.body as ScanBody).status).toBe('cancelled');
+
+    const persisted = await prisma.scan.findUnique({ where: { id: scanId } });
+    expect(persisted?.status).toBe('cancelled');
+    expect(persisted?.progressPercent).toBeLessThan(100);
+    expect(scansService.isBrowserOpen()).toBe(false);
+  });
+
+  it('marks interrupted running scans failed on recovery and preserves collected routes', async () => {
+    const applicationId = await createApplication(origin);
+    const scan = await prisma.scan.create({
+      data: {
+        targetApplicationId: applicationId,
+        status: 'running',
+        currentStage: 'browser',
+        progressPercent: 50,
+        configSnapshot: JSON.stringify({ kind: 'scan' }),
+        startedAt: new Date(),
+      },
+    });
+    await prisma.discoveredRoute.create({
+      data: {
+        scanId: scan.id,
+        url: origin,
+        discoverySource: 'seed',
+      },
+    });
+
+    await scansService.onModuleInit();
+
+    const recovered = await prisma.scan.findUnique({ where: { id: scan.id } });
+    expect(recovered?.status).toBe('failed');
+    expect(recovered?.failureReason).toContain('interrupted');
+    expect(recovered?.finishedAt).not.toBeNull();
+    await expect(prisma.discoveredRoute.count({ where: { scanId: scan.id } })).resolves.toBe(1);
   });
 
   async function createApplication(baseUrl: string): Promise<string> {
@@ -180,11 +286,19 @@ describe('Scans (e2e)', () => {
     return id;
   }
 
-  async function waitForScan(id: string): Promise<ScanBody> {
+  async function waitForScan(id: string, trackProgress = false): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
+    let lastProgress = 0;
     while (Date.now() < deadline) {
       const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
       const body = response.body as ScanBody;
+      if (trackProgress) {
+        expect(body.progressPercent).toBeGreaterThanOrEqual(lastProgress);
+        if (body.status !== 'completed') {
+          expect(body.progressPercent).toBeLessThan(100);
+        }
+        lastProgress = body.progressPercent;
+      }
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }

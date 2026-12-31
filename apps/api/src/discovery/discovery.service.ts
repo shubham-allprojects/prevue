@@ -19,6 +19,10 @@ export class DiscoveryService {
     await this.crawler.cancel();
   }
 
+  resetCancellation(): void {
+    this.crawler.resetCancellation();
+  }
+
   async execute(
     scanId: string,
     startUrl: string,

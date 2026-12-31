@@ -29,11 +29,23 @@ type FindingBody = {
   title: string;
   status: string;
   comparison: string | null;
+  description: string;
+  expectedBehavior: string;
+  actualBehavior: string;
+  probableRootCause: string;
+  suggestedFix: string | null;
   rootCause: string | null;
   evidenceNotes: string[];
   assumptions: string[];
   reproductionSteps: string[];
-  evidence: Array<{ type: string; relativePath: string }>;
+  evidence: Array<{
+    id: string;
+    type: string;
+    relativePath: string;
+    available: boolean;
+    contentType: string;
+    fileUrl: string;
+  }>;
 };
 
 describe('Bug intelligence (e2e)', () => {
@@ -71,7 +83,7 @@ describe('Bug intelligence (e2e)', () => {
       where: { targetApplicationId: { in: ids } },
     });
     for (const scan of scans) {
-      if (scan.status === 'queued' || scan.status === 'running') {
+      if (scan.status === 'queued' || scan.status === 'running' || scan.status === 'paused') {
         await scansService.cancel(scan.id).catch(() => undefined);
       }
     }
@@ -112,6 +124,10 @@ describe('Bug intelligence (e2e)', () => {
     expect(findings.every((finding) => finding.rootCause !== null && finding.rootCause.length > 0)).toBe(true);
     expect(findings.every((finding) => finding.assumptions.length > 0)).toBe(true);
     expect(findings.every((finding) => finding.reproductionSteps.length > 0)).toBe(true);
+    expect(findings.every((finding) => finding.description.length > 0)).toBe(true);
+    expect(findings.every((finding) => finding.expectedBehavior.length > 0)).toBe(true);
+    expect(findings.every((finding) => finding.actualBehavior.length > 0)).toBe(true);
+    expect(findings.every((finding) => finding.probableRootCause.length > 0)).toBe(true);
 
     const fingerprints = findings.map((finding) => finding.fingerprint);
     expect(new Set(fingerprints).size).toBe(fingerprints.length);
@@ -119,6 +135,22 @@ describe('Bug intelligence (e2e)', () => {
     const withEvidence = findings.find((finding) => finding.evidence.length > 0);
     expect(withEvidence).toBeDefined();
     expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(true);
+    expect(withEvidence!.evidence[0].available).toBe(true);
+
+    const fileResponse = await request(app.getHttpServer())
+      .get(withEvidence!.evidence[0].fileUrl)
+      .expect(200);
+    expect(fileResponse.headers['content-type']).toContain(withEvidence!.evidence[0].contentType);
+    expect(Number(fileResponse.headers['content-length'] ?? 0)).toBeGreaterThan(0);
+
+    const downloadResponse = await request(app.getHttpServer())
+      .get(`${withEvidence!.evidence[0].fileUrl}?download=1`)
+      .expect(200);
+    expect(downloadResponse.headers['content-disposition']).toContain('attachment');
+
+    await request(app.getHttpServer())
+      .get(`/findings/${withEvidence!.id}/evidence/missing-evidence/file`)
+      .expect(404);
 
     const filtered = await request(app.getHttpServer())
       .get('/findings')

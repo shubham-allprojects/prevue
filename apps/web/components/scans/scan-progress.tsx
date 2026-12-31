@@ -1,0 +1,72 @@
+'use client';
+
+import { cn } from 'cn';
+import { scanStageLabel, scanStatusLabel } from '@/lib/scan-status';
+
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, value));
+}
+
+function progressTone(status: string): string {
+  if (status === 'completed') return 'bg-success';
+  if (status === 'failed') return 'bg-destructive';
+  if (status === 'cancelled') return 'bg-muted-foreground/50';
+  if (status === 'paused') return 'bg-warning';
+  return 'bg-info';
+}
+
+export function ScanProgress({
+  status,
+  currentStage,
+  progressPercent,
+}: {
+  status: string;
+  currentStage: string | null;
+  progressPercent: number;
+}) {
+  const percent = clampPercent(progressPercent);
+  const running = status === 'running' || status === 'queued';
+  const active = running || status === 'paused';
+  const label = active ? scanStageLabel(currentStage, status) : scanStatusLabel(status);
+
+  return (
+    <article
+      className={cn(
+        'rounded-xl border bg-surface p-4',
+        status === 'paused' ? 'border-warning/40' : 'border-border',
+        status === 'failed' ? 'border-destructive/30' : null,
+        status === 'completed' ? 'border-success/30' : null,
+      )}
+    >
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">{label}</p>
+          {active ? <p className="text-xs text-muted-foreground">{scanStatusLabel(status)}</p> : null}
+        </div>
+        <p className="text-sm font-medium tabular-nums" aria-live="polite">
+          {percent}%
+        </p>
+      </div>
+      <div
+        className="h-2.5 overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label="Scan progress"
+      >
+        <div
+          className={cn(
+            'h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none',
+            progressTone(status),
+            running ? 'scan-progress-running' : null,
+          )}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </article>
+  );
+}

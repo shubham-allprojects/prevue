@@ -4,8 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { getEvidenceDir } from '../database/storage-paths.js';
+import { resolveStoredEvidenceFile } from '../browser/evidence-files.js';
 import {
   Prisma,
   type FindingComparison,
@@ -14,6 +13,8 @@ import {
   type FindingStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
 import { UpdateFindingDto } from './dto/update-finding.dto.js';
@@ -29,6 +30,8 @@ import {
   type EvidenceFact,
   type FindingClass,
 } from './intelligence.js';
+import { evidenceMatchesFinding, relatedEvidencePaths } from './evidence-match.js';
+import { buildFindingHandoff, splitFingerprint } from './handoff.js';
 
 const ACTIONABLE_OUTCOMES = new Set(['fail', 'error', 'potential_issue', 'untested']);
 const UNTESTED_FINDING_CHECKS = new Set([
@@ -51,6 +54,12 @@ export type FindingResponse = {
   title: string;
   status: string;
   comparison: string | null;
+  description: string;
+  affectedUrl: string | null;
+  expectedBehavior: string;
+  actualBehavior: string;
+  probableRootCause: string;
+  suggestedFix: string | null;
   rootCause: string | null;
   evidenceNotes: string[];
   assumptions: string[];
@@ -65,6 +74,9 @@ export type FindingResponse = {
     byteSize: number;
     contentType: string;
     redacted: boolean;
+    createdAt: Date;
+    available: boolean;
+    fileUrl: string;
   }>;
 };
 
@@ -72,7 +84,10 @@ export type FindingResponse = {
 export class FindingsService {
   private cancelled = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scanControl: ScanControl,
+  ) {}
 
   cancel(): void {
     this.cancelled = true;
@@ -83,7 +98,7 @@ export class FindingsService {
     executionTimeoutMs: number,
     onProgress?: (completed: number, total: number) => Promise<void>,
   ): Promise<void> {
-    this.cancelled = false;
+    this.cancelled = this.scanControl.isCancelled();
     const startedAt = Date.now();
     this.assertActive(startedAt, executionTimeoutMs);
 
@@ -92,10 +107,13 @@ export class FindingsService {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
 
+    await this.scanControl.checkpoint(scanId);
     await this.createFindingsFromResults(scanId);
     this.assertActive(startedAt, executionTimeoutMs);
+    await this.scanControl.checkpoint(scanId);
     await this.normalizeFindings(scanId);
     this.assertActive(startedAt, executionTimeoutMs);
+    await this.scanControl.checkpoint(scanId);
     await this.compareWithParent(scanId, scan.parentScanId);
 
     if (onProgress) {
@@ -120,7 +138,7 @@ export class FindingsService {
       },
       orderBy: this.sortOrder(query),
     });
-    return findings.map((finding) => this.toResponse(finding));
+    return Promise.all(findings.map((finding) => this.toResponse(finding)));
   }
 
   async findOne(id: string): Promise<FindingResponse> {
@@ -148,6 +166,42 @@ export class FindingsService {
       data: { status: dto.status },
     });
     return this.findOne(id);
+  }
+
+  async getEvidenceFile(
+    findingId: string,
+    evidenceId: string,
+  ): Promise<{
+    absolutePath: string;
+    fileName: string;
+    contentType: string;
+    byteSize: number;
+  }> {
+    const finding = await this.prisma.finding.findUnique({
+      where: { id: findingId },
+      include: { evidence: true },
+    });
+    if (finding === null) {
+      throw new NotFoundException(`Finding ${findingId} was not found.`);
+    }
+
+    const supporting = await this.supportingEvidence(finding);
+    const evidence = supporting.find((item) => item.id === evidenceId);
+    if (evidence === undefined) {
+      throw new NotFoundException(`Evidence ${evidenceId} was not found for finding ${findingId}.`);
+    }
+
+    const stored = resolveStoredEvidenceFile(evidence.relativePath);
+    if (stored === null) {
+      throw new NotFoundException(`Evidence file for ${evidenceId} is unavailable.`);
+    }
+
+    return {
+      absolutePath: stored.absolutePath,
+      fileName: stored.fileName,
+      contentType: evidence.contentType || 'application/octet-stream',
+      byteSize: stored.byteSize,
+    };
   }
 
   async compare(query: CompareFindingsDto): Promise<{
@@ -372,18 +426,89 @@ export class FindingsService {
     target: string,
   ): Promise<Array<{ id: string }>> {
     const evidence = await this.prisma.evidence.findMany({ where: { scanId } });
-    const token = target.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60);
-    const checkToken = checkId.replaceAll(/[^a-zA-Z0-9._-]+/g, '_');
-    return evidence.filter((item) => {
-      if (checkId.startsWith('sec.')) {
-        return item.relativePath.includes(checkToken);
+    const matchedIds = new Set(
+      evidence.filter((item) => evidenceMatchesFinding(item.relativePath, checkId, target)).map((item) => item.id),
+    );
+    const relatedPaths = new Set<string>();
+    for (const item of evidence) {
+      if (!matchedIds.has(item.id) || item.type !== 'correlation') {
+        continue;
       }
-      return (
-        item.relativePath.includes(token) ||
-        item.relativePath.includes(checkToken) ||
-        item.relativePath.includes(target.slice(0, 40).replaceAll(/[^a-zA-Z0-9._-]+/g, '_'))
-      );
+      for (const path of relatedEvidencePaths(this.readJson(item.relativePath))) {
+        relatedPaths.add(path);
+      }
+    }
+
+    const routeUrl = target.match(/https?:\/\/[^\s#]+/)?.[0] ?? null;
+    for (const item of evidence) {
+      if (matchedIds.has(item.id) || relatedPaths.has(item.relativePath)) {
+        continue;
+      }
+      const payload = item.type === 'screenshot' ? null : this.readJson(item.relativePath);
+      if (payload === null || routeUrl === null || item.type === 'correlation') {
+        continue;
+      }
+      const payloadRoute =
+        (typeof payload.routeUrl === 'string' && payload.routeUrl) ||
+        (typeof payload.pageUrl === 'string' && payload.pageUrl) ||
+        (typeof payload.target === 'string' && payload.target) ||
+        null;
+      if (checkId === 'network.request_failed' && item.type === 'network' && payload.failed === true && payloadRoute === routeUrl) {
+        matchedIds.add(item.id);
+      }
+      if (checkId.startsWith('flow.') && payloadRoute === routeUrl) {
+        matchedIds.add(item.id);
+      }
+    }
+
+    return evidence.filter((item) => matchedIds.has(item.id) || relatedPaths.has(item.relativePath));
+  }
+
+  private async supportingEvidence(finding: {
+    scanId: string;
+    fingerprint: string;
+    evidence: Array<{
+      id: string;
+      type: string;
+      relativePath: string;
+      sha256: string;
+      byteSize: number;
+      contentType: string;
+      redacted: boolean;
+      createdAt: Date;
+    }>;
+  }): Promise<
+    Array<{
+      id: string;
+      type: string;
+      relativePath: string;
+      sha256: string;
+      byteSize: number;
+      contentType: string;
+      redacted: boolean;
+      createdAt: Date;
+    }>
+  > {
+    const { checkId, target } = splitFingerprint(finding.fingerprint);
+    const matched = await this.matchEvidence(finding.scanId, checkId, target);
+    if (matched.length === 0) {
+      return finding.evidence;
+    }
+    return this.prisma.evidence.findMany({
+      where: { id: { in: matched.map((item) => item.id) } },
+      orderBy: { createdAt: 'asc' },
     });
+  }
+
+  private async discoveredUrlFor(scanId: string, target: string): Promise<string | null> {
+    if (target.startsWith('http://') || target.startsWith('https://') || target.includes('http://') || target.includes('https://')) {
+      return null;
+    }
+    const element = await this.prisma.discoveredElement.findFirst({
+      where: { scanId, id: target },
+      include: { route: true },
+    });
+    return element?.route?.url ?? null;
   }
 
   private async attachEvidence(findingId: string, evidenceIds: string[]): Promise<void> {
@@ -453,8 +578,12 @@ export class FindingsService {
   }
 
   private readJson(relativePath: string): Record<string, unknown> | null {
+    const stored = resolveStoredEvidenceFile(relativePath);
+    if (stored === null) {
+      return null;
+    }
     try {
-      const parsed = JSON.parse(readFileSync(resolve(getEvidenceDir(), relativePath), 'utf8')) as unknown;
+      const parsed = JSON.parse(readFileSync(stored.absolutePath, 'utf8')) as unknown;
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed as Record<string, unknown>;
       }
@@ -506,7 +635,7 @@ export class FindingsService {
     throw new BadRequestException(`Finding status cannot change from ${current} to ${next}.`);
   }
 
-  private toResponse(finding: {
+  private async toResponse(finding: {
     id: string;
     scanId: string;
     fingerprint: string;
@@ -531,8 +660,30 @@ export class FindingsService {
       byteSize: number;
       contentType: string;
       redacted: boolean;
+      createdAt: Date;
     }>;
-  }): FindingResponse {
+  }): Promise<FindingResponse> {
+    const evidence = await this.supportingEvidence(finding);
+    const { target } = splitFingerprint(finding.fingerprint);
+    const discoveredUrl = await this.discoveredUrlFor(finding.scanId, target);
+    const storedSteps = this.parseStringArray(finding.reproductionSteps);
+    const evidencePayloads = evidence.map((item) => ({
+      type: item.type,
+      relativePath: item.relativePath,
+      payload: item.contentType === 'application/json' || item.type !== 'screenshot' ? this.readJson(item.relativePath) : null,
+    }));
+    const evidenceNotes = evidence.map((item) => this.toFact(item).summary);
+    const handoff = buildFindingHandoff({
+      fingerprint: finding.fingerprint,
+      title: finding.title,
+      classification: finding.classification,
+      rootCause: finding.rootCause,
+      evidenceNotes,
+      reproductionSteps: storedSteps,
+      evidence: evidencePayloads,
+      discoveredUrl,
+    });
+
     return {
       id: finding.id,
       scanId: finding.scanId,
@@ -544,13 +695,19 @@ export class FindingsService {
       title: finding.title,
       status: finding.status,
       comparison: finding.comparison,
+      description: handoff.description,
+      affectedUrl: handoff.affectedUrl,
+      expectedBehavior: handoff.expectedBehavior,
+      actualBehavior: handoff.actualBehavior,
+      probableRootCause: handoff.probableRootCause,
+      suggestedFix: handoff.suggestedFix,
       rootCause: finding.rootCause,
-      evidenceNotes: this.parseStringArray(finding.evidenceNotes),
+      evidenceNotes,
       assumptions: this.parseStringArray(finding.assumptions),
-      reproductionSteps: this.parseStringArray(finding.reproductionSteps),
+      reproductionSteps: handoff.reproductionSteps,
       createdAt: finding.createdAt,
       updatedAt: finding.updatedAt,
-      evidence: finding.evidence.map((item) => ({
+      evidence: evidence.map((item) => ({
         id: item.id,
         type: item.type,
         relativePath: item.relativePath,
@@ -558,6 +715,9 @@ export class FindingsService {
         byteSize: item.byteSize,
         contentType: item.contentType,
         redacted: item.redacted,
+        createdAt: item.createdAt,
+        available: resolveStoredEvidenceFile(item.relativePath) !== null,
+        fileUrl: `/findings/${finding.id}/evidence/${item.id}/file`,
       })),
     };
   }
@@ -575,10 +735,10 @@ export class FindingsService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.cancelled) {
+    if (this.cancelled || this.scanControl.isCancelled()) {
       throw new FindingsCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new FindingsTimeoutError();
     }
   }

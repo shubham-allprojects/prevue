@@ -21,6 +21,16 @@ export class ScansController {
     return this.scansService.findOne(id);
   }
 
+  @Post(':id/pause')
+  pause(@Param('id') id: string): Promise<ScanDetails> {
+    return this.scansService.pause(id);
+  }
+
+  @Post(':id/resume')
+  resume(@Param('id') id: string): Promise<ScanDetails> {
+    return this.scansService.resume(id);
+  }
+
   @Post(':id/cancel')
   cancel(@Param('id') id: string): Promise<ScanDetails> {
     return this.scansService.cancel(id);

@@ -12,29 +12,62 @@ export type ReportModuleId =
   | 'regression';
 
 export type ReportFinding = {
+  id?: string;
   fingerprint: string;
   title: string;
+  description?: string;
   severity: string;
   classification: string;
   status: string;
   comparison: string | null;
   module: string;
+  affectedUrl?: string | null;
+  expectedBehavior?: string;
+  actualBehavior?: string;
+  probableRootCause?: string;
+  suggestedFix?: string | null;
+  assumptions?: string[];
+  evidenceNotes?: string[];
   reproductionSteps: string[];
   evidence: Array<{
     id: string;
     type: string;
     relativePath: string;
     sha256: string;
+    contentType?: string;
+    available?: boolean;
+    fileUrl?: string;
   }>;
+  aiAnalysis?: {
+    explanation: string;
+    probableCause: string;
+    suggestedFix: string;
+    improvements: string[];
+    hypothesis: true;
+    model: string;
+  };
+};
+
+export type ReportExecutiveSummary = {
+  statement: string;
+  applicationName: string;
+  applicationUrl: string;
+  openFindings: number;
+  confirmedDefects: number;
+  untestedChecks: number;
 };
 
 export type ScanReportResponse = {
   scanId: string;
   applicationId: string;
+  applicationName?: string;
+  applicationUrl?: string;
   scanStatus: string;
   failureReason: string | null;
   verdict: string;
   generatedAt: string;
+  handoffVersion?: number;
+  executiveSummary?: ReportExecutiveSummary;
   counts: {
     routes: number;
     elements: number;

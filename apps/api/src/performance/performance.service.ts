@@ -7,6 +7,8 @@ import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import { runLighthouseAudit } from './lighthouse-runner.js';
 import { PerformanceCancelledError, PerformanceTimeoutError } from './performance.errors.js';
 import { lighthouseSessionLock } from './session-lock.js';
@@ -22,6 +24,7 @@ export class PerformanceTestingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly session: PlaywrightSession,
+    private readonly scanControl: ScanControl,
   ) {}
 
   isBrowserOpen(): boolean {
@@ -39,15 +42,17 @@ export class PerformanceTestingService {
     limits: DiscoveryLimits,
     onProgress?: (completed: number, total: number) => Promise<void>,
   ): Promise<void> {
-    this.cancelled = false;
+    this.cancelled = this.scanControl.isCancelled();
     const startedAt = Date.now();
     await lighthouseSessionLock.runExclusive(async () => {
+      this.scanControl.throwIfCancelled();
       const routes = await this.prisma.discoveredRoute.findMany({
         where: { scanId },
         orderBy: { createdAt: 'asc' },
       });
       const port = await allocateDebuggingPort();
       const page = await this.session.open(origin, { remoteDebuggingPort: port });
+      this.scanControl.throwIfCancelled();
       const total = Math.max(routes.length, 1);
       let completed = 0;
 
@@ -116,7 +121,7 @@ export class PerformanceTestingService {
         await this.recordFinding(scanId, threshold, routeUrl, evidenceId, screenshotPath);
       }
     } catch (error) {
-      if (this.cancelled || this.session.isCancelled()) {
+      if (this.cancelled || this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new PerformanceCancelledError();
       }
       await this.recordResult(scanId, 'perf.audit', routeUrl, 'error');
@@ -278,10 +283,10 @@ export class PerformanceTestingService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.cancelled || this.session.isCancelled()) {
+    if (this.cancelled || this.session.isCancelled() || this.scanControl.isCancelled()) {
       throw new PerformanceCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new PerformanceTimeoutError();
     }
   }

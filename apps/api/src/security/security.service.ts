@@ -6,6 +6,8 @@ import { getEvidenceDir } from '../database/storage-paths.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import {
   evaluateCookies,
   evaluateDependencies,
@@ -27,7 +29,10 @@ import { inspectTls } from './tls-inspect.js';
 export class SecurityTestingService {
   private cancelled = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scanControl: ScanControl,
+  ) {}
 
   cancel(): void {
     this.cancelled = true;
@@ -38,7 +43,7 @@ export class SecurityTestingService {
     limits: DiscoveryLimits,
     onProgress?: (completed: number, total: number) => Promise<void>,
   ): Promise<void> {
-    this.cancelled = false;
+    this.cancelled = this.scanControl.isCancelled();
     const startedAt = Date.now();
     const scan = await this.prisma.scan.findUnique({
       where: { id: scanId },
@@ -409,10 +414,10 @@ export class SecurityTestingService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.cancelled) {
+    if (this.cancelled || this.scanControl.isCancelled()) {
       throw new SecurityCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new SecurityTimeoutError();
     }
   }

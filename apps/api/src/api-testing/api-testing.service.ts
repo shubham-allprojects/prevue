@@ -6,6 +6,8 @@ import { storeEvidenceFile } from '../browser/evidence-store.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type FindingSeverity } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import { resolveApiLimits } from './api-limits.js';
 import { ApiTestingCancelledError, ApiTestingTimeoutError } from './api-testing.errors.js';
 import { parseOpenApiDocument, validateRequiredFields } from './openapi.js';
@@ -27,7 +29,10 @@ export type ObservedApiRequest = {
 export class ApiTestingService {
   private cancelled = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scanControl: ScanControl,
+  ) {}
 
   cancel(): void {
     this.cancelled = true;
@@ -43,7 +48,7 @@ export class ApiTestingService {
     },
     onProgress?: (completed: number, total: number) => Promise<void>,
   ): Promise<void> {
-    this.cancelled = false;
+    this.cancelled = this.scanControl.isCancelled();
     const startedAt = Date.now();
     const limits = resolveApiLimits();
     const allowedOrigins = await this.buildAllowedOrigins(options.baseUrl, options.apiBaseUrl);
@@ -417,10 +422,10 @@ export class ApiTestingService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.cancelled) {
+    if (this.cancelled || this.scanControl.isCancelled()) {
       throw new ApiTestingCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new ApiTestingTimeoutError();
     }
   }

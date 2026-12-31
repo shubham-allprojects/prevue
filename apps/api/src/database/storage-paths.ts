@@ -9,7 +9,7 @@ function repoRoot(): string {
   return resolve(apiRoot(), '../..');
 }
 
-function isInside(parent: string, child: string): boolean {
+export function isInside(parent: string, child: string): boolean {
   const pathFromParent = relative(parent, child);
   return pathFromParent === '' || (!pathFromParent.startsWith('..') && !isAbsolute(pathFromParent));
 }

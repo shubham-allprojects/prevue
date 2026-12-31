@@ -3,12 +3,23 @@ import { MainContent } from '@/components/layout/main-content';
 import { ScanDetailView } from '@/components/resources/scan-detail-view';
 import { LoadingIndicator } from '@/components/ui/loading-indicator';
 
-async function ScanDetailLoader({ params }: { params: PageProps<'/scans/[id]'>['params'] }) {
+async function ScanDetailLoader({
+  params,
+  searchParams,
+}: {
+  params: PageProps<'/scans/[id]'>['params'];
+  searchParams: PageProps<'/scans/[id]'>['searchParams'];
+}) {
   const { id } = await params;
-  return <ScanDetailView scanId={id} />;
+  const query = await searchParams;
+  const findingId = typeof query.finding === 'string' ? query.finding : undefined;
+  return <ScanDetailView scanId={id} initialFindingId={findingId} />;
 }
 
-export default function ScanDetailPage({ params }: PageProps<'/scans/[id]'>) {
+export default function ScanDetailPage({
+  params,
+  searchParams,
+}: PageProps<'/scans/[id]'>) {
   return (
     <Suspense
       fallback={
@@ -17,7 +28,7 @@ export default function ScanDetailPage({ params }: PageProps<'/scans/[id]'>) {
         </MainContent>
       }
     >
-      <ScanDetailLoader params={params} />
+      <ScanDetailLoader params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

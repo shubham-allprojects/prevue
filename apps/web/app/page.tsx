@@ -1,5 +1,5 @@
-import { DashboardView } from '@/components/dashboard/dashboard-view';
+import { ScanHomeView } from '@/components/scan/scan-home-view';
 
 export default function Home() {
-  return <DashboardView />;
+  return <ScanHomeView />;
 }

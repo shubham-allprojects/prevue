@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
 import { ApplicationsService } from '../applications/applications.service.js';
@@ -53,6 +54,14 @@ import { ReportsService } from '../reports/reports.service.js';
 import { SecurityCancelledError, SecurityTimeoutError } from '../security/security.errors.js';
 import { SecurityTestingService } from '../security/security.service.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
+import { ScanCancelledSignal, ScanControl } from './scan-control.js';
+import {
+  ACTIVE_SCAN_STATUSES,
+  isActiveScanStatus,
+  isTerminalScanStatus,
+  nextProgressPercent,
+  stageProgress,
+} from './scan-progress.js';
 
 export type ScanSummary = {
   id: string;
@@ -92,9 +101,12 @@ export type ScanDetails = ScanSummary & {
   }>;
 };
 
+const PAUSE_WAIT_MS = 60000;
+
 @Injectable()
-export class ScansService implements OnModuleInit {
-  private activeScanId: string | null = null;
+export class ScansService implements OnModuleInit, OnModuleDestroy {
+  private lifecycleLock: Promise<void> = Promise.resolve();
+  private execution: Promise<void> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -109,18 +121,26 @@ export class ScansService implements OnModuleInit {
     private readonly regressionTestingService: RegressionTestingService,
     private readonly securityTestingService: SecurityTestingService,
     private readonly reportsService: ReportsService,
+    private readonly scanControl: ScanControl,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.prisma.scan.updateMany({
-      where: { status: { in: ['queued', 'running'] } },
-      data: {
-        status: 'failed',
-        currentStage: 'failed',
-        failureReason: 'Scan was interrupted by a process restart.',
-        finishedAt: new Date(),
-      },
-    });
+    await this.recoverInterruptedScans(
+      'Scan was interrupted by a process restart.',
+    );
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    const activeScanId = this.scanControl.activeScanId();
+    if (activeScanId !== null) {
+      this.scanControl.requestCancel(activeScanId);
+      await this.releaseResources().catch(() => undefined);
+      await this.recoverInterruptedScans(
+        'Scan was interrupted because the API process stopped.',
+      );
+    } else {
+      await this.releaseResources().catch(() => undefined);
+    }
   }
 
   isBrowserOpen(): boolean {
@@ -135,7 +155,6 @@ export class ScansService implements OnModuleInit {
   async create(dto: CreateScanDto): Promise<ScanDetails> {
     const application = await this.applicationsService.findOne(dto.applicationId);
     const startUrl = await this.validateStartUrl(application.baseUrl);
-    await this.assertNoConcurrentScan(application.id);
     await this.assertParentScan(dto.parentScanId, application.id);
 
     const limits = resolveDiscoveryLimits({
@@ -145,29 +164,42 @@ export class ScansService implements OnModuleInit {
       executionTimeoutMs: dto.executionTimeoutMs,
     });
 
-    const scan = await this.prisma.scan.create({
-      data: {
-        targetApplicationId: application.id,
-        parentScanId: dto.parentScanId,
-        status: 'queued',
-        currentStage: 'queued',
-        progressPercent: 0,
-        configSnapshot: JSON.stringify({
-          kind: 'scan',
-          stage: 'discovery',
-          openApiUrl: dto.openApiUrl,
-          apiBaseUrl: application.apiBaseUrl,
-          baseUrl: startUrl,
-          ...limits,
-        }),
-      },
+    const scan = await this.withLifecycleLock(async () => {
+      const created = await this.prisma.$transaction(async (tx) => {
+        const anyActive = await tx.scan.findFirst({
+          where: { status: { in: [...ACTIVE_SCAN_STATUSES] } },
+        });
+        if (anyActive !== null || this.scanControl.activeScanId() !== null) {
+          throw new ConflictException('A scan is already queued, running, or paused.');
+        }
+        return tx.scan.create({
+          data: {
+            targetApplicationId: application.id,
+            parentScanId: dto.parentScanId,
+            status: 'queued',
+            currentStage: 'queued',
+            progressPercent: 0,
+            configSnapshot: JSON.stringify({
+              kind: 'scan',
+              stage: 'discovery',
+              openApiUrl: dto.openApiUrl,
+              apiBaseUrl: application.apiBaseUrl,
+              baseUrl: startUrl,
+              ...limits,
+            }),
+          },
+        });
+      });
+      this.scanControl.bind(created.id);
+      return created;
     });
 
-    this.activeScanId = scan.id;
-    void this.execute(scan.id, startUrl, limits, {
+    this.execution = this.execute(scan.id, startUrl, limits, {
       baseUrl: startUrl,
       apiBaseUrl: application.apiBaseUrl,
       openApiUrl: dto.openApiUrl,
+    }).finally(() => {
+      this.execution = null;
     });
     return this.findOne(scan.id);
   }
@@ -220,27 +252,78 @@ export class ScansService implements OnModuleInit {
     };
   }
 
-  async cancel(id: string): Promise<ScanDetails> {
-    const scan = await this.prisma.scan.findUnique({ where: { id } });
-    if (scan === null) {
-      throw new NotFoundException(`Scan ${id} was not found.`);
+  async pause(id: string): Promise<ScanDetails> {
+    const scan = await this.requireScan(id);
+    if (scan.status === 'paused') {
+      return this.findOne(id);
     }
     if (scan.status !== 'queued' && scan.status !== 'running') {
-      throw new ConflictException('Only a queued or running scan can be cancelled.');
+      throw new ConflictException('Only a queued or running scan can be paused.');
+    }
+    if (this.scanControl.activeScanId() !== id) {
+      throw new ConflictException('This scan is not the active execution and cannot be paused.');
     }
 
-    await this.discoveryService.cancel();
-    await this.browserTestingService.cancel();
-    await this.accessibilityTestingService.cancel();
-    await this.performanceTestingService.cancel();
-    this.apiTestingService.cancel();
-    this.crossLayerService.cancel();
-    this.findingsService.cancel();
-    this.regressionTestingService.cancel();
-    this.securityTestingService.cancel();
+    this.scanControl.requestPause(id);
+    const paused = await this.waitForStatus(id, ['paused', 'cancelled', 'completed', 'failed']);
+    if (paused.status === 'paused') {
+      return paused;
+    }
+    throw new ConflictException(
+      paused.status === 'running' || paused.status === 'queued'
+        ? 'The scan did not reach a safe pause checkpoint in time.'
+        : `A ${paused.status} scan cannot be paused.`,
+    );
+  }
+
+  async resume(id: string): Promise<ScanDetails> {
+    const scan = await this.requireScan(id);
+    if (scan.status !== 'paused') {
+      if (
+        (scan.status === 'running' || scan.status === 'queued') &&
+        this.scanControl.activeScanId() === id &&
+        this.scanControl.isPauseRequested()
+      ) {
+        this.scanControl.requestResume(id);
+        return this.findOne(id);
+      }
+      if (scan.status === 'running' || scan.status === 'queued') {
+        return this.findOne(id);
+      }
+      throw new ConflictException('Only a paused scan can be resumed.');
+    }
+    if (this.scanControl.activeScanId() !== id) {
+      throw new ConflictException(
+        'This paused scan cannot be resumed because its execution context is no longer available.',
+      );
+    }
+
+    this.scanControl.requestResume(id);
+    const resumed = await this.waitForStatus(id, ['running', 'cancelled', 'completed', 'failed']);
+    if (resumed.status === 'running' || isTerminalScanStatus(resumed.status)) {
+      return resumed;
+    }
+    throw new ConflictException('The scan could not be resumed.');
+  }
+
+  async cancel(id: string): Promise<ScanDetails> {
+    const scan = await this.requireScan(id);
+    if (scan.status === 'cancelled') {
+      return this.findOne(id);
+    }
+    if (!isActiveScanStatus(scan.status)) {
+      throw new ConflictException('Only a queued, running, or paused scan can be cancelled.');
+    }
+
+    const isActiveExecution = this.scanControl.activeScanId() === id;
+    if (isActiveExecution) {
+      this.scanControl.requestCancel(id);
+      await this.releaseResources();
+    }
     await this.finish(id, 'cancelled', 'Scan was cancelled.');
-    if (this.activeScanId === id) {
-      this.activeScanId = null;
+    if (isActiveExecution) {
+      await this.execution?.catch(() => undefined);
+      this.scanControl.release(id);
     }
     return this.findOne(id);
   }
@@ -261,68 +344,45 @@ export class ScansService implements OnModuleInit {
       },
     });
     if (started.count === 0) {
-      if (this.activeScanId === scanId) {
-        this.activeScanId = null;
-      }
+      this.scanControl.release(scanId);
       return;
     }
 
+    this.discoveryService.resetCancellation();
+
     try {
+      await this.scanControl.checkpoint(scanId);
       await this.discoveryService.execute(scanId, startUrl, limits, async () => {
         await this.updateDiscoveryProgress(scanId, limits.maxPages);
       });
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'browser',
-          progressPercent: 50,
-        },
-      });
+      await this.advanceStage(scanId, 'browser', 50);
       await this.browserTestingService.execute(
         scanId,
         new URL(startUrl).origin,
         limits,
         async (completed, total) => {
-          await this.updateBrowserProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'browser', 50, 80, completed, total);
         },
       );
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'accessibility',
-          progressPercent: 80,
-        },
-      });
+      await this.advanceStage(scanId, 'accessibility', 80);
       await this.accessibilityTestingService.execute(
         scanId,
         new URL(startUrl).origin,
         limits,
         async (completed, total) => {
-          await this.updateAccessibilityProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'accessibility', 80, 85, completed, total);
         },
       );
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'performance',
-          progressPercent: 85,
-        },
-      });
+      await this.advanceStage(scanId, 'performance', 85);
       await this.performanceTestingService.execute(
         scanId,
         new URL(startUrl).origin,
         limits,
         async (completed, total) => {
-          await this.updatePerformanceProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'performance', 85, 88, completed, total);
         },
       );
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'api',
-          progressPercent: 88,
-        },
-      });
+      await this.advanceStage(scanId, 'api', 88);
       await this.apiTestingService.execute(
         scanId,
         {
@@ -330,75 +390,41 @@ export class ScansService implements OnModuleInit {
           executionTimeoutMs: limits.executionTimeoutMs,
         },
         async (completed, total) => {
-          await this.updateApiProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'api', 88, 90, completed, total);
         },
       );
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'cross_layer',
-          progressPercent: 90,
-        },
-      });
+      await this.advanceStage(scanId, 'cross_layer', 90);
       await this.crossLayerService.execute(
         scanId,
         limits.executionTimeoutMs,
         async (completed, total) => {
-          await this.updateCrossLayerProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'cross_layer', 90, 94, completed, total);
         },
       );
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'security',
-          progressPercent: 94,
-        },
-      });
+      await this.advanceStage(scanId, 'security', 94);
       await this.securityTestingService.execute(scanId, limits, async (completed, total) => {
-        await this.updateSecurityProgress(scanId, completed, total);
+        await this.updateStageProgress(scanId, 'security', 94, 95, completed, total);
       });
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'intelligence',
-          progressPercent: 95,
-        },
-      });
+      await this.advanceStage(scanId, 'intelligence', 95);
       await this.findingsService.execute(
         scanId,
         limits.executionTimeoutMs,
         async (completed, total) => {
-          await this.updateIntelligenceProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'intelligence', 95, 97, completed, total);
         },
       );
-      await this.prisma.scan.updateMany({
-        where: { id: scanId, status: 'running' },
-        data: {
-          currentStage: 'regression',
-          progressPercent: 98,
-        },
-      });
+      await this.advanceStage(scanId, 'regression', 98);
       await this.regressionTestingService.execute(
         scanId,
         limits.executionTimeoutMs,
         async (completed, total) => {
-          await this.updateRegressionProgress(scanId, completed, total);
+          await this.updateStageProgress(scanId, 'regression', 98, 99, completed, total);
         },
       );
       await this.finish(scanId, 'completed', null);
     } catch (error) {
-      if (
-        error instanceof DiscoveryCancelledError ||
-        error instanceof BrowserTestingCancelledError ||
-        error instanceof AccessibilityCancelledError ||
-        error instanceof PerformanceCancelledError ||
-        error instanceof ApiTestingCancelledError ||
-        error instanceof CrossLayerCancelledError ||
-        error instanceof FindingsCancelledError ||
-        error instanceof RegressionCancelledError ||
-        error instanceof SecurityCancelledError
-      ) {
-        await this.finish(scanId, 'cancelled', error.message);
+      if (this.isCancellationError(error)) {
+        await this.finish(scanId, 'cancelled', this.cancellationReason(error));
         return;
       }
       const reason =
@@ -417,196 +443,48 @@ export class ScansService implements OnModuleInit {
             : 'Scan execution failed.';
       await this.finish(scanId, 'failed', reason);
     } finally {
-      if (this.isBrowserOpen()) {
-        await this.discoveryService.cancel();
-        await this.browserTestingService.cancel();
-        await this.accessibilityTestingService.cancel();
-        await this.performanceTestingService.cancel();
-      }
-      this.apiTestingService.cancel();
-      this.crossLayerService.cancel();
-      this.findingsService.cancel();
-      this.regressionTestingService.cancel();
-      this.securityTestingService.cancel();
-      if (this.activeScanId === scanId) {
-        this.activeScanId = null;
-      }
+      await this.releaseResources();
+      this.scanControl.release(scanId);
     }
   }
 
   private async updateDiscoveryProgress(scanId: string, maxPages: number): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
     const routeCount = await this.prisma.discoveredRoute.count({ where: { scanId } });
-    const progressPercent = Math.min(95, Math.max(5, Math.round((routeCount / maxPages) * 100)));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'discovery',
-        progressPercent,
-      },
-    });
+    await this.updateStageProgress(scanId, 'discovery', 5, 49, routeCount, maxPages);
   }
 
-  private async updateBrowserProgress(
+  private async advanceStage(scanId: string, stage: string, progressPercent: number): Promise<void> {
+    await this.scanControl.checkpoint(scanId);
+    await this.persistProgress(scanId, stage, progressPercent);
+  }
+
+  private async updateStageProgress(
     scanId: string,
+    stage: string,
+    start: number,
+    end: number,
     completed: number,
     total: number,
+  ): Promise<void> {
+    await this.persistProgress(scanId, stage, stageProgress(start, end, completed, total));
+    await this.scanControl.checkpoint(scanId);
+  }
+
+  private async persistProgress(
+    scanId: string,
+    stage: string,
+    proposedPercent: number,
   ): Promise<void> {
     const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
     if (current === null || current.status !== 'running') {
       return;
     }
 
-    const progressPercent = Math.min(80, 50 + Math.round((completed / Math.max(total, 1)) * 30));
-    await this.prisma.scan.update({
-      where: { id: scanId },
+    await this.prisma.scan.updateMany({
+      where: { id: scanId, status: 'running' },
       data: {
-        currentStage: 'browser',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updateAccessibilityProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(85, 80 + Math.round((completed / Math.max(total, 1)) * 5));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'accessibility',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updatePerformanceProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(88, 85 + Math.round((completed / Math.max(total, 1)) * 3));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'performance',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updateApiProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(90, 88 + Math.round((completed / Math.max(total, 1)) * 2));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'api',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updateCrossLayerProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(94, 90 + Math.round((completed / Math.max(total, 1)) * 4));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'cross_layer',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updateSecurityProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(95, 94 + Math.round((completed / Math.max(total, 1)) * 1));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'security',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updateIntelligenceProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(97, 95 + Math.round((completed / Math.max(total, 1)) * 2));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'intelligence',
-        progressPercent,
-      },
-    });
-  }
-
-  private async updateRegressionProgress(
-    scanId: string,
-    completed: number,
-    total: number,
-  ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || current.status !== 'running') {
-      return;
-    }
-
-    const progressPercent = Math.min(99, 98 + Math.round((completed / Math.max(total, 1)) * 1));
-    await this.prisma.scan.update({
-      where: { id: scanId },
-      data: {
-        currentStage: 'regression',
-        progressPercent,
+        currentStage: stage,
+        progressPercent: nextProgressPercent(current.progressPercent, proposedPercent),
       },
     });
   }
@@ -617,12 +495,12 @@ export class ScansService implements OnModuleInit {
     failureReason: string | null,
   ): Promise<void> {
     const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    if (current === null || (current.status !== 'queued' && current.status !== 'running')) {
+    if (current === null || isTerminalScanStatus(current.status)) {
       return;
     }
 
-    await this.prisma.scan.update({
-      where: { id: scanId },
+    await this.prisma.scan.updateMany({
+      where: { id: scanId, status: { in: [...ACTIVE_SCAN_STATUSES] } },
       data: {
         status,
         currentStage: status,
@@ -632,6 +510,69 @@ export class ScansService implements OnModuleInit {
       },
     });
     await this.reportsService.generateAndStore(scanId).catch(() => undefined);
+  }
+
+  private async recoverInterruptedScans(reason: string): Promise<void> {
+    const interrupted = await this.prisma.scan.findMany({
+      where: { status: { in: [...ACTIVE_SCAN_STATUSES] } },
+      select: { id: true },
+    });
+    if (interrupted.length === 0) {
+      return;
+    }
+
+    await this.prisma.scan.updateMany({
+      where: {
+        id: { in: interrupted.map((scan) => scan.id) },
+        status: { in: [...ACTIVE_SCAN_STATUSES] },
+      },
+      data: {
+        status: 'failed',
+        currentStage: 'failed',
+        failureReason: reason,
+        finishedAt: new Date(),
+      },
+    });
+
+    for (const scan of interrupted) {
+      await this.reportsService.generateAndStore(scan.id).catch(() => undefined);
+    }
+  }
+
+  private async releaseResources(): Promise<void> {
+    await this.discoveryService.cancel().catch(() => undefined);
+    await this.browserTestingService.cancel().catch(() => undefined);
+    await this.accessibilityTestingService.cancel().catch(() => undefined);
+    await this.performanceTestingService.cancel().catch(() => undefined);
+    try {
+      this.apiTestingService.cancel();
+      this.crossLayerService.cancel();
+      this.findingsService.cancel();
+      this.regressionTestingService.cancel();
+      this.securityTestingService.cancel();
+    } catch {
+      // Cleanup must not hide the original scan outcome.
+    }
+  }
+
+  private async waitForStatus(id: string, statuses: string[]): Promise<ScanDetails> {
+    const deadline = Date.now() + PAUSE_WAIT_MS;
+    while (Date.now() < deadline) {
+      const scan = await this.findOne(id);
+      if (statuses.includes(scan.status)) {
+        return scan;
+      }
+      await delay(50);
+    }
+    return this.findOne(id);
+  }
+
+  private async requireScan(id: string) {
+    const scan = await this.prisma.scan.findUnique({ where: { id } });
+    if (scan === null) {
+      throw new NotFoundException(`Scan ${id} was not found.`);
+    }
+    return scan;
   }
 
   private async validateStartUrl(baseUrl: string): Promise<string> {
@@ -661,19 +602,42 @@ export class ScansService implements OnModuleInit {
     }
   }
 
-  private async assertNoConcurrentScan(applicationId: string): Promise<void> {
-    const activeForApplication = await this.prisma.scan.findFirst({
-      where: {
-        targetApplicationId: applicationId,
-        status: { in: ['queued', 'running'] },
-      },
+  private async withLifecycleLock<T>(work: () => Promise<T>): Promise<T> {
+    let release: () => void = () => undefined;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    const anyActive = await this.prisma.scan.findFirst({
-      where: { status: { in: ['queued', 'running'] } },
-    });
-    if (activeForApplication !== null || anyActive !== null || this.activeScanId !== null) {
-      throw new ConflictException('A scan is already queued or running.');
+    const previous = this.lifecycleLock;
+    this.lifecycleLock = previous.then(() => next);
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
     }
+  }
+
+  private isCancellationError(error: unknown): boolean {
+    return (
+      error instanceof ScanCancelledSignal ||
+      error instanceof DiscoveryCancelledError ||
+      error instanceof BrowserTestingCancelledError ||
+      error instanceof AccessibilityCancelledError ||
+      error instanceof PerformanceCancelledError ||
+      error instanceof ApiTestingCancelledError ||
+      error instanceof CrossLayerCancelledError ||
+      error instanceof FindingsCancelledError ||
+      error instanceof RegressionCancelledError ||
+      error instanceof SecurityCancelledError ||
+      (error instanceof Error && error.message === 'Browser session was cancelled.')
+    );
+  }
+
+  private cancellationReason(error: unknown): string {
+    if (error instanceof ScanCancelledSignal) {
+      return 'Scan was cancelled.';
+    }
+    return error instanceof Error ? error.message : 'Scan was cancelled.';
   }
 
   private toSummary(scan: {
@@ -710,4 +674,10 @@ export class ScansService implements OnModuleInit {
       return resolveDiscoveryLimits();
     }
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }

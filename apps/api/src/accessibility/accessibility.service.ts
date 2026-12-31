@@ -6,6 +6,8 @@ import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ScanControl } from '../scans/scan-control.js';
+import { scanTimedOut } from '../scans/scan-progress.js';
 import { AccessibilityCancelledError, AccessibilityTimeoutError } from './accessibility.errors.js';
 import { runAxeAudit, severityFromImpact, type AxeViolationResult } from './axe-runner.js';
 
@@ -14,6 +16,7 @@ export class AccessibilityTestingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly session: PlaywrightSession,
+    private readonly scanControl: ScanControl,
   ) {}
 
   isBrowserOpen(): boolean {
@@ -36,7 +39,9 @@ export class AccessibilityTestingService {
       orderBy: { createdAt: 'asc' },
     });
 
+    this.scanControl.throwIfCancelled();
     const page = await this.session.open(origin);
+    this.scanControl.throwIfCancelled();
     const total = Math.max(routes.length, 1);
     let completed = 0;
 
@@ -87,7 +92,7 @@ export class AccessibilityTestingService {
         await this.recordViolation(scanId, routeUrl, incomplete, null, 'potential_issue');
       }
     } catch (error) {
-      if (this.session.isCancelled()) {
+      if (this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new AccessibilityCancelledError();
       }
       await this.recordResult(scanId, 'a11y.audit', routeUrl, 'error');
@@ -248,10 +253,10 @@ export class AccessibilityTestingService {
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {
-    if (this.session.isCancelled()) {
+    if (this.session.isCancelled() || this.scanControl.isCancelled()) {
       throw new AccessibilityCancelledError();
     }
-    if (Date.now() - startedAt >= executionTimeoutMs) {
+    if (scanTimedOut(startedAt, executionTimeoutMs, this.scanControl.pausedDurationMs())) {
       throw new AccessibilityTimeoutError();
     }
   }

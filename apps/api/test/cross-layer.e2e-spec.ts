@@ -55,7 +55,7 @@ describe('Cross-layer verification (e2e)', () => {
       where: { targetApplicationId: { in: ids } },
     });
     for (const scan of scans) {
-      if (scan.status === 'queued' || scan.status === 'running') {
+      if (scan.status === 'queued' || scan.status === 'running' || scan.status === 'paused') {
         await scansService.cancel(scan.id).catch(() => undefined);
       }
     }

@@ -33,11 +33,14 @@ type ReportBody = {
   generatedAt: string;
   checks: { total: number; passed: number; failed: number; potential: number; untested: number };
   modules: Array<{ id: string; status: string; checks: { untested: number } }>;
+  executiveSummary?: { statement: string; openFindings: number; untestedChecks: number };
   findings: Array<{
     fingerprint: string;
     classification: string;
+    expectedBehavior?: string;
+    actualBehavior?: string;
     reproductionSteps: string[];
-    evidence: Array<{ relativePath: string }>;
+    evidence: Array<{ relativePath: string; fileUrl?: string }>;
   }>;
   findingsBySeverity: Record<string, unknown[]>;
   findingsByClassification: Record<string, unknown[]>;
@@ -81,7 +84,7 @@ describe('Scan reporting (e2e)', () => {
       where: { targetApplicationId: { in: ids } },
     });
     for (const scan of scans) {
-      if (scan.status === 'queued' || scan.status === 'running') {
+      if (scan.status === 'queued' || scan.status === 'running' || scan.status === 'paused') {
         await scansService.cancel(scan.id).catch(() => undefined);
       }
     }
@@ -119,9 +122,12 @@ describe('Scan reporting (e2e)', () => {
     expect(report.coverage.untestedAreas.length).toBeGreaterThan(0);
     expect(report.readiness.disclaimer).toContain('does not establish complete application correctness');
     expect(report.readiness.verdict).not.toBe('ready');
+    expect(report.executiveSummary?.statement.length).toBeGreaterThan(0);
     expect(Object.keys(report.findingsBySeverity).length + report.findings.length).toBeGreaterThan(0);
     if (report.findings.length > 0) {
       expect(report.findings[0]?.reproductionSteps.length).toBeGreaterThan(0);
+      expect(report.findings[0]?.expectedBehavior?.length).toBeGreaterThan(0);
+      expect(report.findings[0]?.actualBehavior?.length).toBeGreaterThan(0);
       expect(Object.keys(report.findingsByClassification).length).toBeGreaterThan(0);
     }
 
@@ -131,9 +137,9 @@ describe('Scan reporting (e2e)', () => {
 
     const htmlExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.html`).expect(200);
     expect(htmlExport.headers['content-disposition']).toContain('attachment');
-    expect(htmlExport.text).toContain('Prevue scan report');
-    expect(htmlExport.text).toContain('security');
-    expect(htmlExport.text).toContain('untested');
+    expect(htmlExport.text).toContain('Prevue fix report');
+    expect(htmlExport.text).toContain('Expected behaviour');
+    expect(htmlExport.text).toContain('Problems found');
 
     const stored = await prisma.report.findUnique({ where: { scanId: scan.id } });
     expect(stored).not.toBeNull();

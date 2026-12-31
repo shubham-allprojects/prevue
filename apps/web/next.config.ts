@@ -13,6 +13,16 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async redirects() {
+    return [
+      { source: '/applications', destination: '/', permanent: false },
+      { source: '/applications/:id', destination: '/', permanent: false },
+      { source: '/scans', destination: '/', permanent: false },
+      { source: '/scans/new', destination: '/', permanent: false },
+      { source: '/reports', destination: '/', permanent: false },
+      { source: '/findings', destination: '/', permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       {

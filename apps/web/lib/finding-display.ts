@@ -1,0 +1,62 @@
+import type { Finding } from '@/lib/api-types';
+
+const INTERNAL_ID = /\b[a-z0-9]{20,}\b/gi;
+const CHECK_ID = /\b[a-z][a-z0-9]*(?:\.[a-z0-9_-]+)+\b/gi;
+const HYPHEN_RULE = /\b[a-z]+(?:-[a-z0-9]+)+\b/gi;
+
+function humanizeCheckId(checkId: string): string {
+  const last = checkId.split('.').pop() ?? checkId;
+  const words = last.replaceAll('_', ' ').replaceAll('-', ' ').trim();
+  if (words.length === 0) {
+    return checkId;
+  }
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function displayFindingTitle(finding: Pick<Finding, 'title' | 'affectedUrl'>): string {
+  let title = finding.title.trim();
+
+  INTERNAL_ID.lastIndex = 0;
+  if (finding.affectedUrl) {
+    title = title.replace(INTERNAL_ID, finding.affectedUrl);
+  } else {
+    title = title.replace(INTERNAL_ID, 'this page');
+  }
+
+  CHECK_ID.lastIndex = 0;
+  title = title.replace(CHECK_ID, (checkId) =>
+    checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,
+  );
+  HYPHEN_RULE.lastIndex = 0;
+  title = title.replace(HYPHEN_RULE, (rule) => humanizeCheckId(rule));
+  title = title
+    .replace(/\bfailed for\b/gi, 'on')
+    .replace(/\bfailed on\b/gi, 'on')
+    .replace(/\bAutomated accessibility rule\b/gi, 'Accessibility:')
+    .replace(/\breported a potential issue for\b/gi, 'may have a problem on')
+    .replace(/\bwas not tested for\b/gi, 'was not tested on')
+    .replace(/\s+\./g, '.')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return title;
+}
+
+export function displayFindingText(
+  value: string | null | undefined,
+  finding: Pick<Finding, 'affectedUrl'>,
+): string {
+  if (!value) {
+    return '';
+  }
+
+  const withoutPaths = value.replace(/Screenshot stored at \S+/gi, '').replace(/\S+\.png\b/gi, '');
+  return displayFindingTitle({ title: withoutPaths, affectedUrl: finding.affectedUrl });
+}
+
+export function displayScanUrl(
+  applicationUrl: string | null | undefined,
+  fallback = 'Scanned application',
+): string {
+  return applicationUrl && applicationUrl.length > 0 ? applicationUrl : fallback;
+}
