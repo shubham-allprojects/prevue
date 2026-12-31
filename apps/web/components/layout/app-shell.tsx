@@ -40,9 +40,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-3">
             <RecycleBinNavLink />
             <ThemeSwitcher />
-            <p className="text-xs text-muted-foreground sm:text-sm">
+            <span className="text-xs text-muted-foreground sm:text-sm">
               <OwnerLabel />
-            </p>
+            </span>
           </div>
         </div>
       </header>

@@ -137,6 +137,9 @@ describe('Findings list filters (e2e)', () => {
     expect(searchedBody.items.every((finding) => finding.title.toLowerCase().includes('missing'))).toBe(
       true,
     );
+    expect(searchedBody.items[0]).not.toHaveProperty('description');
+    expect(searchedBody.items[0]).not.toHaveProperty('evidence');
+    expect(searchedBody.items[0]).not.toHaveProperty('reproductionSteps');
 
     const uppercase = await request(app.getHttpServer())
       .get('/findings')

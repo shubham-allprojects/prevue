@@ -280,7 +280,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       configSnapshot: true,
       standardScanId: true,
       targetApplication: { select: { baseUrl: true } },
-      aiUsage: true,
     } as const;
 
     if (!wantsPagination(query)) {
@@ -341,7 +340,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
           configSnapshot: true,
           standardScanId: true,
           targetApplication: { select: { baseUrl: true } },
-          _count: { select: { findings: true } },
           aiUsage: true,
         },
       });
@@ -1010,7 +1008,6 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       configSnapshot: string;
       standardScanId: string | null;
       targetApplication: { baseUrl: string };
-      aiUsage: ScanSummary['aiUsage'] extends infer T ? T : never;
     }>,
   ): Promise<ScanSummary[]> {
     const problemCounts = await this.countProblemsForScans(scans);
@@ -1018,7 +1015,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       this.toSummary(scan, {
         applicationUrl: scan.targetApplication.baseUrl,
         problemCount: problemCounts.get(scan.id) ?? 0,
-        aiUsage: scan.aiUsage,
+        aiUsage: null,
       }),
     );
   }

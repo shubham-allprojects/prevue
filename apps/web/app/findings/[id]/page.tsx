@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect } from 'react';
+import { Suspense, useEffect, useLayoutEffect } from 'react';
 import { notFound, useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FindingRedirectSkeleton } from '@/components/loading/finding-redirect-skeleton';
@@ -12,7 +12,7 @@ import { ErrorState } from '@/components/ui/error-state';
 import { ApiError, apiGet } from '@/lib/api';
 import type { Finding } from '@/lib/api-types';
 import { findingScanDetailsHref } from '@/lib/finding-query';
-import { findingQueryKey } from '@/lib/query-keys';
+import { findingQueryKey, SETTLED_QUERY_STALE_MS } from '@/lib/query-keys';
 import {
   prefetchFinding,
   prefetchFindingReviewPanel,
@@ -21,6 +21,14 @@ import {
 } from '@/lib/scan-cache';
 
 export default function FindingDetailPage() {
+  return (
+    <Suspense fallback={<FindingRedirectSkeleton />}>
+      <FindingDetailPageContent />
+    </Suspense>
+  );
+}
+
+function FindingDetailPageContent() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -31,6 +39,7 @@ export default function FindingDetailPage() {
     queryKey: findingQueryKey(id),
     queryFn: ({ signal }) => apiGet<Finding>(`/findings/${id}`, { signal }),
     enabled: Boolean(id),
+    staleTime: SETTLED_QUERY_STALE_MS,
   });
   const scanId = findingQuery.data?.scanId ?? cachedScanId;
 

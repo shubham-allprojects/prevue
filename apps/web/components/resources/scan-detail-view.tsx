@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { DownloadIcon, PauseIcon, PlayIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
 import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
 import { FindingReviewPanel } from '@/components/findings/finding-review-panel';
+import { DialogSkeleton } from '@/components/loading/dialog-skeleton';
 import { ScanDetailBodySkeleton } from '@/components/loading/scan-detail-skeleton';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
 import { ScanProgress } from '@/components/scans/scan-progress';
@@ -28,7 +29,14 @@ import {
 } from '@/lib/finding-query';
 import { formatDateTime, isTerminalScan } from '@/lib/format';
 import { isAiQuotaFailure } from '@/lib/ai-quota';
-import { findingQueryKey, invalidateScanWorkspace, scanStatusQueryKey } from '@/lib/query-keys';
+import {
+  findingQueryKey,
+  invalidateScanWorkspace,
+  scanFindingFilterOptionsQueryKey,
+  scanFindingsInvalidatePredicate,
+  scanStatusQueryKey,
+  SETTLED_QUERY_STALE_MS,
+} from '@/lib/query-keys';
 import { downloadReportFile } from '@/lib/reports';
 import {
   prefetchFinding,
@@ -46,9 +54,15 @@ import { useIsClient } from '@/lib/use-is-client';
 
 const AiScanConfirmDialog = dynamic(
   () => import('@/components/scan/ai-scan-confirm-dialog').then((module) => module.AiScanConfirmDialog),
+  {
+    loading: () => <DialogSkeleton label="Loading AI scan confirmation" wide />,
+  },
 );
 const AiUsageLimitDialog = dynamic(
   () => import('@/components/scan/ai-usage-limit-dialog').then((module) => module.AiUsageLimitDialog),
+  {
+    loading: () => <DialogSkeleton label="Loading AI usage limit" wide />,
+  },
 );
 
 function pauseUnsupportedMessage(error: unknown, action: 'pause' | 'resume'): string {
@@ -101,16 +115,36 @@ export function ScanDetailView({
     queryKey: findingQueryKey(selectedFindingId ?? ''),
     queryFn: ({ signal }) => apiGet<Finding>(`/findings/${selectedFindingId}`, { signal }),
     enabled: Boolean(selectedFindingId),
+    staleTime: SETTLED_QUERY_STALE_MS,
   });
 
   const scanQuery = useQuery({
     queryKey: scanStatusQueryKey(scanId),
     queryFn: ({ signal }) => apiGet<ScanSummary>(`/scans/${scanId}?view=status`, { signal }),
     placeholderData: readCachedScanSummary(queryClient, scanId),
+    staleTime: SETTLED_QUERY_STALE_MS,
+    refetchOnMount: (query) => (isActiveScan(query.state.data?.status ?? '') ? 'always' : true),
     refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
   });
 
   const scan = scanQuery.data;
+  const previousScanStatus = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    const status = scan?.status;
+    if (!status) {
+      return;
+    }
+    const previous = previousScanStatus.current;
+    previousScanStatus.current = status;
+    if (previous && isActiveScan(previous) && !isActiveScan(status)) {
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['scans'] }),
+        queryClient.invalidateQueries({ predicate: scanFindingsInvalidatePredicate(scanId) }),
+        queryClient.invalidateQueries({ queryKey: scanFindingFilterOptionsQueryKey(scanId) }),
+      ]);
+    }
+  }, [queryClient, scan?.status, scanId]);
   const quotaDetected =
     isAiQuotaFailure(scan?.aiUsage?.stoppedReason) || isAiQuotaFailure(scan?.aiUsage?.currentActivity);
   const active = scan ? isActiveScan(scan.status) : false;
@@ -282,11 +316,25 @@ export function ScanDetailView({
     <MainContent className="max-w-4xl">
       {selectedFindingId === null ? <PageNav items={scanPageNavItems({ scanId })} /> : null}
 
-      {scanQuery.isPending && !scan ? <ScanDetailBodySkeleton /> : null}
+      {scanQuery.isPending && !scan ? <ScanDetailBodySkeleton scanId={scanId} /> : null}
 
-      {scanQuery.isError ? (
+      {scanQuery.isError && !scan ? (
         <ErrorState
           title="Unable to load scan"
+          description={
+            scanQuery.error instanceof Error ? scanQuery.error.message : 'The API request failed.'
+          }
+          action={
+            <Button type="button" variant="outline" onClick={() => void scanQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
+      ) : null}
+
+      {scanQuery.isError && scan ? (
+        <ErrorState
+          title="Unable to update scan"
           description={
             scanQuery.error instanceof Error ? scanQuery.error.message : 'The API request failed.'
           }

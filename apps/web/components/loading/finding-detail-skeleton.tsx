@@ -1,6 +1,11 @@
+import { FindingEvidenceSkeleton } from '@/components/loading/finding-evidence-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { KnownFindingLayout } from '@/lib/skeleton-cache';
 
-export function FindingDetailSkeleton() {
+export function FindingDetailSkeleton({
+  evidenceCount,
+  hasSuggestedFix,
+}: KnownFindingLayout) {
   return (
     <div className="space-y-4" aria-busy="true">
       <p className="sr-only">Loading problem details</p>
@@ -48,12 +53,26 @@ export function FindingDetailSkeleton() {
         </article>
       </section>
 
-      <section className="space-y-3" aria-hidden="true">
-        <div className="flex items-center justify-between gap-3">
+      {hasSuggestedFix ? (
+        <section className="space-y-2" aria-hidden="true">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-5/6" />
+        </section>
+      ) : null}
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3" aria-hidden="true">
           <Skeleton className="h-4 w-24" />
           <Skeleton className="h-7 w-28 rounded-lg" />
         </div>
-        <Skeleton className="h-64 w-full rounded-xl" />
+        {evidenceCount === 0 ? (
+          <Skeleton className="h-24 w-full rounded-lg" aria-hidden="true" />
+        ) : evidenceCount !== undefined ? (
+          <FindingEvidenceSkeleton itemCount={evidenceCount} />
+        ) : (
+          <Skeleton className="h-24 w-full rounded-xl" aria-hidden="true" />
+        )}
       </section>
     </div>
   );

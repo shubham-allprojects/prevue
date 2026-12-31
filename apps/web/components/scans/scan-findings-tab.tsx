@@ -26,7 +26,12 @@ import { apiGet } from '@/lib/api';
 import type { Finding, FindingFilterOptions, PaginatedResult } from '@/lib/api-types';
 import { getFindingQuery } from '@/lib/finding-query';
 import { readPageParam } from '@/lib/navigation-context';
-import { scanFindingFilterOptionsQueryKey, scanFindingsQueryKey } from '@/lib/query-keys';
+import {
+  scanFindingFilterOptionsQueryKey,
+  scanFindingsQueryKey,
+  SETTLED_QUERY_STALE_MS,
+} from '@/lib/query-keys';
+import { readCachedFindingsLayout } from '@/lib/skeleton-cache';
 import {
   displayFindingTitle,
   findingSeverityLabel,
@@ -231,6 +236,8 @@ export function ScanFindingsTab({
       return result;
     },
     placeholderData: keepPreviousData,
+    staleTime: scanActive ? 0 : SETTLED_QUERY_STALE_MS,
+    refetchOnMount: scanActive ? 'always' : true,
     refetchInterval: scanActive ? 2000 : false,
   });
 
@@ -240,8 +247,22 @@ export function ScanFindingsTab({
       apiGet<FindingFilterOptions>(`/findings/filter-options?scanId=${encodeURIComponent(scanId)}`, {
         signal,
       }),
-    refetchInterval: scanActive ? 2000 : false,
+    staleTime: scanActive ? 0 : SETTLED_QUERY_STALE_MS,
+    refetchOnMount: scanActive ? 'always' : true,
   });
+
+  const previousProblemCount = useRef(problemCount);
+  useEffect(() => {
+    if (!scanActive) {
+      previousProblemCount.current = problemCount;
+      return;
+    }
+    if (previousProblemCount.current === problemCount) {
+      return;
+    }
+    previousProblemCount.current = problemCount;
+    void queryClient.invalidateQueries({ queryKey: scanFindingFilterOptionsQueryKey(scanId) });
+  }, [problemCount, queryClient, scanActive, scanId]);
 
   useEffect(() => {
     const activeKey = JSON.stringify(findingsQueryKey);
@@ -296,7 +317,22 @@ export function ScanFindingsTab({
   ]);
 
   if (findingsQuery.isPending && !findingsQuery.data) {
-    return <ScanFindingsListSkeleton />;
+    const findingsLayout = readCachedFindingsLayout(queryClient, {
+      scanId,
+      page,
+      q: search.trim() || undefined,
+      severity,
+      problemCount,
+      filtersActive,
+    });
+    return (
+      <ScanFindingsListSkeleton
+        rowCount={findingsLayout.rowCount}
+        showPagination={findingsLayout.showPagination}
+        filtersActive={filtersActive}
+        problemCount={filtersActive ? undefined : problemCount}
+      />
+    );
   }
 
   if (findingsQuery.isError && !findingsQuery.data) {
@@ -325,7 +361,25 @@ export function ScanFindingsTab({
   }
 
   return (
-    <div className="min-w-0 space-y-3">
+    <div className="min-w-0 space-y-3" aria-busy={findingsQuery.isFetching || undefined}>
+      {findingsQuery.isFetching && findingsQuery.data ? (
+        <p className="sr-only" aria-live="polite">
+          Updating problems
+        </p>
+      ) : null}
+      {findingsQuery.isError && findingsQuery.data ? (
+        <ErrorState
+          title="Unable to update problems"
+          description={
+            findingsQuery.error instanceof Error ? findingsQuery.error.message : 'The API request failed.'
+          }
+          action={
+            <Button type="button" variant="outline" onClick={() => void findingsQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
+      ) : null}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <label className="relative block w-full sm:max-w-sm">
           <span className="sr-only">Search problems</span>
@@ -417,9 +471,21 @@ export function ScanFindingsTab({
       ) : null}
 
       {findingsQuery.isFetching && !findingsQuery.data ? (
-        <ScanFindingsRowsSkeleton />
+        <ScanFindingsRowsSkeleton
+          {...readCachedFindingsLayout(queryClient, {
+            scanId,
+            page,
+            q: search.trim() || undefined,
+            severity,
+            problemCount,
+            filtersActive,
+          })}
+        />
       ) : (
-        <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface">
+        <article
+          className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface"
+          aria-busy={findingsQuery.isFetching || undefined}
+        >
           {total === 0 ? (
             <div className="p-4">
               <EmptyState

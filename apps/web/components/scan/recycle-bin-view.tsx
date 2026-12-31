@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MainContent } from '@/components/layout/main-content';
-import { PageNav, recycleBinNavItems } from '@/components/layout/page-nav';
+import { PageBackLink, PageNav, recycleBinNavItems } from '@/components/layout/page-nav';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/error-state';
@@ -15,6 +15,7 @@ import { apiGet, apiSend } from '@/lib/api';
 import type { PaginatedResult, RecycledScanSummary, ScanSummary } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { readPageParam, recycleBinHref, rememberRecycleBinHref } from '@/lib/navigation-context';
+import { readCachedRecycleBinLayout } from '@/lib/skeleton-cache';
 import { invalidateScanWorkspace, recycleBinListQueryKey } from '@/lib/query-keys';
 import { useIsClient } from '@/lib/use-is-client';
 
@@ -26,6 +27,26 @@ function isRestorable(scan: RecycledScanSummary): boolean {
 }
 
 export function RecycleBinView() {
+  return (
+    <MainContent className="max-w-3xl gap-6 py-8">
+      <Suspense fallback={<PageBackLink href="/" label="Back to Scans" />}>
+        <PageNav items={recycleBinNavItems} />
+      </Suspense>
+      <section className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight">Recycle Bin</h1>
+        <p className="text-sm text-muted-foreground">
+          Scans moved out of history stay here for 7 days. Restore a scan before it expires to keep
+          its findings, reports, and evidence.
+        </p>
+      </section>
+      <Suspense fallback={<RecycleBinListSkeleton />}>
+        <RecycleBinList />
+      </Suspense>
+    </MainContent>
+  );
+}
+
+function RecycleBinList() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -66,17 +87,16 @@ export function RecycleBinView() {
   }
 
   return (
-    <MainContent className="max-w-3xl gap-6 py-8">
-      <PageNav items={recycleBinNavItems} />
-      <section className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Recycle Bin</h1>
-        <p className="text-sm text-muted-foreground">
-          Scans moved out of history stay here for 7 days. Restore a scan before it expires to keep
-          its findings, reports, and evidence.
+    <>
+      {recycleBinQuery.isFetching && recycleBinQuery.data ? (
+        <p className="sr-only" aria-live="polite">
+          Updating recycle bin
         </p>
-      </section>
+      ) : null}
 
-      {recycleBinQuery.isPending && !recycleBinQuery.data ? <RecycleBinListSkeleton /> : null}
+      {recycleBinQuery.isPending && !recycleBinQuery.data ? (
+        <RecycleBinListSkeleton {...readCachedRecycleBinLayout(queryClient, page)} />
+      ) : null}
 
       {recycleBinQuery.isError ? (
         <ErrorState
@@ -94,7 +114,7 @@ export function RecycleBinView() {
         />
       ) : null}
 
-      {recycleBinQuery.isSuccess && recycledTotal === 0 ? (
+      {recycleBinQuery.data && recycledTotal === 0 && !recycleBinQuery.isError ? (
         <EmptyState
           title="Recycle Bin is empty"
           description="Deleted scans will appear here until they expire."
@@ -102,15 +122,32 @@ export function RecycleBinView() {
       ) : null}
 
       {restoreMutation.isError ? (
-        <p className="text-sm text-destructive" role="alert">
-          {restoreMutation.error instanceof Error
-            ? restoreMutation.error.message
-            : 'The scan could not be restored.'}
-        </p>
+        <ErrorState
+          title="Unable to restore scan"
+          description={
+            restoreMutation.error instanceof Error
+              ? restoreMutation.error.message
+              : 'The scan could not be restored.'
+          }
+          action={
+            restoreMutation.variables ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => restoreMutation.mutate(restoreMutation.variables)}
+              >
+                Retry
+              </Button>
+            ) : null
+          }
+        />
       ) : null}
 
-      {recycleBinQuery.isSuccess && recycledScans.length > 0 ? (
-        <article className="overflow-hidden rounded-xl border border-border bg-surface">
+      {recycledScans.length > 0 ? (
+        <article
+          className="overflow-hidden rounded-xl border border-border bg-surface"
+          aria-busy={recycleBinQuery.isFetching || undefined}
+        >
           <ul className="divide-y divide-border">
             {recycledScans.map((scan) => {
               const url = scan.applicationUrl ?? 'Scanned application';
@@ -147,7 +184,9 @@ export function RecycleBinView() {
                       {restoreMutation.isPending && restoreMutation.variables === scan.id ? (
                         <Spinner />
                       ) : null}
-                      Restore
+                      {restoreMutation.isPending && restoreMutation.variables === scan.id
+                        ? 'Restoring…'
+                        : 'Restore'}
                     </Button>
                   ) : null}
                 </li>
@@ -165,6 +204,6 @@ export function RecycleBinView() {
           />
         </article>
       ) : null}
-    </MainContent>
+    </>
   );
 }

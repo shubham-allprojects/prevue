@@ -1,3 +1,5 @@
+export const SETTLED_QUERY_STALE_MS = 5 * 60_000;
+
 export function scansListQueryKey(page: number) {
   return ['scans', { page }] as const;
 }
@@ -31,9 +33,25 @@ export function findingQueryKey(findingId: string) {
   return ['finding', findingId] as const;
 }
 
+export function scanFindingsInvalidatePredicate(scanId: string) {
+  return (query: { queryKey: readonly unknown[] }) => {
+    const key = query.queryKey;
+    if (key[0] !== 'findings') {
+      return false;
+    }
+    const scope = key[1] === 'filter-options' ? key[2] : key[1];
+    return Boolean(
+      scope && typeof scope === 'object' && 'scanId' in scope && (scope as { scanId?: string }).scanId === scanId,
+    );
+  };
+}
+
 export async function invalidateScanWorkspace(
   queryClient: {
-    invalidateQueries: (filters: { queryKey: readonly unknown[] }) => Promise<unknown>;
+    invalidateQueries: (filters: {
+      queryKey?: readonly unknown[];
+      predicate?: (query: { queryKey: readonly unknown[] }) => boolean;
+    }) => Promise<unknown>;
   },
   scanId?: string,
 ) {
@@ -41,7 +59,9 @@ export async function invalidateScanWorkspace(
     queryClient.invalidateQueries({ queryKey: ['scans'] }),
     queryClient.invalidateQueries({ queryKey: ['scans', 'recycle-bin'] }),
     queryClient.invalidateQueries({ queryKey: ['applications'] }),
-    queryClient.invalidateQueries({ queryKey: ['findings'] }),
+    scanId
+      ? queryClient.invalidateQueries({ predicate: scanFindingsInvalidatePredicate(scanId) })
+      : queryClient.invalidateQueries({ queryKey: ['findings'] }),
     queryClient.invalidateQueries({ queryKey: ['finding'] }),
     scanId ? queryClient.invalidateQueries({ queryKey: ['scan', scanId] }) : Promise.resolve(),
   ]);

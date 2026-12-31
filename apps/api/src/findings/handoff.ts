@@ -65,6 +65,14 @@ const SUGGESTED_FIX_BY_CHECK: Record<string, string> = {
   'flow.incomplete_interaction': 'Suggestion: complete the recorded interaction path and re-scan.',
 };
 
+export function findingAffectedUrl(
+  fingerprint: string,
+  discoveredUrl: string | null = null,
+): string | null {
+  const { target } = splitFingerprint(fingerprint);
+  return affectedUrlFrom(target, [], discoveredUrl);
+}
+
 export function splitFingerprint(fingerprint: string): { checkId: string; target: string } {
   const separator = fingerprint.indexOf(':');
   if (separator < 0) {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { Skeleton } from '@/components/ui/skeleton';
 import { apiGet } from '@/lib/api';
 
 type OwnerResponse = {
@@ -22,5 +23,14 @@ export function OwnerLabelClient() {
     return <span>{query.data.label}</span>;
   }
 
-  return <span aria-busy="true" className="inline-block min-w-[8.5rem]" />;
+  if (query.isError) {
+    return <span className="inline-block min-w-[8.5rem]" />;
+  }
+
+  return (
+    <span aria-busy="true" className="inline-flex min-w-[8.5rem] items-center">
+      <span className="sr-only">Loading owner</span>
+      <Skeleton className="h-4 w-[8.5rem]" aria-hidden="true" />
+    </span>
+  );
 }

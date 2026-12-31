@@ -86,6 +86,7 @@ export function FindingEvidenceTab({
   const [imageLoaded, setImageLoaded] = useState(false);
   const [downloadPending, setDownloadPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const datesReady = useIsClient();
 
   const resolvedId = evidence.some((item) => item.id === selectedId)
@@ -150,6 +151,7 @@ export function FindingEvidenceTab({
     setImageFailed(false);
     setImageLoaded(false);
     setActionError(null);
+    setPreviewAttempt(0);
   }
 
   function selectIndex(index: number) {
@@ -308,17 +310,15 @@ export function FindingEvidenceTab({
           <div className="flex min-h-[22rem] items-center justify-center overflow-auto px-14 py-12">
             {previewStatus === 'loading' ? (
               <div className="flex w-full max-w-md flex-col items-center gap-3" aria-busy="true">
-                <Skeleton className="h-48 w-full rounded-lg" />
-                <p className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-                  <Spinner />
-                  Loading evidence preview…
-                </p>
+                <p className="sr-only">Loading evidence preview</p>
+                <Skeleton className="h-48 w-full rounded-lg" aria-hidden="true" />
               </div>
             ) : null}
             {isImage && selected && previewStatus !== 'missing' ? (
               // Evidence files are served by the local API, not the Next image optimizer.
               // eslint-disable-next-line @next/next/no-img-element
               <img
+                key={`${selected.id}-${previewAttempt}`}
                 src={apiUrl(evidenceFilePath(findingId, selected))}
                 alt="Screenshot of the affected page"
                 loading="lazy"
@@ -356,6 +356,25 @@ export function FindingEvidenceTab({
                 title="Evidence file unavailable"
                 description={missingMessage}
                 className="max-w-md border-0 bg-transparent px-0 py-0"
+                action={
+                  selected?.available === false ? undefined : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setImageFailed(false);
+                        setImageLoaded(false);
+                        setPreviewAttempt((value) => value + 1);
+                        if (!isImage) {
+                          void previewQuery.refetch();
+                        }
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  )
+                }
               />
             ) : null}
           </div>
@@ -448,9 +467,21 @@ export function FindingEvidenceTab({
             </p>
           ) : null}
           {actionError ? (
-            <p className="mt-3 text-xs text-destructive" role="alert">
-              {actionError}
-            </p>
+            <div className="mt-3 space-y-2">
+              <p className="text-xs text-destructive" role="alert">
+                {actionError}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={downloadPending}
+                onClick={() => void downloadSelected()}
+              >
+                {downloadPending ? <Spinner /> : null}
+                Retry
+              </Button>
+            </div>
           ) : null}
         </article>
       </div>

@@ -1,9 +1,7 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
 import './globals.css';
 import { Geist } from 'next/font/google';
 import { AppShell } from '@/components/layout/app-shell';
-import { MainContent } from '@/components/layout/main-content';
 import { QueryProvider } from '@/components/providers/query-provider';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { ThemeScript } from '@/components/theme/theme-script';
@@ -27,19 +25,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         <ThemeProvider>
           <QueryProvider>
             <Toaster>
-              <AppShell>
-                <Suspense
-                  fallback={
-                    <MainContent>
-                      <p className="sr-only" aria-live="polite">
-                        Loading page
-                      </p>
-                    </MainContent>
-                  }
-                >
-                  {children}
-                </Suspense>
-              </AppShell>
+              <AppShell>{children}</AppShell>
             </Toaster>
           </QueryProvider>
         </ThemeProvider>

@@ -1,7 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { apiGet } from '@/lib/api';
 import type { Finding, PaginatedResult, PaginatedScans, ScanSummary } from '@/lib/api-types';
-import { findingQueryKey, scanFindingsQueryKey, scanStatusQueryKey } from '@/lib/query-keys';
+import { isActiveScan } from '@/lib/scan-status';
+import {
+  findingQueryKey,
+  scanFindingsQueryKey,
+  scanStatusQueryKey,
+  SETTLED_QUERY_STALE_MS,
+} from '@/lib/query-keys';
 
 function isPaginatedScans(value: unknown): value is PaginatedScans {
   return Boolean(
@@ -88,6 +94,7 @@ export function prefetchFinding(queryClient: QueryClient, findingId: string) {
   return queryClient.prefetchQuery({
     queryKey: findingQueryKey(findingId),
     queryFn: ({ signal }) => apiGet<Finding>(`/findings/${findingId}`, { signal }),
+    staleTime: SETTLED_QUERY_STALE_MS,
   });
 }
 
@@ -95,14 +102,17 @@ export function prefetchFindingReviewPanel() {
   return import('@/components/findings/finding-review-panel');
 }
 
-export function prefetchScanWorkspace(queryClient: QueryClient, scanId: string) {
+export function prefetchScanWorkspace(queryClient: QueryClient, scanId: string, status?: string) {
+  const staleTime = status && isActiveScan(status) ? 0 : SETTLED_QUERY_STALE_MS;
   void queryClient.prefetchQuery({
     queryKey: scanStatusQueryKey(scanId),
     queryFn: ({ signal }) => apiGet<ScanSummary>(`/scans/${scanId}?view=status`, { signal }),
+    staleTime,
   });
   void queryClient.prefetchQuery({
     queryKey: scanFindingsQueryKey(scanId, { page: 1, limit: 10 }),
     queryFn: ({ signal }) =>
       apiGet(`/findings?scanId=${scanId}&view=summary&page=1&limit=10`, { signal }),
+    staleTime,
   });
 }

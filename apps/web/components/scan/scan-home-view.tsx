@@ -1,12 +1,13 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SparklesIcon } from 'lucide-react';
 import { MainContent } from '@/components/layout/main-content';
+import { DialogSkeleton } from '@/components/loading/dialog-skeleton';
 import { ScanHistoryListSkeleton } from '@/components/loading/scan-home-skeleton';
 import { isAiQuotaFailure } from '@/lib/ai-quota';
 import { Badge } from '@/components/ui/badge';
@@ -23,7 +24,8 @@ import type {
 } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { readPageParam, rememberScansListHref, scansListHref } from '@/lib/navigation-context';
-import { invalidateScanWorkspace, scansListQueryKey } from '@/lib/query-keys';
+import { readCachedScansListLayout } from '@/lib/skeleton-cache';
+import { invalidateScanWorkspace, SETTLED_QUERY_STALE_MS, scansListQueryKey } from '@/lib/query-keys';
 import { prefetchScanWorkspace } from '@/lib/scan-cache';
 import { applicationNameFromUrl, normalizeScanUrl, urlsMatch } from '@/lib/scan-url';
 import { problemCountLabel, scanStatusLabel, scanStatusVariant } from '@/lib/scan-status';
@@ -31,9 +33,15 @@ import { useIsClient } from '@/lib/use-is-client';
 
 const AiScanConfirmDialog = dynamic(
   () => import('@/components/scan/ai-scan-confirm-dialog').then((module) => module.AiScanConfirmDialog),
+  {
+    loading: () => <DialogSkeleton label="Loading AI scan confirmation" wide />,
+  },
 );
 const AiUsageLimitDialog = dynamic(
   () => import('@/components/scan/ai-usage-limit-dialog').then((module) => module.AiUsageLimitDialog),
+  {
+    loading: () => <DialogSkeleton label="Loading AI usage limit" wide />,
+  },
 );
 
 function friendlyScanError(message: string) {
@@ -69,21 +77,19 @@ async function findOrCreateApplication(url: string): Promise<Application> {
   }
 }
 
-export function ScanHomeView() {
+function ScanPreviousScans() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const [urlInput, setUrlInput] = useState('');
-  const [urlError, setUrlError] = useState<string | null>(null);
   const page = readPageParam(searchParams.get('page'));
-  const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
-  const [quotaOpen, setQuotaOpen] = useState(false);
   const datesReady = useIsClient();
 
   const scansQuery = useQuery({
     queryKey: scansListQueryKey(page),
     queryFn: ({ signal }) => apiGet<PaginatedScans>(`/scans?page=${page}&limit=10`, { signal }),
     placeholderData: keepPreviousData,
+    staleTime: SETTLED_QUERY_STALE_MS,
+    refetchOnMount: (query) => (query.state.data?.hasActiveScan ? 'always' : true),
     refetchInterval: (current) => (current.state.data?.hasActiveScan ? 2000 : false),
   });
   const scans = scansQuery.data?.items ?? [];
@@ -95,6 +101,21 @@ export function ScanHomeView() {
   }, [page]);
 
   useEffect(() => {
+    void queryClient.cancelQueries({
+      predicate: (query) => {
+        const key = query.queryKey;
+        if (key[0] !== 'scans' || key[1] === 'recycle-bin') {
+          return false;
+        }
+        const filters = key[1];
+        return Boolean(
+          filters && typeof filters === 'object' && 'page' in filters && (filters as { page?: number }).page !== page,
+        );
+      },
+    });
+  }, [page, queryClient]);
+
+  useEffect(() => {
     if (scansQuery.isSuccess && page > pageCount) {
       router.replace(scansListHref(pageCount));
     }
@@ -103,6 +124,101 @@ export function ScanHomeView() {
   function setPage(nextPage: number) {
     router.push(scansListHref(nextPage));
   }
+
+  const historyPending = scansQuery.isPending && !scansQuery.data;
+  const historyError = scansQuery.isError;
+
+  return (
+    <section className="space-y-3" aria-busy={scansQuery.isFetching || undefined}>
+      <h2 className="text-sm font-medium">Previous scans</h2>
+      {scansQuery.isFetching && scansQuery.data ? (
+        <p className="sr-only" aria-live="polite">
+          Updating previous scans
+        </p>
+      ) : null}
+      {historyPending ? (
+        <ScanHistoryListSkeleton {...readCachedScansListLayout(queryClient, page)} />
+      ) : null}
+      {historyError ? (
+        <ErrorState
+          title="Unable to load previous scans"
+          description={
+            scansQuery.error instanceof Error ? scansQuery.error.message : 'The API request failed.'
+          }
+          action={
+            <Button type="button" variant="outline" onClick={() => void scansQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        />
+      ) : null}
+      {!historyPending && !historyError && (scansQuery.data?.total ?? 0) === 0 && scansQuery.data ? (
+        <p className="rounded-xl border border-border bg-surface px-4 py-6 text-sm text-muted-foreground">
+          No scans yet. Enter a URL above to start.
+        </p>
+      ) : null}
+      {scans.length > 0 && !historyPending ? (
+        <article
+          className="overflow-hidden rounded-xl border border-border bg-surface"
+          aria-busy={scansQuery.isFetching || undefined}
+        >
+          <ul className="divide-y divide-border">
+            {scans.map((scan) => {
+              const url = scan.applicationUrl ?? 'Scanned application';
+              const problemCount = scan.problemCount ?? 0;
+              return (
+                <li key={scan.id}>
+                  <Link
+                    href={`/scans/${scan.id}`}
+                    prefetch
+                    onPointerEnter={() => prefetchScanWorkspace(queryClient, scan.id, scan.status)}
+                    onFocus={() => prefetchScanWorkspace(queryClient, scan.id, scan.status)}
+                    className="flex flex-col gap-2 px-4 py-3 outline-none hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium" title={url}>
+                        {url}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        {datesReady
+                          ? formatDateTime(scan.finishedAt ?? scan.startedAt ?? scan.createdAt)
+                          : '—'}
+                        {` · ${problemCountLabel(problemCount)}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {scan.mode === 'ai_advanced' ? <Badge variant="outline">AI</Badge> : null}
+                      <Badge variant={scanStatusVariant(scan.status)}>
+                        {scanStatusLabel(scan.status)}
+                      </Badge>
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          <ListPagination
+            page={page}
+            pageCount={pageCount}
+            rangeStart={totalScans === 0 ? 0 : (page - 1) * 10 + 1}
+            rangeEnd={(page - 1) * 10 + scans.length}
+            total={totalScans}
+            noun="scans"
+            onPageChange={setPage}
+          />
+        </article>
+      ) : null}
+    </section>
+  );
+}
+
+export function ScanHomeView() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [urlInput, setUrlInput] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
 
   const scanMutation = useMutation({
     mutationFn: async ({ url, mode }: { url: string; mode: 'standard' | 'ai_advanced' }) => {
@@ -144,9 +260,6 @@ export function ScanHomeView() {
       setAiConfirmOpen(true);
     }
   }
-
-  const historyPending = scansQuery.isPending && !scansQuery.data;
-  const historyError = scansQuery.isError;
 
   return (
     <MainContent className="max-w-3xl gap-8 py-8">
@@ -244,76 +357,16 @@ export function ScanHomeView() {
         </p>
       </form>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium">Previous scans</h2>
-        {historyPending ? <ScanHistoryListSkeleton /> : null}
-        {historyError ? (
-          <ErrorState
-            title="Unable to load previous scans"
-            description={
-              scansQuery.error instanceof Error ? scansQuery.error.message : 'The API request failed.'
-            }
-            action={
-              <Button type="button" variant="outline" onClick={() => void scansQuery.refetch()}>
-                Retry
-              </Button>
-            }
-          />
-        ) : null}
-        {scansQuery.isSuccess && (scansQuery.data?.total ?? 0) === 0 ? (
-          <p className="rounded-xl border border-border bg-surface px-4 py-6 text-sm text-muted-foreground">
-            No scans yet. Enter a URL above to start.
-          </p>
-        ) : null}
-        {scansQuery.isSuccess && scans.length > 0 && !historyPending ? (
-          <article className="overflow-hidden rounded-xl border border-border bg-surface">
-            <ul className="divide-y divide-border">
-              {scans.map((scan) => {
-                const url = scan.applicationUrl ?? 'Scanned application';
-                const problemCount = scan.problemCount ?? 0;
-                return (
-                  <li key={scan.id}>
-                    <Link
-                      href={`/scans/${scan.id}`}
-                      prefetch
-                      onPointerEnter={() => prefetchScanWorkspace(queryClient, scan.id)}
-                      onFocus={() => prefetchScanWorkspace(queryClient, scan.id)}
-                      className="flex flex-col gap-2 px-4 py-3 outline-none hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-medium" title={url}>
-                          {url}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {datesReady
-                            ? formatDateTime(scan.finishedAt ?? scan.startedAt ?? scan.createdAt)
-                            : '—'}
-                          {` · ${problemCountLabel(problemCount)}`}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {scan.mode === 'ai_advanced' ? <Badge variant="outline">AI</Badge> : null}
-                        <Badge variant={scanStatusVariant(scan.status)}>
-                          {scanStatusLabel(scan.status)}
-                        </Badge>
-                      </div>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-            <ListPagination
-              page={page}
-              pageCount={pageCount}
-              rangeStart={totalScans === 0 ? 0 : (page - 1) * 10 + 1}
-              rangeEnd={(page - 1) * 10 + scans.length}
-              total={totalScans}
-              noun="scans"
-              onPageChange={setPage}
-            />
-          </article>
-        ) : null}
-      </section>
+      <Suspense
+        fallback={
+          <section className="space-y-3">
+            <h2 className="text-sm font-medium">Previous scans</h2>
+            <ScanHistoryListSkeleton />
+          </section>
+        }
+      >
+        <ScanPreviousScans />
+      </Suspense>
 
       {aiConfirmOpen ? (
         <AiScanConfirmDialog

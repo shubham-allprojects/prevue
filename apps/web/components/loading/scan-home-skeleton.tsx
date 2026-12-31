@@ -1,5 +1,14 @@
+'use client';
+
+import { Suspense } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import { MainContent } from '@/components/layout/main-content';
+import { ListPaginationSkeleton } from '@/components/loading/list-pagination-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
+import { visibleSkeletonRows, type ListSkeletonLayout } from '@/lib/list-skeleton-layout';
+import { readPageParam } from '@/lib/navigation-context';
+import { readCachedScansListLayout } from '@/lib/skeleton-cache';
 
 function ScanHistoryRowSkeleton() {
   return (
@@ -8,8 +17,20 @@ function ScanHistoryRowSkeleton() {
         <Skeleton className="h-4 w-3/4 max-w-sm" />
         <Skeleton className="h-3 w-40" />
       </div>
-      <Skeleton className="h-5 w-20 rounded-full" />
+      <div className="flex items-center gap-2">
+        <Skeleton className="h-5 w-20 rounded-full" />
+      </div>
     </div>
+  );
+}
+
+function ScanHistoryRows({ rowCount }: { rowCount: number }) {
+  return (
+    <>
+      {Array.from({ length: rowCount }, (_, index) => (
+        <ScanHistoryRowSkeleton key={index} />
+      ))}
+    </>
   );
 }
 
@@ -30,43 +51,87 @@ export function ScanHomeSkeleton() {
         <div className="grid gap-3 sm:grid-cols-2 sm:items-stretch">
           <article className="flex h-full flex-col rounded-xl border border-border bg-surface p-4">
             <Skeleton className="h-4 w-28" />
-            <Skeleton className="mt-3 h-4 w-full" />
+            <Skeleton className="mt-2 h-4 w-full" />
+            <Skeleton className="mt-2 h-4 w-5/6" />
             <Skeleton className="mt-2 h-3 w-40" />
-            <Skeleton className="mt-auto h-11 w-full rounded-lg" />
+            <div className="mt-auto pt-4">
+              <Skeleton className="h-11 w-full rounded-lg" />
+            </div>
           </article>
           <article className="flex h-full flex-col rounded-xl border border-primary/30 bg-surface p-4">
-            <Skeleton className="h-4 w-36" />
-            <Skeleton className="mt-3 h-4 w-full" />
-            <Skeleton className="mt-2 h-3 w-48" />
-            <Skeleton className="mt-auto h-11 w-full rounded-lg" />
+            <div className="flex items-center gap-2">
+              <Skeleton className="size-4 rounded-sm" />
+              <Skeleton className="h-4 w-36" />
+              <Skeleton className="h-5 w-8 rounded-full" />
+            </div>
+            <Skeleton className="mt-2 h-4 w-full" />
+            <Skeleton className="mt-2 h-4 w-full" />
+            <Skeleton className="mt-2 h-3 w-full" />
+            <Skeleton className="mt-2 h-3 w-4/5" />
+            <div className="mt-auto pt-4">
+              <Skeleton className="h-11 w-full rounded-lg" />
+            </div>
           </article>
         </div>
-        <Skeleton className="h-3 w-full max-w-xl" />
+        <Skeleton className="h-3 w-full" />
+        <Skeleton className="h-3 w-4/5 max-w-xl" />
       </div>
 
       <section className="space-y-3" aria-hidden="true">
         <Skeleton className="h-4 w-28" />
-        <article className="overflow-hidden rounded-xl border border-border bg-surface">
-          <div className="divide-y divide-border">
-            <ScanHistoryRowSkeleton />
-            <ScanHistoryRowSkeleton />
-            <ScanHistoryRowSkeleton />
-          </div>
-        </article>
+        <ScanHistoryListSkeleton />
       </section>
     </MainContent>
   );
 }
 
-export function ScanHistoryListSkeleton() {
+function ScanHistoryListSkeletonLayout({
+  rowCount,
+  showPagination,
+}: ListSkeletonLayout) {
+  const rows = visibleSkeletonRows({ rowCount, showPagination });
+
+  if (rowCount === 0) {
+    return (
+      <div aria-busy="true">
+        <p className="sr-only">Loading previous scans</p>
+        <Skeleton className="h-16 w-full rounded-xl" aria-hidden="true" />
+      </div>
+    );
+  }
+
   return (
     <article className="overflow-hidden rounded-xl border border-border bg-surface" aria-busy="true">
       <p className="sr-only">Loading previous scans</p>
-      <div className="divide-y divide-border">
-        <ScanHistoryRowSkeleton />
-        <ScanHistoryRowSkeleton />
-        <ScanHistoryRowSkeleton />
+      <div className="divide-y divide-border" aria-hidden="true">
+        <ScanHistoryRows rowCount={rows} />
       </div>
+      {showPagination ? <ListPaginationSkeleton /> : null}
     </article>
+  );
+}
+
+function ScanHistoryListSkeletonFromCache() {
+  const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  return (
+    <ScanHistoryListSkeletonLayout
+      {...readCachedScansListLayout(queryClient, readPageParam(searchParams.get('page')))}
+    />
+  );
+}
+
+export function ScanHistoryListSkeleton({
+  rowCount,
+  showPagination,
+}: ListSkeletonLayout) {
+  if (rowCount !== undefined || showPagination !== undefined) {
+    return <ScanHistoryListSkeletonLayout rowCount={rowCount} showPagination={showPagination} />;
+  }
+
+  return (
+    <Suspense fallback={<ScanHistoryListSkeletonLayout />}>
+      <ScanHistoryListSkeletonFromCache />
+    </Suspense>
   );
 }

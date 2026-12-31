@@ -1,16 +1,21 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { MainContent } from '@/components/layout/main-content';
-import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
-import { FindingDetailSkeleton } from '@/components/loading/finding-detail-skeleton';
+import { PageBackLink } from '@/components/layout/page-nav';
+import { FindingPanelSkeleton } from '@/components/loading/finding-panel-skeleton';
+import { ListPaginationSkeleton } from '@/components/loading/list-pagination-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getFindingQuery, subscribeFindingQuery } from '@/lib/finding-query';
+import { visibleSkeletonRows, type ListSkeletonLayout } from '@/lib/list-skeleton-layout';
+import { readPageParam } from '@/lib/navigation-context';
+import { readCachedFindingsLayout, readCachedScanProblemCount } from '@/lib/skeleton-cache';
 
 export function ScanFindingsFilterSkeleton() {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row" aria-hidden="true">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center" aria-hidden="true">
       <Skeleton className="h-8 w-full rounded-lg sm:max-w-sm" />
       <Skeleton className="h-8 w-full rounded-lg sm:w-40" />
     </div>
@@ -26,24 +31,20 @@ export function ScanFindingsSelectSkeleton() {
   );
 }
 
-function ScanFindingsPaginationSkeleton() {
-  return (
-    <div className="flex flex-col gap-3 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <Skeleton className="h-4 w-40" />
-      <div className="flex items-center justify-between gap-2 sm:justify-end">
-        <Skeleton className="h-7 w-24 rounded-lg" />
-        <Skeleton className="h-4 w-20" />
-        <Skeleton className="h-7 w-20 rounded-lg" />
-      </div>
-    </div>
-  );
-}
+export function ScanFindingsRowsSkeleton({
+  rowCount,
+  showPagination,
+}: ListSkeletonLayout) {
+  const rows = visibleSkeletonRows({ rowCount, showPagination });
 
-export function ScanFindingsRowsSkeleton() {
+  if (rowCount === 0) {
+    return <Skeleton className="h-24 w-full rounded-xl" aria-hidden="true" />;
+  }
+
   return (
     <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface" aria-hidden="true">
       <div className="divide-y divide-border">
-        {Array.from({ length: 4 }, (_, index) => (
+        {Array.from({ length: rows }, (_, index) => (
           <div
             key={index}
             className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
@@ -59,22 +60,62 @@ export function ScanFindingsRowsSkeleton() {
           </div>
         ))}
       </div>
-      <ScanFindingsPaginationSkeleton />
+      {showPagination ? <ListPaginationSkeleton /> : null}
     </article>
   );
 }
 
-export function ScanFindingsListSkeleton() {
+export function ScanFindingsListSkeleton({
+  rowCount,
+  showPagination,
+  filtersActive = false,
+  problemCount,
+}: ListSkeletonLayout & {
+  filtersActive?: boolean;
+  problemCount?: number;
+}) {
+  if (!filtersActive && (rowCount === 0 || problemCount === 0)) {
+    return (
+      <div aria-busy="true">
+        <p className="sr-only">Loading problems</p>
+        <Skeleton className="h-24 w-full rounded-lg" aria-hidden="true" />
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0 space-y-3" aria-busy="true">
       <p className="sr-only">Loading problems</p>
       <ScanFindingsFilterSkeleton />
-      <ScanFindingsRowsSkeleton />
+      <ScanFindingsRowsSkeleton rowCount={rowCount} showPagination={showPagination} />
     </div>
   );
 }
 
-export function ScanDetailBodySkeleton() {
+export function ScanDetailBodySkeleton({
+  scanId,
+  problemCount,
+}: {
+  scanId?: string;
+  problemCount?: number;
+} = {}) {
+  const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const page = readPageParam(searchParams.get('page'));
+  const filtersActive = Boolean(searchParams.get('q')?.trim() || searchParams.get('severity'));
+  const resolvedProblemCount =
+    problemCount ?? (scanId ? readCachedScanProblemCount(queryClient, scanId) : undefined);
+  const findingsLayout = scanId
+    ? readCachedFindingsLayout(queryClient, {
+        scanId,
+        page,
+        q: searchParams.get('q')?.trim() || undefined,
+        severity: searchParams.get('severity') ?? undefined,
+        problemCount: resolvedProblemCount,
+        filtersActive,
+      })
+    : {};
+
   return (
     <div className="min-w-0 space-y-5" aria-busy="true">
       <p className="sr-only" aria-live="polite">
@@ -97,10 +138,7 @@ export function ScanDetailBodySkeleton() {
 
         <article className="rounded-xl border border-border bg-surface p-4">
           <div className="mb-3 flex items-end justify-between gap-2">
-            <div className="space-y-2">
-              <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-3 w-20" />
-            </div>
+            <Skeleton className="h-4 w-32" />
             <Skeleton className="h-4 w-10" />
           </div>
           <Skeleton className="h-2.5 w-full rounded-full" />
@@ -108,14 +146,43 @@ export function ScanDetailBodySkeleton() {
 
         <section className="space-y-3">
           <Skeleton className="h-4 w-28" />
-          <ScanFindingsListSkeleton />
+          <ScanFindingsListSkeleton
+            rowCount={findingsLayout.rowCount}
+            showPagination={findingsLayout.showPagination}
+            filtersActive={filtersActive}
+            problemCount={resolvedProblemCount}
+          />
         </section>
       </div>
     </div>
   );
 }
 
-export function ScanDetailSkeleton({ scanId }: { scanId?: string }) {
+export function ScanDetailSkeletonView({
+  scanId,
+  findingOpen = false,
+  findingId,
+}: {
+  scanId?: string;
+  findingOpen?: boolean;
+  findingId?: string | null;
+}) {
+  return (
+    <MainContent className="max-w-4xl">
+      {findingOpen ? null : <PageBackLink href="/" label="Back to Scans" />}
+      <ScanDetailBodySkeleton scanId={scanId} />
+      {findingOpen ? <FindingPanelSkeleton scanId={scanId} findingId={findingId} /> : null}
+    </MainContent>
+  );
+}
+
+export function ScanDetailSkeleton({
+  scanId,
+  findingOpen: findingOpenProp,
+}: {
+  scanId?: string;
+  findingOpen?: boolean;
+}) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const findingId = useSyncExternalStore(
@@ -124,26 +191,13 @@ export function ScanDetailSkeleton({ scanId }: { scanId?: string }) {
     () => searchParams.get('finding'),
   );
   const resolvedScanId = scanId ?? pathname.match(/^\/scans\/([^/]+)$/)?.[1];
-  const findingOpen = Boolean((findingId ?? searchParams.get('finding')) && resolvedScanId);
+  const findingOpen = Boolean(findingOpenProp || findingId || searchParams.get('finding'));
 
   return (
-    <MainContent className="max-w-4xl">
-      {findingOpen && resolvedScanId ? (
-        <PageNav items={scanPageNavItems({ scanId: resolvedScanId, findingOpen: true })} />
-      ) : (
-        <PageNav
-          items={
-            resolvedScanId
-              ? scanPageNavItems({ scanId: resolvedScanId })
-              : [
-                  { label: 'Scans', href: '/' },
-                  { label: 'Scan details' },
-                ]
-          }
-        />
-      )}
-      <ScanDetailBodySkeleton />
-      {findingOpen ? <FindingDetailSkeleton /> : null}
-    </MainContent>
+    <ScanDetailSkeletonView
+      scanId={resolvedScanId}
+      findingOpen={findingOpen}
+      findingId={findingId ?? searchParams.get('finding')}
+    />
   );
 }

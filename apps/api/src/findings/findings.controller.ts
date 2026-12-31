@@ -9,6 +9,7 @@ import {
   FindingsService,
   type FindingFilterOptions,
   type FindingResponse,
+  type FindingSummaryResponse,
 } from './findings.service.js';
 
 @Controller('findings')
@@ -18,7 +19,9 @@ export class FindingsController {
   @Get()
   findAll(
     @Query() query: ListFindingsDto,
-  ): Promise<FindingResponse[] | PaginatedResult<FindingResponse>> {
+  ): Promise<
+    Array<FindingResponse | FindingSummaryResponse> | PaginatedResult<FindingResponse | FindingSummaryResponse>
+  > {
     return this.findingsService.list(query);
   }
 

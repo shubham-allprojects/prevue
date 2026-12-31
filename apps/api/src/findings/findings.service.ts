@@ -40,7 +40,7 @@ import {
   type FindingClass,
 } from './intelligence.js';
 import { evidenceMatchesFinding, relatedEvidencePaths } from './evidence-match.js';
-import { buildFindingHandoff, splitFingerprint } from './handoff.js';
+import { buildFindingHandoff, findingAffectedUrl, splitFingerprint } from './handoff.js';
 
 const ACTIONABLE_OUTCOMES = new Set(['fail', 'error', 'potential_issue', 'untested']);
 const UNTESTED_FINDING_CHECKS = new Set([
@@ -95,6 +95,25 @@ export type FindingFilterOptions = {
   statuses: string[];
   modules: string[];
 };
+
+export type FindingSummaryResponse = {
+  id: string;
+  scanId: string;
+  applicationId: string;
+  fingerprint: string;
+  classification: string;
+  module: string;
+  source: 'standard' | 'ai';
+  severity: string;
+  title: string;
+  status: string;
+  comparison: string | null;
+  affectedUrl: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type FindingListItem = FindingResponse | FindingSummaryResponse;
 
 type FindingReadContext = {
   evidenceByScan: Map<
@@ -161,15 +180,33 @@ export class FindingsService {
     return this.toFindingListResponses(query, findings);
   }
 
+  private async findSummary(query: ListFindingsDto): Promise<FindingSummaryResponse[]> {
+    const findings = await this.loadFindingSummaryRows(query);
+    return this.toSummaryResponses(findings);
+  }
+
   async list(
     query: ListFindingsDto,
-  ): Promise<FindingResponse[] | PaginatedResult<FindingResponse>> {
+  ): Promise<FindingListItem[] | PaginatedResult<FindingListItem>> {
     if (!wantsPagination(query)) {
-      return this.findAll(query);
+      return query.view === 'summary' ? this.findSummary(query) : this.findAll(query);
     }
 
     const where = await this.buildFindingListWhere(query);
     const { page, limit, skip } = resolvePagination(query);
+    if (query.view === 'summary') {
+      const [total, findings] = await Promise.all([
+        this.prisma.finding.count({ where }),
+        this.loadFindingSummaryRows(query, { skip, take: limit, where }),
+      ]);
+      return {
+        items: await this.toSummaryResponses(findings),
+        page,
+        limit,
+        total,
+      };
+    }
+
     const [total, findings] = await Promise.all([
       this.prisma.finding.count({ where }),
       this.loadFindingRows(query, { skip, take: limit, where }),
@@ -186,13 +223,13 @@ export class FindingsService {
   async filterOptions(scanId: string): Promise<FindingFilterOptions> {
     const scan = await this.prisma.scan.findUnique({
       where: { id: scanId },
-      select: { id: true, deletedAt: true },
+      select: { id: true, deletedAt: true, standardScanId: true },
     });
     if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
 
-    const scanIds = (await this.resolveFindingScanIds(scanId)) ?? [scanId];
+    const scanIds = scan.standardScanId ? [scan.id, scan.standardScanId] : [scan.id];
     const where = { scanId: { in: scanIds } };
     const [severities, statuses, modules] = await Promise.all([
       this.prisma.finding.groupBy({ by: ['severity'], where }),
@@ -753,23 +790,25 @@ export class FindingsService {
   }
 
   private async toSummaryResponses(
-    findings: Array<Parameters<FindingsService['toResponse']>[0]>,
-  ): Promise<FindingResponse[]> {
-    const discoveredUrlByKey = await this.loadDiscoveredUrls(findings.map((finding) => finding.scanId));
+    findings: Array<{
+      id: string;
+      scanId: string;
+      fingerprint: string;
+      classification: string;
+      module: string;
+      severity: string;
+      title: string;
+      status: string;
+      comparison: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      scan: { targetApplicationId: string };
+    }>,
+  ): Promise<FindingSummaryResponse[]> {
+    const discoveredUrlByKey = await this.loadDiscoveredUrlsForFindings(findings);
     return findings.map((finding) => {
       const { target } = splitFingerprint(finding.fingerprint);
       const discoveredUrl = discoveredUrlByKey.get(`${finding.scanId}:${target}`) ?? null;
-      const handoff = buildFindingHandoff({
-        fingerprint: finding.fingerprint,
-        title: finding.title,
-        classification: finding.classification,
-        rootCause: finding.rootCause,
-        evidenceNotes: [],
-        assumptions: this.parseStringArray(finding.assumptions),
-        reproductionSteps: this.parseStringArray(finding.reproductionSteps),
-        evidence: [],
-        discoveredUrl,
-      });
       return {
         id: finding.id,
         scanId: finding.scanId,
@@ -782,35 +821,55 @@ export class FindingsService {
         title: finding.title,
         status: finding.status,
         comparison: finding.comparison,
-        description: handoff.description,
-        affectedUrl: handoff.affectedUrl,
-        expectedBehavior: handoff.expectedBehavior,
-        actualBehavior: handoff.actualBehavior,
-        probableRootCause: handoff.probableRootCause,
-        suggestedFix: handoff.suggestedFix,
-        rootCause: finding.rootCause,
-        evidenceNotes: [],
-        assumptions: this.parseStringArray(finding.assumptions),
-        reproductionSteps: handoff.reproductionSteps,
+        affectedUrl: findingAffectedUrl(finding.fingerprint, discoveredUrl),
         createdAt: finding.createdAt,
         updatedAt: finding.updatedAt,
-        evidence: [],
       };
     });
   }
 
-  private async loadDiscoveredUrls(scanIds: string[]): Promise<Map<string, string | null>> {
-    const uniqueScanIds = [...new Set(scanIds)];
+  private async loadDiscoveredUrlsForFindings(
+    findings: Array<{ scanId: string; fingerprint: string }>,
+  ): Promise<Map<string, string | null>> {
     const discoveredUrlByKey = new Map<string, string | null>();
-    if (uniqueScanIds.length === 0) {
+    const elementIds = new Set<string>();
+    const scanIds = new Set<string>();
+    for (const finding of findings) {
+      const { target } = splitFingerprint(finding.fingerprint);
+      if (target.length === 0 || /https?:\/\//.test(target)) {
+        continue;
+      }
+      elementIds.add(target);
+      scanIds.add(finding.scanId);
+    }
+    if (elementIds.size === 0) {
       return discoveredUrlByKey;
     }
     const elements = await this.prisma.discoveredElement.findMany({
-      where: { scanId: { in: uniqueScanIds } },
-      include: { route: true },
+      where: {
+        id: { in: [...elementIds] },
+        scanId: { in: [...scanIds] },
+      },
+      select: {
+        id: true,
+        scanId: true,
+        routeId: true,
+      },
     });
+    const routeIds = [...new Set(elements.map((element) => element.routeId).filter((id): id is string => Boolean(id)))];
+    const routes =
+      routeIds.length === 0
+        ? []
+        : await this.prisma.discoveredRoute.findMany({
+            where: { id: { in: routeIds } },
+            select: { id: true, url: true },
+          });
+    const urlByRouteId = new Map(routes.map((route) => [route.id, route.url]));
     for (const element of elements) {
-      discoveredUrlByKey.set(`${element.scanId}:${element.id}`, element.route?.url ?? null);
+      discoveredUrlByKey.set(
+        `${element.scanId}:${element.id}`,
+        element.routeId ? (urlByRouteId.get(element.routeId) ?? null) : null,
+      );
     }
     return discoveredUrlByKey;
   }
@@ -966,7 +1025,33 @@ export class FindingsService {
       where,
       include: {
         scan: true,
-        ...(query.view === 'summary' ? {} : { evidence: { orderBy: { createdAt: 'asc' as const } } }),
+        evidence: { orderBy: { createdAt: 'asc' as const } },
+      },
+      orderBy: this.sortOrder(query),
+      ...(pagination ? { skip: pagination.skip, take: pagination.take } : {}),
+    });
+  }
+
+  private async loadFindingSummaryRows(
+    query: ListFindingsDto,
+    pagination?: { skip: number; take: number; where: Prisma.FindingWhereInput },
+  ) {
+    const where = pagination?.where ?? (await this.buildFindingListWhere(query));
+    return this.prisma.finding.findMany({
+      where,
+      select: {
+        id: true,
+        scanId: true,
+        fingerprint: true,
+        classification: true,
+        module: true,
+        severity: true,
+        title: true,
+        status: true,
+        comparison: true,
+        createdAt: true,
+        updatedAt: true,
+        scan: { select: { targetApplicationId: true } },
       },
       orderBy: this.sortOrder(query),
       ...(pagination ? { skip: pagination.skip, take: pagination.take } : {}),
@@ -974,17 +1059,9 @@ export class FindingsService {
   }
 
   private async toFindingListResponses(
-    query: ListFindingsDto,
+    _query: ListFindingsDto,
     findings: Array<Parameters<FindingsService['toResponse']>[0]>,
   ): Promise<FindingResponse[]> {
-    if (query.view === 'summary') {
-      return this.toSummaryResponses(
-        findings.map((finding) => ({
-          ...finding,
-          evidence: [],
-        })),
-      );
-    }
     return this.toResponses(findings);
   }
 

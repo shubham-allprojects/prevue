@@ -2,6 +2,7 @@
 
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 
 export function ConfirmDialog({
   open,
@@ -53,6 +54,7 @@ export function ConfirmDialog({
               disabled={pending}
               onClick={onConfirm}
             >
+              {pending ? <Spinner /> : null}
               {pending ? pendingLabel : confirmLabel}
             </Button>
           </div>
