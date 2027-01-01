@@ -171,7 +171,9 @@ describe('API process restart recovery (e2e)', () => {
         scan !== null &&
         (completedPages.length > 0 ||
           scan.progressPercent >= 20 ||
-          (scan.currentStage !== null && scan.currentStage !== 'queued' && scan.currentStage !== 'discovery'))
+          (scan.currentStage !== null &&
+            scan.currentStage !== 'queued' &&
+            scan.currentStage !== 'discovery'))
       ) {
         return;
       }

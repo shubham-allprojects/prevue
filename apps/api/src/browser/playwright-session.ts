@@ -48,7 +48,11 @@ export class PlaywrightSession {
       return;
     }
     this.blockedRequests.add(request);
-    for (let current: Request | null = request; current !== null; current = current.redirectedFrom()) {
+    for (
+      let current: Request | null = request;
+      current !== null;
+      current = current.redirectedFrom()
+    ) {
       this.blockedUrls.add(current.url());
     }
     if (PAGE_DEPENDENCIES.has(request.resourceType())) {
@@ -87,7 +91,9 @@ export class PlaywrightSession {
       args: [
         `--proxy-server=http://127.0.0.1:${this.proxy.port}`,
         '--proxy-bypass-list=<-loopback>',
-        ...(remoteDebuggingPort === undefined ? [] : [`--remote-debugging-port=${remoteDebuggingPort}`]),
+        ...(remoteDebuggingPort === undefined
+          ? []
+          : [`--remote-debugging-port=${remoteDebuggingPort}`]),
       ],
     });
     this.context = await this.browser.newContext({

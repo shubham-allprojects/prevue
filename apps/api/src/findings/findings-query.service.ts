@@ -15,6 +15,7 @@ import {
   FINDING_MODULE_ORDER,
   FINDING_SEVERITY_ORDER,
   FINDING_STATUS_ORDER,
+  findingFtsMatch,
   findingSearchNeedles,
   findingSearchWhere,
   sortKnownValues,
@@ -276,7 +277,9 @@ export class FindingsQueryService {
     const needles = findingSearchNeedles(query.q ?? '');
     const matchingElementIds =
       needles.length === 0 ? [] : await this.findElementIdsMatchingSearch(scanIds, needles);
-    const searchWhere = findingSearchWhere(needles, matchingElementIds);
+    const matchingFindingIds =
+      needles.length === 0 ? [] : await this.findFindingIdsMatchingSearch(scanIds, needles);
+    const searchWhere = findingSearchWhere(needles, matchingElementIds, matchingFindingIds);
 
     return {
       scanId: scanIds === null ? query.scanId : { in: scanIds },
@@ -293,16 +296,74 @@ export class FindingsQueryService {
     };
   }
 
+  private async findFindingIdsMatchingSearch(
+    scanIds: string[] | null,
+    needles: string[],
+  ): Promise<string[]> {
+    const match = findingFtsMatch(needles);
+    if (match === null || (scanIds !== null && scanIds.length === 0)) {
+      return [];
+    }
+    const rows =
+      scanIds === null
+        ? await this.prisma.$queryRaw<Array<{ findingId: string }>>`
+            SELECT "findingId" FROM "FindingFts" WHERE "FindingFts" MATCH ${match}
+          `
+        : await this.prisma.$queryRaw<Array<{ findingId: string }>>`
+            SELECT "findingId" FROM "FindingFts"
+            WHERE "FindingFts" MATCH ${match}
+              AND "scanId" IN (${Prisma.join(scanIds)})
+          `;
+    return rows.map((row) => row.findingId);
+  }
+
   private async findElementIdsMatchingSearch(
     scanIds: string[] | null,
     needles: string[],
   ): Promise<string[]> {
+    const match = findingFtsMatch(needles);
+    const shortNeedles = needles.filter((needle) => needle.length < 3);
+    const routeIds = new Set<string>();
+
+    if (match !== null && (scanIds === null || scanIds.length > 0)) {
+      const rows =
+        scanIds === null
+          ? await this.prisma.$queryRaw<Array<{ routeId: string }>>`
+              SELECT "routeId" FROM "RouteFts" WHERE "RouteFts" MATCH ${match}
+            `
+          : await this.prisma.$queryRaw<Array<{ routeId: string }>>`
+              SELECT "routeId" FROM "RouteFts"
+              WHERE "RouteFts" MATCH ${match}
+                AND "scanId" IN (${Prisma.join(scanIds)})
+            `;
+      for (const row of rows) {
+        routeIds.add(row.routeId);
+      }
+    }
+
+    if (shortNeedles.length > 0 || match === null) {
+      const routes = await this.prisma.discoveredRoute.findMany({
+        where: {
+          ...(scanIds === null ? {} : { scanId: { in: scanIds } }),
+          OR: (shortNeedles.length > 0 ? shortNeedles : needles).map((needle) => ({
+            url: { contains: needle },
+          })),
+        },
+        select: { id: true },
+      });
+      for (const route of routes) {
+        routeIds.add(route.id);
+      }
+    }
+
+    if (routeIds.size === 0) {
+      return [];
+    }
+
     const elements = await this.prisma.discoveredElement.findMany({
       where: {
         ...(scanIds === null ? {} : { scanId: { in: scanIds } }),
-        route: {
-          OR: needles.map((needle) => ({ url: { contains: needle } })),
-        },
+        routeId: { in: [...routeIds] },
       },
       select: { id: true },
     });

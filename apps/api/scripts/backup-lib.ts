@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -10,9 +11,11 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isInside } from '../src/database/storage-paths.ts';
+import { decryptBackupBytes, encryptBackupBytes } from './backup-crypto.ts';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const MANIFEST_FILE = 'manifest.json';
@@ -23,7 +26,8 @@ const MAX_ATTEMPTS = 3;
 type FileEntry = { path: string; byteSize: number; sha256: string };
 
 export type BackupManifest = {
-  formatVersion: 1;
+  formatVersion: 1 | 2;
+  encryption?: 'aes-256-gcm';
   createdAt: string;
   scanCount: number;
   // Evidence the database refers to that was already missing when the backup was made.
@@ -44,7 +48,10 @@ export type BackupOptions = {
 };
 
 // Creates a new backup folder each time. Existing backups are never changed or removed.
-export function createBackup(options: BackupOptions): { directory: string; manifest: BackupManifest } {
+export function createBackup(options: BackupOptions): {
+  directory: string;
+  manifest: BackupManifest;
+} {
   if (!existsSync(options.databasePath)) {
     throw new BackupError('The Prevue database was not found, so there is nothing to back up.');
   }
@@ -78,8 +85,14 @@ export function verifyBackup(directory: string): BackupManifest {
     throw new BackupError('This folder is not a complete Prevue backup: manifest.json is missing.');
   }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as BackupManifest;
-  if (manifest.formatVersion !== 1 || !Array.isArray(manifest.files)) {
+  if (
+    (manifest.formatVersion !== 1 && manifest.formatVersion !== 2) ||
+    !Array.isArray(manifest.files)
+  ) {
     throw new BackupError('This backup uses an unsupported format.');
+  }
+  if (manifest.formatVersion === 2 && manifest.encryption !== 'aes-256-gcm') {
+    throw new BackupError('This backup uses an unsupported encryption format.');
   }
   if (!manifest.files.some((file) => file.path === DATABASE_FILE)) {
     throw new BackupError('This backup does not contain the Prevue database.');
@@ -93,39 +106,53 @@ export function verifyBackup(directory: string): BackupManifest {
       throw new BackupError(`The backup is damaged: ${file.path} is missing or changed.`);
     }
   }
-  const database = new DatabaseSync(resolve(directory, DATABASE_FILE), { readOnly: true });
-  try {
-    const result = database.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
-    if (result.integrity_check !== 'ok') {
-      throw new BackupError('The database in this backup failed its integrity check.');
+  withReadableDatabase(directory, manifest, (databasePath) => {
+    const database = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      const result = database.prepare('PRAGMA integrity_check').get() as {
+        integrity_check: string;
+      };
+      if (result.integrity_check !== 'ok') {
+        throw new BackupError('The database in this backup failed its integrity check.');
+      }
+    } finally {
+      database.close();
     }
-  } finally {
-    database.close();
-  }
+  });
   return manifest;
 }
 
 // Restores into a new folder only, so the data in use is never overwritten.
-export function restoreBackup(options: { backup: string; target: string; liveDataDir: string }): BackupManifest {
+export function restoreBackup(options: {
+  backup: string;
+  target: string;
+  liveDataDir: string;
+}): BackupManifest {
   const { backup, target, liveDataDir } = options;
   if (isInside(liveDataDir, target) || isInside(target, liveDataDir)) {
-    throw new BackupError('Restore into a separate folder. The Prevue data in use is never overwritten.');
+    throw new BackupError(
+      'Restore into a separate folder. The Prevue data in use is never overwritten.',
+    );
   }
   if (isInside(backup, target)) {
     throw new BackupError('Restore into a folder outside the backup.');
   }
   if (existsSync(target) && readdirSync(target).length > 0) {
-    throw new BackupError('The restore folder already contains files. Choose a new or empty folder.');
+    throw new BackupError(
+      'The restore folder already contains files. Choose a new or empty folder.',
+    );
   }
 
   const manifest = verifyBackup(backup);
   const partial = `${target}.partial`;
   if (existsSync(partial)) {
-    throw new BackupError(`An unfinished restore already exists at ${partial}. Review it or choose another folder.`);
+    throw new BackupError(
+      `An unfinished restore already exists at ${partial}. Review it or choose another folder.`,
+    );
   }
   try {
     for (const file of manifest.files) {
-      copyAndHash(resolve(backup, file.path), resolve(partial, file.path), file.sha256);
+      restoreFile(resolve(backup, file.path), resolve(partial, file.path), file.sha256, manifest);
     }
     mkdirSync(resolve(partial, 'evidence'), { recursive: true });
     if (existsSync(target)) {
@@ -139,16 +166,24 @@ export function restoreBackup(options: { backup: string; target: string; liveDat
   return manifest;
 }
 
-function copyConsistently(options: BackupOptions, partial: string, attempt: number): BackupManifest {
+function copyConsistently(
+  options: BackupOptions,
+  partial: string,
+  attempt: number,
+): BackupManifest {
   const live = new DatabaseSync(options.databasePath, { readOnly: true, timeout: 10_000 });
   try {
     // data_version changes whenever another connection commits, including the running API.
     const versionBefore = dataVersion(live);
-    const active = live.prepare("SELECT COUNT(*) AS total FROM Scan WHERE status IN ('queued', 'running')").get() as {
+    const active = live
+      .prepare("SELECT COUNT(*) AS total FROM Scan WHERE status IN ('queued', 'running')")
+      .get() as {
       total: number;
     };
     if (active.total > 0) {
-      throw new BackupError('A scan is queued or running. Wait for it to finish, or pause it, then back up again.');
+      throw new BackupError(
+        'A scan is queued or running. Wait for it to finish, or pause it, then back up again.',
+      );
     }
 
     const filesBefore = listFiles(options.dataDir);
@@ -157,7 +192,11 @@ function copyConsistently(options: BackupOptions, partial: string, attempt: numb
     options.afterSnapshot?.(attempt);
 
     const files: FileEntry[] = [
-      { path: DATABASE_FILE, byteSize: statSync(snapshotPath).size, sha256: hashFile(snapshotPath) },
+      {
+        path: DATABASE_FILE,
+        byteSize: statSync(snapshotPath).size,
+        sha256: hashFile(snapshotPath),
+      },
     ];
     for (const file of filesBefore) {
       const source = resolve(options.dataDir, file.path);
@@ -182,7 +221,16 @@ function copyConsistently(options: BackupOptions, partial: string, attempt: numb
       );
     }
 
-    const manifest = describeSnapshot(snapshotPath, files);
+    const described = describeSnapshot(snapshotPath, files);
+    const encryptedFiles = files.map((file) =>
+      encryptStoredFile(resolve(partial, file.path), file.path),
+    );
+    const manifest: BackupManifest = {
+      ...described,
+      formatVersion: 2,
+      encryption: 'aes-256-gcm',
+      files: encryptedFiles,
+    };
     writeFileSync(resolve(partial, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
     return manifest;
   } finally {
@@ -190,20 +238,23 @@ function copyConsistently(options: BackupOptions, partial: string, attempt: numb
   }
 }
 
-function describeSnapshot(snapshotPath: string, files: FileEntry[]): BackupManifest {
+function describeSnapshot(
+  snapshotPath: string,
+  files: FileEntry[],
+): Omit<BackupManifest, 'formatVersion' | 'encryption' | 'files'> {
   const snapshot = new DatabaseSync(snapshotPath, { readOnly: true });
   try {
     const scans = snapshot.prepare('SELECT COUNT(*) AS total FROM Scan').get() as { total: number };
-    const evidence = snapshot.prepare('SELECT relativePath FROM Evidence').all() as Array<{ relativePath: string }>;
+    const evidence = snapshot.prepare('SELECT relativePath FROM Evidence').all() as Array<{
+      relativePath: string;
+    }>;
     const copied = new Set(files.map((file) => file.path));
     return {
-      formatVersion: 1,
       createdAt: new Date().toISOString(),
       scanCount: scans.total,
       missingEvidence: evidence
         .map((row) => row.relativePath)
         .filter((path) => !copied.has(`evidence/${path.replaceAll('\\', '/')}`)),
-      files,
     };
   } finally {
     snapshot.close();
@@ -245,6 +296,64 @@ function copyAndHash(source: string, destination: string, expected?: string): st
     throw new BackupError(`${basename(source)} could not be copied correctly.`);
   }
   return sha256;
+}
+
+function restoreFile(
+  source: string,
+  destination: string,
+  expected: string,
+  manifest: BackupManifest,
+): void {
+  if (manifest.formatVersion === 1) {
+    copyAndHash(source, destination, expected);
+    return;
+  }
+  if (hashFile(source) !== expected) {
+    throw new BackupError(`${basename(source)} could not be copied correctly.`);
+  }
+  const plain = decryptStoredBytes(readFileSync(source));
+  mkdirSync(dirname(destination), { recursive: true });
+  writeFileSync(destination, plain, { flag: 'wx' });
+}
+
+function encryptStoredFile(path: string, relativePath: string): FileEntry {
+  const encrypted = encryptBackupBytes(readFileSync(path));
+  writeFileSync(path, encrypted);
+  return {
+    path: relativePath,
+    byteSize: encrypted.byteLength,
+    sha256: createHash('sha256').update(encrypted).digest('hex'),
+  };
+}
+
+function withReadableDatabase(
+  directory: string,
+  manifest: BackupManifest,
+  visit: (databasePath: string) => void,
+): void {
+  const stored = resolve(directory, DATABASE_FILE);
+  if (manifest.formatVersion === 1) {
+    visit(stored);
+    return;
+  }
+  const scratch = mkdtempSync(resolve(tmpdir(), 'prevue-backup-verify-'));
+  const databasePath = resolve(scratch, DATABASE_FILE);
+  try {
+    writeFileSync(databasePath, decryptStoredBytes(readFileSync(stored)));
+    visit(databasePath);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function decryptStoredBytes(payload: Buffer): Buffer {
+  try {
+    return decryptBackupBytes(payload);
+  } catch {
+    throw new BackupError(
+      'This backup could not be decrypted. Use the same PREVUE_BACKUP_KEY or ~/.prevue-backup-key that created it.',
+    );
+  }
 }
 
 function hashFile(path: string): string {

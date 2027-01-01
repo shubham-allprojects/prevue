@@ -49,11 +49,19 @@ export function classifyOpenAiFailure(error: unknown): AiScanError {
   }
 
   const status = readNumber(error, 'status');
-  const haystack = `${readString(error, 'code')} ${readString(error, 'type')} ${readString(error, 'message')}`.toLowerCase();
+  const haystack =
+    `${readString(error, 'code')} ${readString(error, 'type')} ${readString(error, 'message')}`.toLowerCase();
   const name = readString(error, 'name').toLowerCase();
 
-  if (status === 401 || haystack.includes('invalid_api_key') || haystack.includes('authentication')) {
-    return new AiScanError('openai_auth', 'AI Advanced Scanning is unavailable because the OpenAI API key was rejected.');
+  if (
+    status === 401 ||
+    haystack.includes('invalid_api_key') ||
+    haystack.includes('authentication')
+  ) {
+    return new AiScanError(
+      'openai_auth',
+      'AI Advanced Scanning is unavailable because the OpenAI API key was rejected.',
+    );
   }
   if (QUOTA_MARKERS.some((marker) => haystack.includes(marker))) {
     return new AiScanError(
@@ -67,8 +75,14 @@ export function classifyOpenAiFailure(error: unknown): AiScanError {
       'AI Advanced Scanning is temporarily unavailable because OpenAI rate-limited the request.',
     );
   }
-  if (haystack.includes('model') && (haystack.includes('not found') || haystack.includes('does not exist') || status === 404)) {
-    return new AiScanError('openai_model', 'AI Advanced Scanning failed because the configured OpenAI model is invalid.');
+  if (
+    haystack.includes('model') &&
+    (haystack.includes('not found') || haystack.includes('does not exist') || status === 404)
+  ) {
+    return new AiScanError(
+      'openai_model',
+      'AI Advanced Scanning failed because the configured OpenAI model is invalid.',
+    );
   }
   if (
     name.includes('apiconnection') ||

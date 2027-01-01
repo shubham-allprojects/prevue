@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Page } from 'playwright';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -108,16 +108,20 @@ export class AiFindingStore {
       },
     });
 
-    const screenshot = storeEvidenceFile(
-      input.scanId,
-      `ai-explore-${finding.id}.png`,
-      reproduced.screenshot,
-      'image/png',
-    );
-    const snapshot = storeEvidenceFile(
-      input.scanId,
-      `ai-explore-${finding.id}.json`,
-      Buffer.from(
+    await persistEvidenceFile(this.prisma, {
+      scanId: input.scanId,
+      findingId: finding.id,
+      type: 'screenshot',
+      fileName: `ai-explore-${finding.id}.png`,
+      contents: reproduced.screenshot,
+      contentType: 'image/png',
+    });
+    await persistEvidenceFile(this.prisma, {
+      scanId: input.scanId,
+      findingId: finding.id,
+      type: 'snapshot',
+      fileName: `ai-explore-${finding.id}.json`,
+      contents: Buffer.from(
         JSON.stringify({
           pageUrl: storedUrl,
           afterText: reproduced.visibleText,
@@ -126,46 +130,17 @@ export class AiFindingStore {
           network: reproduced.network,
         }),
       ),
-      'application/json',
-    );
-    const evidenceRows = [
-      await this.prisma.evidence.create({
-        data: {
-          scanId: input.scanId,
-          findingId: finding.id,
-          type: 'screenshot',
-          ...screenshot,
-          redacted: true,
-        },
-      }),
-      await this.prisma.evidence.create({
-        data: {
-          scanId: input.scanId,
-          findingId: finding.id,
-          type: 'snapshot',
-          ...snapshot,
-          redacted: true,
-        },
-      }),
-    ];
+      contentType: 'application/json',
+    });
     if (reproduced.network[0]) {
-      const networkFile = storeEvidenceFile(
-        input.scanId,
-        `ai-explore-${finding.id}-network.json`,
-        Buffer.from(JSON.stringify({ ...reproduced.network[0], routeUrl: storedUrl })),
-        'application/json',
-      );
-      evidenceRows.push(
-        await this.prisma.evidence.create({
-          data: {
-            scanId: input.scanId,
-            findingId: finding.id,
-            type: 'network',
-            ...networkFile,
-            redacted: true,
-          },
-        }),
-      );
+      await persistEvidenceFile(this.prisma, {
+        scanId: input.scanId,
+        findingId: finding.id,
+        type: 'network',
+        fileName: `ai-explore-${finding.id}-network.json`,
+        contents: Buffer.from(JSON.stringify({ ...reproduced.network[0], routeUrl: storedUrl })),
+        contentType: 'application/json',
+      });
     }
 
     await this.prisma.testResult.upsert({
@@ -184,7 +159,6 @@ export class AiFindingStore {
         outcome: reproduced.confirmed ? 'fail' : 'potential_issue',
       },
     });
-    void evidenceRows;
     return true;
   }
 
@@ -222,23 +196,14 @@ export class AiFindingStore {
       where: { id: findingId },
       data: { assumptions: JSON.stringify(assumptions) },
     });
-    const screenshot = storeEvidenceFile(
-      existing.scanId,
-      `ai-confirm-${aiScanId}-${findingId}.png`,
-      reproduced.screenshot,
-      'image/png',
-    );
-    await this.prisma.evidence
-      .create({
-        data: {
-          scanId: existing.scanId,
-          findingId,
-          type: 'screenshot',
-          ...screenshot,
-          redacted: true,
-        },
-      })
-      .catch(() => undefined);
+    await persistEvidenceFile(this.prisma, {
+      scanId: existing.scanId,
+      findingId,
+      type: 'screenshot',
+      fileName: `ai-confirm-${aiScanId}-${findingId}.png`,
+      contents: reproduced.screenshot,
+      contentType: 'image/png',
+    }).catch(() => undefined);
   }
 
   async reproduce(

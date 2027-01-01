@@ -16,7 +16,9 @@ export function createSafeLookup(allowLoopback: boolean): LookupFunction {
 
       try {
         if (records.length === 0) {
-          throw Object.assign(new Error('URL hostname could not be resolved.'), { code: 'ENOTFOUND' });
+          throw Object.assign(new Error('URL hostname could not be resolved.'), {
+            code: 'ENOTFOUND',
+          });
         }
         for (const record of records) {
           assertResolvedAddressAllowed(record.address, allowLoopback);

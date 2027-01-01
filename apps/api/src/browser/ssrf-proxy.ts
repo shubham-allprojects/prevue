@@ -82,7 +82,9 @@ async function forwardHttpRequest(
     const targetUrl = absoluteProxyUrl(req);
     await assertBrowserRequestAllowed(targetUrl, scanOrigin, false, allowedOrigins);
     const parsed = new URL(targetUrl);
-    const hostname = parsed.hostname.startsWith('[') ? parsed.hostname.slice(1, -1) : parsed.hostname;
+    const hostname = parsed.hostname.startsWith('[')
+      ? parsed.hostname.slice(1, -1)
+      : parsed.hostname;
     const allowLoopback = allowLoopbackForUrl(targetUrl);
     if (isIP(hostname) !== 0) {
       assertResolvedAddressAllowed(hostname, allowLoopback);
@@ -97,7 +99,10 @@ async function forwardHttpRequest(
         lookup: createSafeLookup(allowLoopback),
       },
       (upstreamResponse) => {
-        res.writeHead(upstreamResponse.statusCode ?? 502, filterResponseHeaders(upstreamResponse.headers));
+        res.writeHead(
+          upstreamResponse.statusCode ?? 502,
+          filterResponseHeaders(upstreamResponse.headers),
+        );
         upstreamResponse.pipe(res);
       },
     );
@@ -227,7 +232,11 @@ function filterHeaders(
 ): Record<string, string | string[]> {
   const filtered: Record<string, string | string[]> = { host };
   for (const [key, value] of Object.entries(headers)) {
-    if (value === undefined || HOP_BY_HOP_HEADERS.has(key.toLowerCase()) || key.toLowerCase() === 'host') {
+    if (
+      value === undefined ||
+      HOP_BY_HOP_HEADERS.has(key.toLowerCase()) ||
+      key.toLowerCase() === 'host'
+    ) {
       continue;
     }
     filtered[key] = value;
@@ -235,11 +244,17 @@ function filterHeaders(
   return filtered;
 }
 
-function filterResponseHeaders(headers: IncomingMessage['headers']): Record<string, string | string[]> {
+function filterResponseHeaders(
+  headers: IncomingMessage['headers'],
+): Record<string, string | string[]> {
   const filtered: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(headers)) {
     // Only Prevue may mark a response as blocked, never the scanned site.
-    if (value === undefined || HOP_BY_HOP_HEADERS.has(key.toLowerCase()) || key.toLowerCase() === BLOCKED_HEADER) {
+    if (
+      value === undefined ||
+      HOP_BY_HOP_HEADERS.has(key.toLowerCase()) ||
+      key.toLowerCase() === BLOCKED_HEADER
+    ) {
       continue;
     }
     filtered[key] = value;

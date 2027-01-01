@@ -1,7 +1,15 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,7 +38,8 @@ describe('Backup and restore (e2e)', () => {
       destination: resolve(workDir, 'backups'),
       ...(afterSnapshot ? { afterSnapshot } : {}),
     });
-  const backups = () => (existsSync(resolve(workDir, 'backups')) ? readdirSync(resolve(workDir, 'backups')) : []);
+  const backups = () =>
+    existsSync(resolve(workDir, 'backups')) ? readdirSync(resolve(workDir, 'backups')) : [];
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -74,13 +83,22 @@ describe('Backup and restore (e2e)', () => {
 
   it('backs up the database, evidence and quarantine, and restores them into a new folder', () => {
     const { directory, manifest } = backup();
+    expect(manifest.formatVersion).toBe(2);
+    expect(manifest.encryption).toBe('aes-256-gcm');
     expect(manifest.scanCount).toBe(1);
     expect(manifest.missingEvidence).toEqual([`${scanId}/lost.json`]);
+    expect(readFileSync(resolve(directory, 'prevue.db')).subarray(0, 16).toString('utf8')).not.toBe(
+      'SQLite format 3\0',
+    );
 
     const target = resolve(workDir, 'restored');
     restoreBackup({ backup: directory, target, liveDataDir: getPrevueDataDir() });
-    expect(readFileSync(resolve(target, 'evidence', scanId, 'page.json'), 'utf8')).toBe('{"ok":true}');
-    expect(readFileSync(resolve(target, 'evidence-quarantine/batch/orphan/old.txt'), 'utf8')).toBe('quarantined');
+    expect(readFileSync(resolve(target, 'evidence', scanId, 'page.json'), 'utf8')).toBe(
+      '{"ok":true}',
+    );
+    expect(readFileSync(resolve(target, 'evidence-quarantine/batch/orphan/old.txt'), 'utf8')).toBe(
+      'quarantined',
+    );
     const restored = new DatabaseSync(resolve(target, 'prevue.db'), { readOnly: true });
     try {
       expect(restored.prepare('SELECT id, status FROM Scan').all()).toEqual([
@@ -113,7 +131,9 @@ describe('Backup and restore (e2e)', () => {
     expect(() =>
       backup(() => {
         const writer = new DatabaseSync(getSqliteDatabasePath());
-        writer.prepare('UPDATE Scan SET progressPercent = progressPercent + 1 WHERE id = ?').run(scanId);
+        writer
+          .prepare('UPDATE Scan SET progressPercent = progressPercent + 1 WHERE id = ?')
+          .run(scanId);
         writer.close();
       }),
     ).toThrow('kept changing');
@@ -137,13 +157,21 @@ describe('Backup and restore (e2e)', () => {
   it('never restores over existing data or from a damaged backup', () => {
     const { directory } = backup();
     const liveDataDir = getPrevueDataDir();
-    for (const target of [liveDataDir, resolve(liveDataDir, 'restored'), resolve(liveDataDir, '..')]) {
-      expect(() => restoreBackup({ backup: directory, target, liveDataDir })).toThrow('never overwritten');
+    for (const target of [
+      liveDataDir,
+      resolve(liveDataDir, 'restored'),
+      resolve(liveDataDir, '..'),
+    ]) {
+      expect(() => restoreBackup({ backup: directory, target, liveDataDir })).toThrow(
+        'never overwritten',
+      );
     }
 
     const occupied = resolve(workDir, 'occupied');
     writeEvidence(occupied, '.', 'keep.txt', 'keep');
-    expect(() => restoreBackup({ backup: directory, target: occupied, liveDataDir })).toThrow('already contains files');
+    expect(() => restoreBackup({ backup: directory, target: occupied, liveDataDir })).toThrow(
+      'already contains files',
+    );
     expect(readFileSync(resolve(occupied, 'keep.txt'), 'utf8')).toBe('keep');
 
     writeFileSync(resolve(directory, 'evidence', scanId, 'page.json'), 'changed');
@@ -156,9 +184,17 @@ describe('Backup and restore (e2e)', () => {
     const run = (...args: string[]) =>
       execFileSync(process.execPath, args, { cwd: API_ROOT, env: process.env, encoding: 'utf8' });
     const destination = resolve(workDir, 'backups');
-    expect(run('scripts/backup.ts', '--dest', destination)).toContain('Backup created and verified');
+    expect(run('scripts/backup.ts', '--dest', destination)).toContain(
+      'Backup created and verified',
+    );
     const target = resolve(workDir, 'from-cli');
-    const output = run('scripts/restore.ts', '--from', resolve(destination, backups()[0] ?? ''), '--to', target);
+    const output = run(
+      'scripts/restore.ts',
+      '--from',
+      resolve(destination, backups()[0] ?? ''),
+      '--to',
+      target,
+    );
     expect(output).toContain('was not changed');
     expect(existsSync(resolve(target, 'prevue.db'))).toBe(true);
   });

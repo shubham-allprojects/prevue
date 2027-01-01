@@ -40,7 +40,8 @@ export function evaluateThresholds(metrics: MetricValue[]): ThresholdResult[] {
         outcome: 'untested',
         severity: 'informational',
         threshold: rule.failAbove ?? rule.failBelow ?? null,
-        comparison: rule.failAbove === undefined ? (rule.failBelow === undefined ? null : 'min') : 'max',
+        comparison:
+          rule.failAbove === undefined ? (rule.failBelow === undefined ? null : 'min') : 'max',
       };
     }
 
@@ -62,11 +63,7 @@ export function evaluateThresholds(metrics: MetricValue[]): ThresholdResult[] {
   });
 }
 
-export function metric(
-  id: string,
-  value: number | null | undefined,
-  unit: string,
-): MetricValue {
+export function metric(id: string, value: number | null | undefined, unit: string): MetricValue {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return { id, value: null, unit, available: false };
   }

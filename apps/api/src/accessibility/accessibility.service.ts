@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import type { Page } from 'playwright';
-import { normalizeAndValidateTargetUrl, registeredTrafficOrigins } from '../applications/target-url.js';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import {
+  normalizeAndValidateTargetUrl,
+  registeredTrafficOrigins,
+} from '../applications/target-url.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
@@ -123,7 +126,10 @@ export class AccessibilityTestingService {
     screenshotPath: string | null,
     outcome: 'fail' | 'potential_issue',
   ): Promise<void> {
-    const nodes = violation.nodes.length > 0 ? violation.nodes : [{ html: '', target: ['html'], failureSummary: null }];
+    const nodes =
+      violation.nodes.length > 0
+        ? violation.nodes
+        : [{ html: '', target: ['html'], failureSummary: null }];
     for (const node of nodes) {
       const selector = node.target.join(' ') || 'html';
       const target = `${routeUrl}#${selector}`;
@@ -144,9 +150,14 @@ export class AccessibilityTestingService {
         html: node.html.slice(0, 2000),
         failureSummary: node.failureSummary,
         screenshotPath,
-        complianceClaim: 'Automated accessibility checks do not establish complete WCAG compliance.',
+        complianceClaim:
+          'Automated accessibility checks do not establish complete WCAG compliance.',
       };
-      const evidenceId = await this.persistJson(scanId, `a11y-${violation.id}-${routeUrl}-${selector}`, payload);
+      const evidenceId = await this.persistJson(
+        scanId,
+        `a11y-${violation.id}-${routeUrl}-${selector}`,
+        payload,
+      );
 
       if (outcome !== 'fail') {
         continue;
@@ -190,63 +201,38 @@ export class AccessibilityTestingService {
     }
   }
 
-  private async persistScreenshot(scanId: string, page: Page, routeUrl: string): Promise<string | null> {
+  private async persistScreenshot(
+    scanId: string,
+    page: Page,
+    routeUrl: string,
+  ): Promise<string | null> {
     const image = await takeRedactedScreenshot(page).catch(() => null);
     if (image === null) {
       return null;
     }
-    const stored = storeEvidenceFile(
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
-      `a11y-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
-      image,
-      'image/png',
-    );
-    try {
-      await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'screenshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+      type: 'screenshot',
+      fileName: `a11y-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
+      contents: image,
+      contentType: 'image/png',
+    });
     return stored.relativePath;
   }
 
-  private async persistJson(scanId: string, name: string, payload: unknown): Promise<string | null> {
-    const stored = storeEvidenceFile(
+  private async persistJson(
+    scanId: string,
+    name: string,
+    payload: unknown,
+  ): Promise<string | null> {
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
-      `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
-      Buffer.from(JSON.stringify(payload), 'utf8'),
-      'application/json',
-    );
-    try {
-      const evidence = await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'snapshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-      return evidence.id;
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return null;
-      }
-      throw error;
-    }
+      type: 'snapshot',
+      fileName: `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
+      contents: Buffer.from(JSON.stringify(payload), 'utf8'),
+      contentType: 'application/json',
+    });
+    return stored.id;
   }
 
   private async recordResult(

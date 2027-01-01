@@ -53,7 +53,9 @@ function containsSecretContent(item: PageItem): boolean {
   if (item.kind === 'field') {
     return (
       item.text !== '' &&
-      (item.password || item.labels.some((label) => isSensitiveKey(label)) || redactSecrets(item.text) !== item.text)
+      (item.password ||
+        item.labels.some((label) => isSensitiveKey(label)) ||
+        redactSecrets(item.text) !== item.text)
     );
   }
   if (redactSecrets(item.text) !== item.text) {
@@ -67,7 +69,8 @@ function containsSecretContent(item: PageItem): boolean {
     return false;
   }
   return [`${previous} ${item.text}`, `${previous}: ${item.text}`].some(
-    (combined) => redactSecrets(combined) !== combined && !redactSecrets(combined).endsWith(item.text),
+    (combined) =>
+      redactSecrets(combined) !== combined && !redactSecrets(combined).endsWith(item.text),
   );
 }
 

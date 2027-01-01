@@ -20,7 +20,12 @@ export default function setup(project: TestProject): () => void {
   });
 
   return () => {
-    rmSync(requireRunDir(runDir), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    rmSync(requireRunDir(runDir), {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 200,
+    });
     if (readdirSync(E2E_DATA_ROOT).length === 0) {
       rmdirSync(E2E_DATA_ROOT);
     }

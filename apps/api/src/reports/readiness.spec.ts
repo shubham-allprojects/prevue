@@ -2,7 +2,9 @@ import { assessReadiness, countOutcomes } from './readiness.js';
 
 describe('pre-QA readiness assessment', () => {
   it('counts untested checks separately from passed checks', () => {
-    expect(countOutcomes(['pass', 'fail', 'potential_issue', 'untested', 'skipped', 'error'])).toEqual({
+    expect(
+      countOutcomes(['pass', 'fail', 'potential_issue', 'untested', 'skipped', 'error']),
+    ).toEqual({
       total: 6,
       passed: 1,
       failed: 2,
@@ -47,7 +49,13 @@ describe('pre-QA readiness assessment', () => {
         scanStatus: 'completed',
         failureReason: null,
         modulesNotRun: [],
-        openFindings: [{ severity: 'high', title: 'Cookie missing HttpOnly.', fingerprint: 'sec.cookie.httponly_missing:x' }],
+        openFindings: [
+          {
+            severity: 'high',
+            title: 'Cookie missing HttpOnly.',
+            fingerprint: 'sec.cookie.httponly_missing:x',
+          },
+        ],
         untestedChecks: 0,
         potentialChecks: 0,
         findingsMissingEvidence: 0,

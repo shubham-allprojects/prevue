@@ -63,7 +63,9 @@ const VULNERABLE_LIBRARIES: Array<{ name: string; below: string; pattern: RegExp
   { name: 'angular', below: '1.8.0', pattern: /angular(?:@|-|\.|\/)(1\.\d+\.\d+)/i },
 ];
 
-export function normalizeHeaders(headers: Headers | Record<string, string>): Record<string, string> {
+export function normalizeHeaders(
+  headers: Headers | Record<string, string>,
+): Record<string, string> {
   const normalized: Record<string, string> = {};
   if (headers instanceof Headers) {
     headers.forEach((value, key) => {
@@ -77,7 +79,10 @@ export function normalizeHeaders(headers: Headers | Record<string, string>): Rec
   return normalized;
 }
 
-export function evaluateHeaders(url: string, headers: Record<string, string>): SecurityCheckResult[] {
+export function evaluateHeaders(
+  url: string,
+  headers: Record<string, string>,
+): SecurityCheckResult[] {
   const https = url.startsWith('https:');
   const results: SecurityCheckResult[] = [];
   for (const check of SAFE_HEADER_CHECKS) {
@@ -124,7 +129,7 @@ export function parseSetCookie(header: string): ParsedCookie | null {
     name,
     httpOnly: flags.includes('httponly'),
     secure: flags.includes('secure'),
-    sameSite: sameSite ? sameSite.split('=')[1]?.trim() ?? null : null,
+    sameSite: sameSite ? (sameSite.split('=')[1]?.trim() ?? null) : null,
   };
 }
 
@@ -255,13 +260,22 @@ export function evaluateRedirect(
   return results;
 }
 
-export function findExternalNavigations(pageUrl: string, html: string, authorizedOrigins: Set<string>): string[] {
-  const hrefs = [...html.matchAll(/\b(?:href|src|action)\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
+export function findExternalNavigations(
+  pageUrl: string,
+  html: string,
+  authorizedOrigins: Set<string>,
+): string[] {
+  const hrefs = [...html.matchAll(/\b(?:href|src|action)\s*=\s*["']([^"']+)["']/gi)].map(
+    (match) => match[1],
+  );
   const external: string[] = [];
   for (const href of hrefs) {
     try {
       const resolved = new URL(href, pageUrl);
-      if ((resolved.protocol === 'http:' || resolved.protocol === 'https:') && !authorizedOrigins.has(resolved.origin)) {
+      if (
+        (resolved.protocol === 'http:' || resolved.protocol === 'https:') &&
+        !authorizedOrigins.has(resolved.origin)
+      ) {
         external.push(resolved.toString());
       }
     } catch {
@@ -279,7 +293,9 @@ export function findMixedContent(pageUrl: string, resourceUrls: string[]): strin
 }
 
 export function extractResourceUrls(pageUrl: string, html: string): string[] {
-  const values = [...html.matchAll(/\b(?:href|src|action)\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
+  const values = [...html.matchAll(/\b(?:href|src|action)\s*=\s*["']([^"']+)["']/gi)].map(
+    (match) => match[1],
+  );
   const urls: string[] = [];
   for (const value of values) {
     try {
@@ -311,7 +327,11 @@ export function evaluateDependencies(target: string, source: string): SecurityCh
   return results;
 }
 
-export function evaluatePackageManifest(url: string, status: number, body: string): SecurityCheckResult[] {
+export function evaluatePackageManifest(
+  url: string,
+  status: number,
+  body: string,
+): SecurityCheckResult[] {
   if (status === 404 || status === 405) {
     return [
       {
@@ -342,7 +362,10 @@ export function evaluatePackageManifest(url: string, status: number, body: strin
     },
   ];
   try {
-    const parsed = JSON.parse(body) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const parsed = JSON.parse(body) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
     const packages = { ...parsed.dependencies, ...parsed.devDependencies };
     for (const [name, version] of Object.entries(packages)) {
       results.push(...evaluateDependencies(url, `${name}@${version.replace(/^[^\d]*/, '')}`));
@@ -362,7 +385,11 @@ export type TlsInspection = {
   commonName: string | null;
 };
 
-export function evaluateTls(target: string, inspection: TlsInspection, hostname: string): SecurityCheckResult[] {
+export function evaluateTls(
+  target: string,
+  inspection: TlsInspection,
+  hostname: string,
+): SecurityCheckResult[] {
   const results: SecurityCheckResult[] = [];
   const protocol = inspection.protocol ?? '';
   const weakProtocol = protocol === 'TLSv1' || protocol === 'TLSv1.1' || protocol === 'SSLv3';
@@ -370,7 +397,9 @@ export function evaluateTls(target: string, inspection: TlsInspection, hostname:
     checkId: 'sec.tls.protocol',
     target,
     outcome: weakProtocol ? 'fail' : protocol.startsWith('TLS') ? 'pass' : 'fail',
-    detail: weakProtocol ? `TLS protocol ${protocol} is outdated.` : `TLS protocol ${protocol || 'unknown'} observed.`,
+    detail: weakProtocol
+      ? `TLS protocol ${protocol} is outdated.`
+      : `TLS protocol ${protocol || 'unknown'} observed.`,
   });
 
   const expired = inspection.validTo !== null && Date.parse(inspection.validTo) < Date.now();
@@ -378,7 +407,9 @@ export function evaluateTls(target: string, inspection: TlsInspection, hostname:
     checkId: 'sec.tls.expired',
     target,
     outcome: expired ? 'fail' : 'pass',
-    detail: expired ? 'TLS certificate is expired.' : 'TLS certificate is within its validity period.',
+    detail: expired
+      ? 'TLS certificate is expired.'
+      : 'TLS certificate is within its validity period.',
   });
 
   const names = [
@@ -386,12 +417,16 @@ export function evaluateTls(target: string, inspection: TlsInspection, hostname:
     ...(inspection.commonName === null ? [] : [inspection.commonName]),
   ].map((item) => item.toLowerCase());
   const host = hostname.toLowerCase();
-  const hostnameOk = names.some((name) => name === host || (name.startsWith('*.') && host.endsWith(name.slice(1))));
+  const hostnameOk = names.some(
+    (name) => name === host || (name.startsWith('*.') && host.endsWith(name.slice(1))),
+  );
   results.push({
     checkId: 'sec.tls.hostname',
     target,
     outcome: hostnameOk ? 'pass' : 'fail',
-    detail: hostnameOk ? 'TLS certificate matches the authorized hostname.' : 'TLS certificate does not match the authorized hostname.',
+    detail: hostnameOk
+      ? 'TLS certificate matches the authorized hostname.'
+      : 'TLS certificate does not match the authorized hostname.',
   });
 
   results.push({

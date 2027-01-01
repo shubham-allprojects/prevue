@@ -18,7 +18,7 @@ export type RouteRecord = {
 
 export type ElementRecord = {
   id: string;
-  routeId: string | null;
+  routeId: string;
   role: string | null;
   name: string | null;
   selectorHint: string | null;

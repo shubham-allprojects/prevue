@@ -54,11 +54,7 @@ export function summarizeLighthouseResult(url: string, lhr: Result): LighthouseR
     metric('first-contentful-paint', audits['first-contentful-paint']?.numericValue, 'ms'),
     metric('speed-index', audits['speed-index']?.numericValue, 'ms'),
     metric('interactive', audits['interactive']?.numericValue, 'ms'),
-    metric(
-      'interaction-to-next-paint',
-      audits['interaction-to-next-paint']?.numericValue,
-      'ms',
-    ),
+    metric('interaction-to-next-paint', audits['interaction-to-next-paint']?.numericValue, 'ms'),
     metric('performance-score', lhr.categories.performance?.score ?? null, 'score'),
   ];
 

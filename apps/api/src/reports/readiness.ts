@@ -67,7 +67,11 @@ export function assessReadiness(input: {
   if (input.scanStatus === 'cancelled') {
     blockers.push('The scan was cancelled before all testing stages finished.');
   }
-  if (input.scanStatus !== 'completed' && input.scanStatus !== 'failed' && input.scanStatus !== 'cancelled') {
+  if (
+    input.scanStatus !== 'completed' &&
+    input.scanStatus !== 'failed' &&
+    input.scanStatus !== 'cancelled'
+  ) {
     blockers.push('The scan has not reached a terminal state.');
   }
 
@@ -78,7 +82,11 @@ export function assessReadiness(input: {
   for (const finding of input.openFindings) {
     if (finding.severity === 'critical' || finding.severity === 'high') {
       blockers.push(`Open ${finding.severity} finding ${finding.fingerprint}: ${finding.title}`);
-    } else if (finding.severity === 'medium' || finding.severity === 'low' || finding.severity === 'informational') {
+    } else if (
+      finding.severity === 'medium' ||
+      finding.severity === 'low' ||
+      finding.severity === 'informational'
+    ) {
       warnings.push(`Open ${finding.severity} finding ${finding.fingerprint}: ${finding.title}`);
     }
   }
@@ -92,7 +100,9 @@ export function assessReadiness(input: {
   }
   if (input.findingsMissingEvidence > 0) {
     warnings.push(`${input.findingsMissingEvidence} finding(s) have no stored evidence reference.`);
-    limitations.push('Findings without evidence cannot be independently reproduced from this report.');
+    limitations.push(
+      'Findings without evidence cannot be independently reproduced from this report.',
+    );
   }
   if (input.coverageLimited) {
     warnings.push('Discovery stopped at the configured page or depth limit.');

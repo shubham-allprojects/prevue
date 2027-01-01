@@ -54,7 +54,7 @@ export type ScanDetails = ScanSummary & {
   }>;
   elements: Array<{
     id: string;
-    routeId: string | null;
+    routeId: string;
     role: string | null;
     name: string | null;
     selectorHint: string | null;

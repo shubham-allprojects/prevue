@@ -21,9 +21,9 @@ describe('regression inventory comparison', () => {
     expect(result.changedRoutes).toEqual([]);
     expect(result.addedElements).toHaveLength(1);
     expect(result.removedElements).toHaveLength(1);
-    expect(result.expectedChanges.some((change) => change.kind === 'route' && change.change === 'added')).toBe(
-      true,
-    );
+    expect(
+      result.expectedChanges.some((change) => change.kind === 'route' && change.change === 'added'),
+    ).toBe(true);
   });
 
   it('marks newly broken navigation, forms and API checks on existing surfaces as regressions', () => {
@@ -44,12 +44,14 @@ describe('regression inventory comparison', () => {
       ['http://app/new'],
     );
 
-    expect(broken.filter((item) => item.classification === 'regression').map((item) => item.category)).toEqual(
-      expect.arrayContaining(['navigation', 'form', 'api']),
-    );
-    expect(broken.some((item) => item.target === 'http://app/new' && item.classification === 'expected_change')).toBe(
-      true,
-    );
+    expect(
+      broken.filter((item) => item.classification === 'regression').map((item) => item.category),
+    ).toEqual(expect.arrayContaining(['navigation', 'form', 'api']));
+    expect(
+      broken.some(
+        (item) => item.target === 'http://app/new' && item.classification === 'expected_change',
+      ),
+    ).toBe(true);
     expect(broken.some((item) => item.checkId === 'console.error')).toBe(false);
   });
 
@@ -57,7 +59,9 @@ describe('regression inventory comparison', () => {
     expect(classifyIntroducedFinding('page.http_error:http://app/new', ['http://app/new'])).toBe(
       'expected_change',
     );
-    expect(classifyIntroducedFinding('console.error:http://app/', ['http://app/new'])).toBe('regression');
+    expect(classifyIntroducedFinding('console.error:http://app/', ['http://app/new'])).toBe(
+      'regression',
+    );
     expect(readinessVerdict([{ severity: 'high', status: 'open' }])).toBe('not_ready');
     expect(readinessVerdict([{ severity: 'low', status: 'open' }])).toBe('ready_with_warnings');
     expect(readinessVerdict([{ severity: 'high', status: 'resolved' }])).toBe('ready');

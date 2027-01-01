@@ -69,7 +69,9 @@ describe('Network interruption recovery (e2e)', () => {
       where: { status: { in: ['queued', 'running', 'paused'] } },
     });
     for (const scan of active) {
-      await request(app.getHttpServer()).post(`/scans/${scan.id}/cancel`).catch(() => undefined);
+      await request(app.getHttpServer())
+        .post(`/scans/${scan.id}/cancel`)
+        .catch(() => undefined);
     }
   });
 
@@ -172,7 +174,9 @@ describe('Network interruption recovery (e2e)', () => {
 
     const failedDetails = await request(app.getHttpServer()).get(`/scans/${scanId}`).expect(200);
     expect((failedDetails.body as ScanBody).retryable).toBe(true);
-    const snapshot = readSnapshot((await prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot);
+    const snapshot = readSnapshot(
+      (await prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot,
+    );
     expect(snapshot.retryCount).toBe(3);
 
     await restoreConnectivity();
@@ -193,7 +197,9 @@ describe('Network interruption recovery (e2e)', () => {
   async function waitForScan(id: string, timeoutMs = 120000): Promise<ScanBody> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}?view=status`).expect(200);
+      const response = await request(app.getHttpServer())
+        .get(`/scans/${id}?view=status`)
+        .expect(200);
       const scan = response.body as ScanBody;
       if (scan.status === 'completed' || scan.status === 'failed' || scan.status === 'cancelled') {
         return scan;
@@ -239,10 +245,16 @@ describe('Network interruption recovery (e2e)', () => {
 
   function createFixtureServer(): Server {
     return createServer((req, res) =>
-      handleFixture(req, res, () => accepting, () => hangMs, () => {
-        fixtureHits += 1;
-        return fixtureHits;
-      }),
+      handleFixture(
+        req,
+        res,
+        () => accepting,
+        () => hangMs,
+        () => {
+          fixtureHits += 1;
+          return fixtureHits;
+        },
+      ),
     );
   }
 

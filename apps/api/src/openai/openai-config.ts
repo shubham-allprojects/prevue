@@ -19,7 +19,11 @@ export function readAiScanBudgetUsd(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0.05;
 }
 
-export function estimateOpenAiCostUsd(model: string, inputTokens: number, outputTokens: number): number {
+export function estimateOpenAiCostUsd(
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+): number {
   const rates = pricingFor(model);
   return (inputTokens * rates.input + outputTokens * rates.output) / 1_000_000;
 }

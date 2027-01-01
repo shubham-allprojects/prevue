@@ -41,7 +41,9 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
 
     server = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end('<!doctype html><html><head><title>Recycle</title></head><body><h1>Recycle fixture</h1></body></html>');
+      res.end(
+        '<!doctype html><html><head><title>Recycle</title></head><body><h1>Recycle fixture</h1></body></html>',
+      );
     });
     await new Promise<void>((resolveListen) => {
       server.listen(0, '127.0.0.1', () => resolveListen());
@@ -93,7 +95,9 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
       data: { deletedAt, purgeAfter },
     });
 
-    const listed = await request(app.getHttpServer()).get('/scans/recycle-bin?page=1&limit=10').expect(200);
+    const listed = await request(app.getHttpServer())
+      .get('/scans/recycle-bin?page=1&limit=10')
+      .expect(200);
     const items = (listed.body as { items: RecycledBody[]; total: number }).items;
     expect((listed.body as { total: number }).total).toBe(1);
     expect(items[0]?.id).toBe(scanId);
@@ -107,17 +111,24 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
 
     const visible = await request(app.getHttpServer()).get('/scans?page=1&limit=10').expect(200);
     expect(
-      ((visible.body as { items: Array<{ id: string }> }).items ?? []).some((scan) => scan.id === scanId),
+      ((visible.body as { items: Array<{ id: string }> }).items ?? []).some(
+        (scan) => scan.id === scanId,
+      ),
     ).toBe(true);
 
     await prisma.scan.update({
       where: { id: scanId },
-      data: { deletedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000), purgeAfter: new Date(Date.now() - 1000) },
+      data: {
+        deletedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+        purgeAfter: new Date(Date.now() - 1000),
+      },
     });
-    const expiredList = await request(app.getHttpServer()).get('/scans/recycle-bin?page=1&limit=10').expect(200);
-    expect(((expiredList.body as { items: RecycledBody[] }).items[0] ?? { restorable: true }).restorable).toBe(
-      false,
-    );
+    const expiredList = await request(app.getHttpServer())
+      .get('/scans/recycle-bin?page=1&limit=10')
+      .expect(200);
+    expect(
+      ((expiredList.body as { items: RecycledBody[] }).items[0] ?? { restorable: true }).restorable,
+    ).toBe(false);
     await request(app.getHttpServer()).post(`/scans/${scanId}/restore`).expect(409);
   });
 
@@ -247,7 +258,9 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
       expect((await readPage(1, 10)).total).toBe(24);
 
       for (let index = 2; index <= 6; index += 1) {
-        await http().post(`/scans/live-bin-${String(index).padStart(2, '0')}/restore`).expect(201);
+        await http()
+          .post(`/scans/live-bin-${String(index).padStart(2, '0')}/restore`)
+          .expect(201);
       }
       expect(await count()).toBe(19);
       expect(pageCount(await count(), 5)).toBe(4);
@@ -259,7 +272,9 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
     }
 
     await prisma.scan.updateMany({
-      where: { id: { in: ['live-bin-07', 'live-bin-08', 'live-bin-09', 'live-bin-10', 'live-bin-11'] } },
+      where: {
+        id: { in: ['live-bin-07', 'live-bin-08', 'live-bin-09', 'live-bin-10', 'live-bin-11'] },
+      },
       data: { purgeAfter: new Date(now - 1000) },
     });
     await retention.runCleanup();
@@ -274,7 +289,8 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
     const retention = app.get(ScanRetentionService);
     const http = () => request(app.getHttpServer());
     type Count = { total: number; version: string };
-    const count = async () => (await http().get('/scans/recycle-bin/count').expect(200)).body as Count;
+    const count = async () =>
+      (await http().get('/scans/recycle-bin/count').expect(200)).body as Count;
     const readPage = async (page: number) =>
       (await http().get(`/scans/recycle-bin?page=${page}&limit=10`).expect(200)).body as Count & {
         items: RecycledBody[];
@@ -350,7 +366,9 @@ describe('Isolated Recycle Bin restore (e2e)', () => {
   async function waitForScan(id: string): Promise<void> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}?view=status`).expect(200);
+      const response = await request(app.getHttpServer())
+        .get(`/scans/${id}?view=status`)
+        .expect(200);
       const status = (response.body as { status: string }).status;
       if (status === 'completed' || status === 'failed' || status === 'cancelled') {
         expect(status).toBe('completed');

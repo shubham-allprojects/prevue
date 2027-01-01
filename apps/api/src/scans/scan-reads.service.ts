@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { microsToUsd } from '../ai-scan/ai-money.js';
 import { parseScanMode } from '../ai-scan/ai-scan.types.js';
 import { resolvePagination, type PaginatedResult } from '../common/pagination.js';
 import { resolveDiscoveryLimits, type DiscoveryLimits } from '../discovery/discovery-limits.js';
@@ -74,7 +75,7 @@ export class ScanReadsService {
       this.prisma.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "Scan"
         WHERE "deletedAt" IS NULL ${applicationFilter}
-        ORDER BY COALESCE("restoredAt", "createdAt") DESC, "createdAt" DESC, "id" DESC
+        ORDER BY "historyAt" DESC, "createdAt" DESC, "id" DESC
         LIMIT ${limit} OFFSET ${skip}
       `,
     ]);
@@ -340,9 +341,9 @@ export class ScanReadsService {
               model: usage.model,
               inputTokens: usage.inputTokens,
               outputTokens: usage.outputTokens,
-              estimatedCostUsd: usage.estimatedCostUsd,
+              estimatedCostUsd: microsToUsd(usage.estimatedCostUsd),
               callCount: usage.callCount,
-              budgetUsd: usage.budgetUsd,
+              budgetUsd: microsToUsd(usage.budgetUsd),
               pagesExplored: usage.pagesExplored,
               testsExecuted: usage.testsExecuted,
               findingsDiscovered: usage.findingsDiscovered,

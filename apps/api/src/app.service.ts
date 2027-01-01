@@ -46,7 +46,12 @@ export class AppService {
 
   private async checkDatabase(): Promise<DependencyStatus> {
     try {
+      const startedAt = Date.now();
       await this.prisma.$queryRaw`SELECT 1`;
+      const queryDurationMs = Date.now() - startedAt;
+      if (queryDurationMs >= 100) {
+        this.logger.warn(`Database health query took ${queryDurationMs} ms.`);
+      }
       return { status: 'ok' };
     } catch (error) {
       this.logger.error(`Database health check failed. ${describeFailure(error)}`);

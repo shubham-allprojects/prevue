@@ -39,8 +39,14 @@ describe('Local access (e2e)', () => {
   it('refuses unexpected Host and Origin headers on every route', async () => {
     for (const path of ['/', '/health', '/scans', '/findings', '/not-a-route']) {
       await request(app.getHttpServer()).get(path).set('Host', 'attacker.example').expect(403);
-      await request(app.getHttpServer()).get(path).set('Origin', 'https://attacker.example').expect(403);
-      await request(app.getHttpServer()).get(path).set('X-Forwarded-Host', 'attacker.example').expect(403);
+      await request(app.getHttpServer())
+        .get(path)
+        .set('Origin', 'https://attacker.example')
+        .expect(403);
+      await request(app.getHttpServer())
+        .get(path)
+        .set('X-Forwarded-Host', 'attacker.example')
+        .expect(403);
     }
   });
 

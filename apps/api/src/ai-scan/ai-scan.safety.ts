@@ -1,7 +1,8 @@
 const UNSAFE_PATTERN =
   /\b(delete|remove|destroy|logout|sign[\s-]?out|pay|purchase|checkout|buy|unsubscribe|cancel account|close account|change password|reset password|transfer|withdraw|billing)\b/i;
 
-const SENSITIVE_FIELD_PATTERN = /\b(password|passwd|ssn|credit.?card|card number|cvv|otp|secret)\b/i;
+const SENSITIVE_FIELD_PATTERN =
+  /\b(password|passwd|ssn|credit.?card|card number|cvv|otp|secret)\b/i;
 
 export function isUnsafeLabel(value: string | null | undefined): boolean {
   return typeof value === 'string' && UNSAFE_PATTERN.test(value);

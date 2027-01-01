@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { createServer } from 'node:net';
 import type { Page } from 'playwright';
-import { normalizeAndValidateTargetUrl, registeredTrafficOrigins } from '../applications/target-url.js';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import {
+  normalizeAndValidateTargetUrl,
+  registeredTrafficOrigins,
+} from '../applications/target-url.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
@@ -218,66 +221,38 @@ export class PerformanceTestingService {
     }
   }
 
-  private async persistScreenshot(scanId: string, page: Page, routeUrl: string): Promise<string | null> {
+  private async persistScreenshot(
+    scanId: string,
+    page: Page,
+    routeUrl: string,
+  ): Promise<string | null> {
     const image = await takeRedactedScreenshot(page).catch(() => null);
     if (image === null) {
       return null;
     }
-    const stored = storeEvidenceFile(
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
-      `perf-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
-      image,
-      'image/png',
-    );
-    try {
-      await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'screenshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+      type: 'screenshot',
+      fileName: `perf-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
+      contents: image,
+      contentType: 'image/png',
+    });
     return stored.relativePath;
   }
 
-  private async persistJson(scanId: string, name: string, payload: unknown): Promise<string | null> {
-    const stored = storeEvidenceFile(
+  private async persistJson(
+    scanId: string,
+    name: string,
+    payload: unknown,
+  ): Promise<string | null> {
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
-      `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
-      Buffer.from(JSON.stringify(payload), 'utf8'),
-      'application/json',
-    );
-    try {
-      const evidence = await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'snapshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-      return evidence.id;
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const existing = await this.prisma.evidence.findUnique({
-          where: { scanId_relativePath: { scanId, relativePath: stored.relativePath } },
-        });
-        return existing?.id ?? null;
-      }
-      throw error;
-    }
+      type: 'snapshot',
+      fileName: `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
+      contents: Buffer.from(JSON.stringify(payload), 'utf8'),
+      contentType: 'application/json',
+    });
+    return stored.id;
   }
 
   private async recordResult(

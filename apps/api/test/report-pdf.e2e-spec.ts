@@ -30,7 +30,13 @@ describe('PDF report export (e2e)', () => {
         actualBehavior: 'The page did not respond. '.repeat(60),
         reproductionSteps: ['Open the page', `Read ${'x'.repeat(400)}`],
         evidence: [
-          { id: `shot-${index}`, type: 'screenshot', relativePath: 'shot', sha256: '', previewDataUri: screenshot },
+          {
+            id: `shot-${index}`,
+            type: 'screenshot',
+            relativePath: 'shot',
+            sha256: '',
+            previewDataUri: screenshot,
+          },
           { id: `console-${index}`, type: 'console', relativePath: 'console', sha256: '' },
         ],
       })),
@@ -55,11 +61,15 @@ describe('PDF report export (e2e)', () => {
     await page.emulateMedia({ media: 'print' });
     await page.setContent(withPrintStyles(html), { waitUntil: 'load' });
     const layout = await page.evaluate(() => {
-      const blocks = Array.from(document.querySelectorAll('article > *')).map((node) => node.getBoundingClientRect());
+      const blocks = Array.from(document.querySelectorAll('article > *')).map((node) =>
+        node.getBoundingClientRect(),
+      );
       const images = Array.from(document.images);
       return {
         contentWidth: document.documentElement.scrollWidth,
-        overlaps: blocks.filter((block, index) => index > 0 && block.top < blocks[index - 1]!.bottom - 1).length,
+        overlaps: blocks.filter(
+          (block, index) => index > 0 && block.top < blocks[index - 1]!.bottom - 1,
+        ).length,
         loadedImages: images.filter((image) => image.naturalWidth > 0).length,
         tallestImage: Math.max(...images.map((image) => image.getBoundingClientRect().height)),
       };

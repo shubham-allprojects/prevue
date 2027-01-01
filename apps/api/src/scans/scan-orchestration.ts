@@ -199,7 +199,9 @@ function readAiExploration(value: unknown): AiExplorationCheckpoint | null {
     visited: Array.isArray(parsed.visited)
       ? parsed.visited.filter((item): item is string => typeof item === 'string')
       : [],
-    recorded: Array.isArray(parsed.recorded) ? parsed.recorded.filter((item) => typeof item === 'object' && item !== null) : [],
+    recorded: Array.isArray(parsed.recorded)
+      ? parsed.recorded.filter((item) => typeof item === 'object' && item !== null)
+      : [],
     testsExecuted: typeof parsed.testsExecuted === 'number' ? parsed.testsExecuted : 0,
     pagesExplored: typeof parsed.pagesExplored === 'number' ? parsed.pagesExplored : 0,
     scriptedStep: typeof parsed.scriptedStep === 'number' ? parsed.scriptedStep : 0,

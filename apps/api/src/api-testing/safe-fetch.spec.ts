@@ -55,14 +55,17 @@ describe('safeGet loopback origin pinning', () => {
     await expect(safeGet(`${blockedOrigin}/secret`, origins, limits)).rejects.toBeInstanceOf(
       TargetUrlValidationError,
     );
-    await expect(assertAllowedApiUrl(`http://localhost:${new URL(allowedOrigin).port}/health`, origins)).rejects.toBeInstanceOf(
-      TargetUrlValidationError,
-    );
+    await expect(
+      assertAllowedApiUrl(`http://localhost:${new URL(allowedOrigin).port}/health`, origins),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
       assertAllowedApiUrl(`http://[::1]:${new URL(allowedOrigin).port}/health`, origins),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
-      assertAllowedApiUrl(`http://[::ffff:127.0.0.1]:${new URL(blockedOrigin).port}/secret`, origins),
+      assertAllowedApiUrl(
+        `http://[::ffff:127.0.0.1]:${new URL(blockedOrigin).port}/secret`,
+        origins,
+      ),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
   });
 

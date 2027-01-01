@@ -390,11 +390,7 @@ export class FindingsResponseService {
         routeId: true,
       },
     });
-    const routeIds = [
-      ...new Set(
-        elements.map((element) => element.routeId).filter((id): id is string => Boolean(id)),
-      ),
-    ];
+    const routeIds = [...new Set(elements.map((element) => element.routeId))];
     const routes =
       routeIds.length === 0
         ? []
@@ -406,7 +402,7 @@ export class FindingsResponseService {
     for (const element of elements) {
       discoveredUrlByKey.set(
         `${element.scanId}:${element.id}`,
-        element.routeId ? (urlByRouteId.get(element.routeId) ?? null) : null,
+        urlByRouteId.get(element.routeId) ?? null,
       );
     }
     return discoveredUrlByKey;

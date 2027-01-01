@@ -50,12 +50,12 @@ describe('normalizeAndValidateTargetUrl', () => {
     await expect(normalizeAndValidateTargetUrl('http://127.0.0.1.nip.io/')).rejects.toBeInstanceOf(
       TargetUrlValidationError,
     );
-    await expect(normalizeAndValidateTargetUrl('http://[::ffff:127.0.0.1]/')).rejects.toBeInstanceOf(
-      TargetUrlValidationError,
-    );
-    await expect(normalizeAndValidateTargetUrl('http://[::ffff:192.168.1.10]/')).rejects.toBeInstanceOf(
-      TargetUrlValidationError,
-    );
+    await expect(
+      normalizeAndValidateTargetUrl('http://[::ffff:127.0.0.1]/'),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
+    await expect(
+      normalizeAndValidateTargetUrl('http://[::ffff:192.168.1.10]/'),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(normalizeAndValidateTargetUrl('http://[::ffff:10.0.0.8]/')).rejects.toBeInstanceOf(
       TargetUrlValidationError,
     );
@@ -93,7 +93,11 @@ describe('normalizeAndValidateTargetUrl', () => {
       assertBrowserRequestAllowed('http://127.0.0.1:3100/app.js', 'http://127.0.0.1:3100', false),
     ).resolves.toBeUndefined();
     await expect(
-      assertBrowserRequestAllowed('http://[::ffff:127.0.0.1]:3101/health', 'https://example.com', false),
+      assertBrowserRequestAllowed(
+        'http://[::ffff:127.0.0.1]:3101/health',
+        'https://example.com',
+        false,
+      ),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
   });
 
@@ -129,10 +133,18 @@ describe('normalizeAndValidateTargetUrl', () => {
       assertBrowserRequestAllowed('http://[::1]:3100/health', 'http://127.0.0.1:3100', false),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
-      assertBrowserRequestAllowed('http://[::ffff:127.0.0.1]:3100/health', 'http://127.0.0.1:3100', false),
+      assertBrowserRequestAllowed(
+        'http://[::ffff:127.0.0.1]:3100/health',
+        'http://127.0.0.1:3100',
+        false,
+      ),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
-      assertBrowserRequestAllowed('http://[::ffff:127.0.0.1]:3101/health', 'http://127.0.0.1:3100', false),
+      assertBrowserRequestAllowed(
+        'http://[::ffff:127.0.0.1]:3101/health',
+        'http://127.0.0.1:3100',
+        false,
+      ),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
       assertBrowserRequestAllowed('https://127.0.0.1:3100/app.js', 'http://127.0.0.1:3100', false),
@@ -149,7 +161,10 @@ describe('normalizeAndValidateTargetUrl', () => {
   });
 
   it('allows a registered API origin as a local subresource and blocks other ports', async () => {
-    const allowedOrigins = registeredTrafficOrigins('http://127.0.0.1:3100', 'http://127.0.0.1:3101');
+    const allowedOrigins = registeredTrafficOrigins(
+      'http://127.0.0.1:3100',
+      'http://127.0.0.1:3101',
+    );
     await expect(
       assertBrowserRequestAllowed(
         'http://127.0.0.1:3101/api/health',
@@ -177,20 +192,26 @@ describe('normalizeAndValidateTargetUrl', () => {
   });
 
   it('pins CONNECT tunnels for local scans to the registered loopback port', async () => {
-    await expect(assertBrowserConnectAllowed('127.0.0.1', 3100, 'https://127.0.0.1:3100')).resolves.toBeUndefined();
-    await expect(assertBrowserConnectAllowed('localhost', 3100, 'https://localhost:3100')).resolves.toBeUndefined();
-    await expect(assertBrowserConnectAllowed('::1', 3100, 'https://[::1]:3100')).resolves.toBeUndefined();
-    await expect(assertBrowserConnectAllowed('127.0.0.1', 3101, 'https://127.0.0.1:3100')).rejects.toBeInstanceOf(
-      TargetUrlValidationError,
-    );
-    await expect(assertBrowserConnectAllowed('::1', 3100, 'https://127.0.0.1:3100')).rejects.toBeInstanceOf(
-      TargetUrlValidationError,
-    );
+    await expect(
+      assertBrowserConnectAllowed('127.0.0.1', 3100, 'https://127.0.0.1:3100'),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertBrowserConnectAllowed('localhost', 3100, 'https://localhost:3100'),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertBrowserConnectAllowed('::1', 3100, 'https://[::1]:3100'),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertBrowserConnectAllowed('127.0.0.1', 3101, 'https://127.0.0.1:3100'),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
+    await expect(
+      assertBrowserConnectAllowed('::1', 3100, 'https://127.0.0.1:3100'),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
     await expect(
       assertBrowserConnectAllowed('::ffff:127.0.0.1', 3100, 'https://127.0.0.1:3100'),
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
-    await expect(assertBrowserConnectAllowed('127.0.0.1', 3100, 'https://example.com')).rejects.toBeInstanceOf(
-      TargetUrlValidationError,
-    );
+    await expect(
+      assertBrowserConnectAllowed('127.0.0.1', 3100, 'https://example.com'),
+    ).rejects.toBeInstanceOf(TargetUrlValidationError);
   });
 });

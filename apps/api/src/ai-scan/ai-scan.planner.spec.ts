@@ -30,14 +30,25 @@ describe('buildPlannerPrompt', () => {
         ],
         forms: [{ name: 'Search', fields: ['Order number', `secret=${SECRET}`] }],
         consoleErrors: [`Request failed. Authorization: Bearer ${SECRET}`],
-        network: [{ method: 'GET', url: `http://localhost:4001/x?token=${SECRET}`, status: 500, failed: true }],
+        network: [
+          {
+            method: 'GET',
+            url: `http://localhost:4001/x?token=${SECRET}`,
+            status: 500,
+            failed: true,
+          },
+        ],
         lastAction: `Navigated to http://localhost:4000/a?token=${SECRET}`,
       },
     });
 
     expect(prompt).not.toContain(SECRET);
     const sent = JSON.parse(prompt) as {
-      observation: { visibleText: string; elements: Array<{ id: string; href: string }>; network: unknown[] };
+      observation: {
+        visibleText: string;
+        elements: Array<{ id: string; href: string }>;
+        network: unknown[];
+      };
     };
     expect(sent.observation.visibleText).toContain('42 open orders');
     expect(sent.observation.visibleText).toContain('"region":"west"');

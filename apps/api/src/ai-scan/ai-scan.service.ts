@@ -21,6 +21,7 @@ import { withBoundedRetry } from '../scans/scan-retry.js';
 import { AiScanCancelledError, AiScanError, AiScanTimeoutError } from './ai-scan.errors.js';
 import { resolveAiScanLimits } from './ai-scan.limits.js';
 import { observationFingerprint, observePage } from './ai-scan.observe.js';
+import { microsToUsd, usdToMicros } from './ai-money.js';
 import { AiFindingStore } from './ai-finding-store.js';
 import { AiScanPlanner } from './ai-scan.planner.js';
 import { isUnsafeLabel, syntheticValue } from './ai-scan.safety.js';
@@ -91,14 +92,14 @@ export class AiScanService {
       where: { scanId },
       update: {
         model,
-        budgetUsd: limits.budgetUsd,
+        budgetUsd: usdToMicros(limits.budgetUsd),
         currentActivity: 'Starting AI exploration',
         stoppedReason: null,
       },
       create: {
         scanId,
         model,
-        budgetUsd: limits.budgetUsd,
+        budgetUsd: usdToMicros(limits.budgetUsd),
         currentActivity: 'Starting AI exploration',
       },
     });
@@ -193,7 +194,10 @@ export class AiScanService {
           await this.setActivity(scanId, 'Stopped after reaching the AI call limit', 'call_limit');
           break;
         }
-        if (usage.estimatedCostUsd >= limits.budgetUsd && process.env.AI_SCAN_SCRIPTED !== '1') {
+        if (
+          usage.estimatedCostUsd >= usdToMicros(limits.budgetUsd) &&
+          process.env.AI_SCAN_SCRIPTED !== '1'
+        ) {
           await this.setActivity(scanId, 'Stopped after reaching the per-scan AI budget', 'budget');
           break;
         }
@@ -374,9 +378,9 @@ export class AiScanService {
       model: row.model,
       inputTokens: row.inputTokens,
       outputTokens: row.outputTokens,
-      estimatedCostUsd: row.estimatedCostUsd,
+      estimatedCostUsd: microsToUsd(row.estimatedCostUsd),
       callCount: row.callCount,
-      budgetUsd: row.budgetUsd,
+      budgetUsd: microsToUsd(row.budgetUsd),
       pagesExplored: row.pagesExplored,
       testsExecuted: row.testsExecuted,
       findingsDiscovered: row.findingsDiscovered,
@@ -631,7 +635,7 @@ export class AiScanService {
     usage: { inputTokens: number; outputTokens: number; estimatedCostUsd: number },
   ): Promise<void> {
     const current = await this.readUsage(scanId);
-    const estimatedCostUsd = current.estimatedCostUsd + usage.estimatedCostUsd;
+    const estimatedCostUsd = current.estimatedCostUsd + usdToMicros(usage.estimatedCostUsd);
     await this.prisma.aiScanUsage.update({
       where: { scanId },
       data: {

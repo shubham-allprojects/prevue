@@ -38,7 +38,11 @@ const NAVIGATION_CHECKS = new Set([
   'link.visible_navigation',
   'network.request_failed',
 ]);
-const FORM_CHECKS = new Set(['form.required_validation', 'input.interaction', 'button.interaction']);
+const FORM_CHECKS = new Set([
+  'form.required_validation',
+  'input.interaction',
+  'button.interaction',
+]);
 
 export function elementKey(element: ElementSnapshot): string {
   return `${element.routeUrl ?? ''}|${element.role ?? ''}|${element.selectorHint ?? ''}|${element.name ?? ''}`;
@@ -71,13 +75,19 @@ export function compareInventory(
   const currentElementSet = new Set(currentElements.map(elementKey));
   const baselineElementSet = new Set(baselineElements.map(elementKey));
   const addedElements = [...currentElementSet].filter((key) => !baselineElementSet.has(key)).sort();
-  const removedElements = [...baselineElementSet].filter((key) => !currentElementSet.has(key)).sort();
+  const removedElements = [...baselineElementSet]
+    .filter((key) => !currentElementSet.has(key))
+    .sort();
 
   const expectedChanges: InventoryChange[] = [
     ...addedRoutes.map((key) => ({ kind: 'route' as const, change: 'added' as const, key })),
     ...removedRoutes.map((key) => ({ kind: 'route' as const, change: 'removed' as const, key })),
     ...addedElements.map((key) => ({ kind: 'element' as const, change: 'added' as const, key })),
-    ...removedElements.map((key) => ({ kind: 'element' as const, change: 'removed' as const, key })),
+    ...removedElements.map((key) => ({
+      kind: 'element' as const,
+      change: 'removed' as const,
+      key,
+    })),
   ];
 
   const changedRoutes = currentRoutes
@@ -101,7 +111,14 @@ export function compareInventory(
       ];
     });
 
-  return { addedRoutes, removedRoutes, addedElements, removedElements, changedRoutes, expectedChanges };
+  return {
+    addedRoutes,
+    removedRoutes,
+    addedElements,
+    removedElements,
+    changedRoutes,
+    expectedChanges,
+  };
 }
 
 export function categorizeCheck(checkId: string): BrokenInteraction['category'] {
@@ -122,7 +139,9 @@ export function detectNewlyBrokenInteractions(
   baseline: CheckSnapshot[],
   addedRoutes: string[],
 ): BrokenInteraction[] {
-  const baselineByKey = new Map(baseline.map((item) => [`${item.checkId}::${normalizeTarget(item.target)}`, item]));
+  const baselineByKey = new Map(
+    baseline.map((item) => [`${item.checkId}::${normalizeTarget(item.target)}`, item]),
+  );
   const added = new Set(addedRoutes);
   const broken: BrokenInteraction[] = [];
 
@@ -175,5 +194,7 @@ function normalizeTarget(target: string): string {
 
 function routeFromTarget(target: string): string | null {
   const match = target.match(/https?:\/\/[^\s#|]+/);
-  return match?.[0] ?? (target.startsWith('http') ? target.split('#')[0]?.split('|')[0] ?? null : null);
+  return (
+    match?.[0] ?? (target.startsWith('http') ? (target.split('#')[0]?.split('|')[0] ?? null) : null)
+  );
 }

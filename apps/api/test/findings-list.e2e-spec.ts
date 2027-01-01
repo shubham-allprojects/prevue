@@ -121,7 +121,9 @@ describe('Findings list filters (e2e)', () => {
       await prisma.scan.delete({ where: { id: scanId } }).catch(() => undefined);
     }
     if (applicationId) {
-      await prisma.targetApplication.delete({ where: { id: applicationId } }).catch(() => undefined);
+      await prisma.targetApplication
+        .delete({ where: { id: applicationId } })
+        .catch(() => undefined);
     }
     await app.close();
   });
@@ -134,9 +136,9 @@ describe('Findings list filters (e2e)', () => {
     const searchedBody = searched.body as PaginatedFindings;
     expect(searchedBody.total).toBe(2);
     expect(searchedBody.items).toHaveLength(2);
-    expect(searchedBody.items.every((finding) => finding.title.toLowerCase().includes('missing'))).toBe(
-      true,
-    );
+    expect(
+      searchedBody.items.every((finding) => finding.title.toLowerCase().includes('missing')),
+    ).toBe(true);
     expect(searchedBody.items[0]).not.toHaveProperty('description');
     expect(searchedBody.items[0]).not.toHaveProperty('evidence');
     expect(searchedBody.items[0]).not.toHaveProperty('reproductionSteps');

@@ -46,7 +46,10 @@ export async function securityGet(
   }
 }
 
-export async function assertAuthorizedUrl(url: string, allowedOrigins: Set<string>): Promise<string> {
+export async function assertAuthorizedUrl(
+  url: string,
+  allowedOrigins: Set<string>,
+): Promise<string> {
   const normalized = await normalizeAndValidateTargetUrl(url);
   if (!allowedOrigins.has(new URL(normalized).origin)) {
     throw new TargetUrlValidationError('URL is outside the authorized security destinations.');

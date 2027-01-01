@@ -13,10 +13,17 @@ const url = 'http://127.0.0.1:9000/orders';
 describe('isConfirmedByReproduction', () => {
   it('confirms real failures', () => {
     expect(
-      isConfirmedByReproduction({ ...base, network: [{ method: 'GET', url, status: 500, failed: true }] }),
+      isConfirmedByReproduction({
+        ...base,
+        network: [{ method: 'GET', url, status: 500, failed: true }],
+      }),
     ).toBe(true);
-    expect(isConfirmedByReproduction({ ...base, consoleErrors: ['TypeError: x is undefined'] })).toBe(true);
-    expect(isConfirmedByReproduction({ ...base, visibleText: 'Customer orders: loading' })).toBe(true);
+    expect(
+      isConfirmedByReproduction({ ...base, consoleErrors: ['TypeError: x is undefined'] }),
+    ).toBe(true);
+    expect(isConfirmedByReproduction({ ...base, visibleText: 'Customer orders: loading' })).toBe(
+      true,
+    );
     expect(isConfirmedByReproduction(base)).toBe(false);
   });
 

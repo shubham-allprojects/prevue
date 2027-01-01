@@ -6,7 +6,7 @@ import {
   normalizeAndValidateTargetUrl,
   registeredTrafficOrigins,
 } from '../applications/target-url.js';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
@@ -451,29 +451,13 @@ export class BrowserTestingService implements BrowserElementHost {
     maxNameLength = 80,
   ): Promise<void> {
     const fileName = `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, maxNameLength)}.json`;
-    const stored = storeEvidenceFile(
+    await persistEvidenceFile(this.prisma, {
       scanId,
+      type,
       fileName,
-      Buffer.from(JSON.stringify(payload), 'utf8'),
-      'application/json',
-    );
-    try {
-      await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type,
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+      contents: Buffer.from(JSON.stringify(payload), 'utf8'),
+      contentType: 'application/json',
+    });
   }
 
   async reopenRoute(
@@ -502,31 +486,14 @@ export class BrowserTestingService implements BrowserElementHost {
     if (image === null) {
       return null;
     }
-    const stored = storeEvidenceFile(
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
-      `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
-      image,
-      'image/png',
-    );
-    try {
-      await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'screenshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-      return stored.relativePath;
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return stored.relativePath;
-      }
-      throw error;
-    }
+      type: 'screenshot',
+      fileName: `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
+      contents: image,
+      contentType: 'image/png',
+    });
+    return stored.relativePath;
   }
 
   // Passes when there is nothing to report.
@@ -592,25 +559,13 @@ export class BrowserTestingService implements BrowserElementHost {
       return;
     }
 
-    const stored = storeEvidenceFile(scanId, `${name}.png`, image, 'image/png');
-
-    try {
-      await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'screenshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await persistEvidenceFile(this.prisma, {
+      scanId,
+      type: 'screenshot',
+      fileName: `${name}.png`,
+      contents: image,
+      contentType: 'image/png',
+    });
   }
 
   async readBodyText(page: Page): Promise<string> {

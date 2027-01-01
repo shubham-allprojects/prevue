@@ -15,7 +15,8 @@ const DEFAULT_LIMITS: DiscoveryLimits = {
 export function resolveDiscoveryLimits(overrides: Partial<DiscoveryLimits> = {}): DiscoveryLimits {
   return {
     maxPages: overrides.maxPages ?? readPositiveInt('DISCOVERY_MAX_PAGES', DEFAULT_LIMITS.maxPages),
-    maxDepth: overrides.maxDepth ?? readNonNegativeInt('DISCOVERY_MAX_DEPTH', DEFAULT_LIMITS.maxDepth),
+    maxDepth:
+      overrides.maxDepth ?? readNonNegativeInt('DISCOVERY_MAX_DEPTH', DEFAULT_LIMITS.maxDepth),
     navigationTimeoutMs:
       overrides.navigationTimeoutMs ??
       readPositiveInt('DISCOVERY_NAVIGATION_TIMEOUT_MS', DEFAULT_LIMITS.navigationTimeoutMs),

@@ -34,9 +34,7 @@ export type RetentionConfig = {
   cleanupIntervalMs: number;
 };
 
-export function readRetentionConfig(
-  env: NodeJS.ProcessEnv = process.env,
-): RetentionConfig {
+export function readRetentionConfig(env: NodeJS.ProcessEnv = process.env): RetentionConfig {
   return {
     retainLimit: readPositiveInt(env.SCAN_RETENTION_LIMIT, 30),
     recycleBinDays: readPositiveInt(env.SCAN_RECYCLE_BIN_DAYS, 7),

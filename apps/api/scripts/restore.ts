@@ -23,11 +23,15 @@ try {
   console.log('The data Prevue currently uses was not changed.');
   if (isInside(REPO_ROOT, target)) {
     const path = target.replaceAll('\\', '/');
-    console.log('To use the restored copy, stop Prevue, set these values in apps/api/.env, and start it again:');
+    console.log(
+      'To use the restored copy, stop Prevue, set these values in apps/api/.env, and start it again:',
+    );
     console.log(`PREVUE_DATA_DIR="${path}"`);
     console.log(`DATABASE_URL="file:${path}/prevue.db"`);
   } else {
-    console.log('Prevue can only use a data folder inside the project, so move this copy there before using it.');
+    console.log(
+      'Prevue can only use a data folder inside the project, so move this copy there before using it.',
+    );
   }
 } catch (error) {
   console.error(`Restore failed: ${error instanceof Error ? error.message : 'unknown error'}`);

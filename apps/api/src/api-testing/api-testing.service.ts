@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TargetUrlValidationError } from '../applications/target-url.js';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { REDACTED_PREFIX, redactAndTruncate } from '../security/redact.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type FindingSeverity } from '../generated/prisma/client.js';
@@ -243,7 +243,10 @@ export class ApiTestingService {
   ): ObservedApiRequest[] {
     const targets = new Map<string, ObservedApiRequest>();
     for (const request of observed) {
-      if (this.looksLikeApiRequest(request) || this.isUnauthorizedDestination(request.url, baseUrl)) {
+      if (
+        this.looksLikeApiRequest(request) ||
+        this.isUnauthorizedDestination(request.url, baseUrl)
+      ) {
         targets.set(`${request.method} ${request.url}`, request);
       }
     }
@@ -359,7 +362,11 @@ export class ApiTestingService {
     },
   ): Promise<void> {
     await this.recordResult(scanId, failure.checkId, failure.target, 'fail');
-    const stored = await this.storeExchange(scanId, `${failure.checkId}-${failure.target}`, failure.evidence);
+    const stored = await this.storeExchange(
+      scanId,
+      `${failure.checkId}-${failure.target}`,
+      failure.evidence,
+    );
     const fingerprint = `${failure.checkId}:${failure.target}`;
 
     try {
@@ -367,7 +374,7 @@ export class ApiTestingService {
         data: {
           scanId,
           fingerprint,
-          classification: failure.checkId,
+          classification: 'confirmed_defect',
           module: 'api',
           severity: failure.severity,
           title: failure.title,
@@ -410,32 +417,14 @@ export class ApiTestingService {
     payload: unknown,
   ): Promise<string | null> {
     const fileName = `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`;
-    const stored = storeEvidenceFile(
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
+      type: 'api_exchange',
       fileName,
-      Buffer.from(JSON.stringify(payload), 'utf8'),
-      'application/json',
-    );
-
-    try {
-      const evidence = await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'api_exchange',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-      return evidence.id;
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return null;
-      }
-      throw error;
-    }
+      contents: Buffer.from(JSON.stringify(payload), 'utf8'),
+      contentType: 'application/json',
+    });
+    return stored.id;
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {

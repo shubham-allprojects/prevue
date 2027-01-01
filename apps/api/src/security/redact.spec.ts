@@ -1,4 +1,10 @@
-import { detectSecrets, isSensitiveKey, redactAndTruncate, redactSecrets, redactValue } from './redact.js';
+import {
+  detectSecrets,
+  isSensitiveKey,
+  redactAndTruncate,
+  redactSecrets,
+  redactValue,
+} from './redact.js';
 
 const SECRET = 'hunter2-Value';
 
@@ -9,7 +15,10 @@ describe('redactSecrets', () => {
     ['plain token', JSON.stringify({ token: SECRET })],
     ['secret', JSON.stringify({ clientSecret: SECRET })],
     ['authorization', JSON.stringify({ authorization: `Bearer ${SECRET}` })],
-    ['set-cookie array', JSON.stringify({ 'set-cookie': [`sid=${SECRET}; Path=/`, `b=${SECRET}`] })],
+    [
+      'set-cookie array',
+      JSON.stringify({ 'set-cookie': [`sid=${SECRET}; Path=/`, `b=${SECRET}`] }),
+    ],
     [
       'cookie array that also holds a recognised key',
       JSON.stringify({ 'set-cookie': [`k=sk-proj-${'a1B2'.repeat(8)}`, `sid=${SECRET}`] }),
@@ -17,10 +26,16 @@ describe('redactSecrets', () => {
     ['object under a sensitive key', JSON.stringify({ token: { value: SECRET } })],
     ['nested objects', JSON.stringify({ data: { user: { credentials: { password: SECRET } } } })],
     ['JSON inside a JSON string', JSON.stringify({ body: JSON.stringify({ password: SECRET }) })],
-    ['two levels of nested JSON', JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ token: SECRET }) }) })],
+    [
+      'two levels of nested JSON',
+      JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ token: SECRET }) }) }),
+    ],
     ['pretty-printed JSON', JSON.stringify({ password: SECRET }, null, 2)],
     ['escaped quote inside the value', JSON.stringify({ password: `a"${SECRET}` })],
-    ['nested escaped quote inside the value', JSON.stringify({ x: JSON.stringify({ password: `a"${SECRET}` }) })],
+    [
+      'nested escaped quote inside the value',
+      JSON.stringify({ x: JSON.stringify({ password: `a"${SECRET}` }) }),
+    ],
     ['value ending in a backslash', JSON.stringify({ password: `${SECRET}\\`, next: 'kept' })],
     ['truncated JSON', `{"user":"ana","password":"${SECRET}`],
     ['HTML-escaped JSON', `<div data-state="{&quot;password&quot;:&quot;${SECRET}&quot;}">`],
@@ -48,7 +63,13 @@ describe('redactSecrets', () => {
   });
 
   it('keeps redacted JSON parseable and leaves other fields intact', () => {
-    const input = { password: `a"b\\`, token: 12345, next: 'kept', nested: [{ secret: 'x1', id: 7 }], ok: true };
+    const input = {
+      password: `a"b\\`,
+      token: 12345,
+      next: 'kept',
+      nested: [{ secret: 'x1', id: 7 }],
+      ok: true,
+    };
     for (const text of [JSON.stringify(input), JSON.stringify(input, null, 2)]) {
       const parsed = JSON.parse(redactSecrets(text)) as Record<string, unknown>;
       expect(parsed).toEqual({
@@ -59,7 +80,9 @@ describe('redactSecrets', () => {
         ok: true,
       });
     }
-    const wrapped = JSON.parse(redactSecrets(JSON.stringify({ body: JSON.stringify(input) }))) as { body: string };
+    const wrapped = JSON.parse(redactSecrets(JSON.stringify({ body: JSON.stringify(input) }))) as {
+      body: string;
+    };
     expect((JSON.parse(wrapped.body) as { next: string }).next).toBe('kept');
   });
 
@@ -97,7 +120,9 @@ describe('redactSecrets', () => {
   });
 
   it('is stable when applied twice and never re-detects redacted values', () => {
-    const once = redactSecrets(`password=${SECRET} {"token":"${SECRET}"} Authorization: Bearer ${SECRET}`);
+    const once = redactSecrets(
+      `password=${SECRET} {"token":"${SECRET}"} Authorization: Bearer ${SECRET}`,
+    );
     expect(redactSecrets(once)).toBe(once);
     expect(detectSecrets(once)).toEqual([]);
   });
@@ -145,10 +170,26 @@ describe('redactValue', () => {
 
 describe('isSensitiveKey', () => {
   it('separates secrets from keys that only describe them', () => {
-    for (const key of ['password', 'newPassword', 'X-Api-Key', 'refresh_token', 'Set-Cookie', 'db.secret', 'otp']) {
+    for (const key of [
+      'password',
+      'newPassword',
+      'X-Api-Key',
+      'refresh_token',
+      'Set-Cookie',
+      'db.secret',
+      'otp',
+    ]) {
       expect(isSensitiveKey(key)).toBe(true);
     }
-    for (const key of ['passwordPolicy', 'token_type', 'secretary', 'title', 'selector', 'checkId', 'elementName']) {
+    for (const key of [
+      'passwordPolicy',
+      'token_type',
+      'secretary',
+      'title',
+      'selector',
+      'checkId',
+      'elementName',
+    ]) {
       expect(isSensitiveKey(key)).toBe(false);
     }
   });

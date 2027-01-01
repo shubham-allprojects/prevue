@@ -401,6 +401,7 @@ export class ScanExecutionService {
           status: 'running',
           currentStage: 'discovery',
           progressPercent: 5,
+          historyAt: new Date(),
           startedAt: new Date(),
           configSnapshot: JSON.stringify({
             kind: 'scan',

@@ -8,7 +8,10 @@ export function isDatabaseError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
-  return /^(?:PrismaClient|DriverAdapter|Sqlite)/.test(error.name) || readCode(error).startsWith('SQLITE_');
+  return (
+    /^(?:PrismaClient|DriverAdapter|Sqlite)/.test(error.name) ||
+    readCode(error).startsWith('SQLITE_')
+  );
 }
 
 // The reason shown to the user. Database errors can contain queries and file paths, so those stay out of it.
@@ -24,10 +27,16 @@ export function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) {
     return 'Unknown error';
   }
-  const lines = error.message.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+  const lines = error.message
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
   const message = isDatabaseError(error) ? lines.at(-1) : lines.join(' ');
   const code = readCode(error);
-  return redactAndTruncate(`${error.name}${code === '' ? '' : ` ${code}`}: ${message ?? 'no details'}`, MAX_LOG_LENGTH);
+  return redactAndTruncate(
+    `${error.name}${code === '' ? '' : ` ${code}`}: ${message ?? 'no details'}`,
+    MAX_LOG_LENGTH,
+  );
 }
 
 function readCode(error: Error): string {

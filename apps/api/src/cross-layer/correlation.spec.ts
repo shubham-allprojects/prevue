@@ -32,7 +32,9 @@ function input(overrides: Partial<CorrelationInput> = {}): CorrelationInput {
     network: [],
     apiExchanges: [],
     apiResults: [],
-    evidence: [{ relativePath: 'scan/shot-save.png', type: 'screenshot', routeUrl: 'http://127.0.0.1/app' }],
+    evidence: [
+      { relativePath: 'scan/shot-save.png', type: 'screenshot', routeUrl: 'http://127.0.0.1/app' },
+    ],
     ...overrides,
   };
 }
@@ -60,12 +62,16 @@ describe('cross-layer correlation', () => {
       }),
     );
 
-    expect(result.checks.some((check) => check.checkId === 'flow.ui_action_api_failed' && check.outcome === 'pass')).toBe(
-      true,
-    );
-    expect(result.checks.some((check) => check.checkId === 'flow.persistence_failed' && check.outcome === 'pass')).toBe(
-      true,
-    );
+    expect(
+      result.checks.some(
+        (check) => check.checkId === 'flow.ui_action_api_failed' && check.outcome === 'pass',
+      ),
+    ).toBe(true);
+    expect(
+      result.checks.some(
+        (check) => check.checkId === 'flow.persistence_failed' && check.outcome === 'pass',
+      ),
+    ).toBe(true);
     expect(result.findings).toHaveLength(0);
   });
 
@@ -94,10 +100,13 @@ describe('cross-layer correlation', () => {
     expect(
       result.findings.some(
         (finding) =>
-          finding.checkId === 'flow.ui_success_api_failed' && finding.classification === 'confirmed_defect',
+          finding.checkId === 'flow.ui_success_api_failed' &&
+          finding.classification === 'confirmed_defect',
       ),
     ).toBe(true);
-    expect(result.findings.some((finding) => finding.checkId === 'flow.persistence_failed')).toBe(true);
+    expect(result.findings.some((finding) => finding.checkId === 'flow.persistence_failed')).toBe(
+      true,
+    );
   });
 
   it('does not claim persistence failure without persistence evidence', () => {
@@ -123,10 +132,14 @@ describe('cross-layer correlation', () => {
       }),
     );
 
-    expect(result.checks.some((check) => check.checkId === 'flow.persistence_failed' && check.outcome === 'untested')).toBe(
-      true,
+    expect(
+      result.checks.some(
+        (check) => check.checkId === 'flow.persistence_failed' && check.outcome === 'untested',
+      ),
+    ).toBe(true);
+    expect(result.findings.some((finding) => finding.checkId === 'flow.persistence_failed')).toBe(
+      false,
     );
-    expect(result.findings.some((finding) => finding.checkId === 'flow.persistence_failed')).toBe(false);
   });
 
   it('correlates console errors with network and API failures on one finding fingerprint', () => {
@@ -149,7 +162,11 @@ describe('cross-layer correlation', () => {
           }),
         ],
         evidence: [
-          { relativePath: 'scan/shot-save.png', type: 'screenshot', routeUrl: 'http://127.0.0.1/app' },
+          {
+            relativePath: 'scan/shot-save.png',
+            type: 'screenshot',
+            routeUrl: 'http://127.0.0.1/app',
+          },
           {
             relativePath: 'scan/network-POST-api-save.json',
             type: 'network',
@@ -162,11 +179,17 @@ describe('cross-layer correlation', () => {
 
     const finding = result.findings.find((item) => item.checkId === 'flow.ui_action_api_failed');
     expect(finding?.relatedEvidencePaths).toEqual(
-      expect.arrayContaining(['scan/shot-save.png', 'scan/network-POST-api-save.json', 'scan/console.json']),
+      expect.arrayContaining([
+        'scan/shot-save.png',
+        'scan/network-POST-api-save.json',
+        'scan/console.json',
+      ]),
     );
-    expect(result.checks.some((check) => check.checkId === 'flow.correlated_failures' && check.outcome === 'fail')).toBe(
-      true,
-    );
+    expect(
+      result.checks.some(
+        (check) => check.checkId === 'flow.correlated_failures' && check.outcome === 'fail',
+      ),
+    ).toBe(true);
     const fingerprints = result.findings.map((item) => item.fingerprint);
     expect(new Set(fingerprints).size).toBe(fingerprints.length);
   });
@@ -180,10 +203,13 @@ describe('cross-layer correlation', () => {
 
     expect(
       result.checks.some(
-        (check) => check.checkId === 'flow.incomplete_interaction' && check.outcome === 'potential_issue',
+        (check) =>
+          check.checkId === 'flow.incomplete_interaction' && check.outcome === 'potential_issue',
       ),
     ).toBe(true);
-    expect(result.findings.some((finding) => finding.classification === 'potential_issue')).toBe(true);
+    expect(result.findings.some((finding) => finding.classification === 'potential_issue')).toBe(
+      true,
+    );
     expect(isPersistAction(interaction())).toBe(true);
     expect(hasSuccessIndicator('Saved successfully')).toBe(true);
   });
@@ -198,7 +224,12 @@ describe('cross-layer correlation', () => {
     pageUrl: 'http://127.0.0.1/app',
     body: '[{"name":"Asha Verma"}]',
   };
-  const postSave = { ...getUsers, method: 'POST', url: 'http://127.0.0.1/api/save', body: '{"id":1}' };
+  const postSave = {
+    ...getUsers,
+    method: 'POST',
+    url: 'http://127.0.0.1/api/save',
+    body: '{"id":1}',
+  };
   const unchanged = { beforeText: 'idle', afterText: 'idle', uiUnchanged: true };
 
   it.each([
@@ -206,21 +237,47 @@ describe('cross-layer correlation', () => {
     ['a theme change', { elementName: 'Toggle dark theme', requests: [getUsers] }, []],
     ['a button that does not ask for data', { elementName: 'Menu', requests: [getUsers] }, []],
     ['a refresh that returns the same data', { elementName: 'Refresh', requests: [getUsers] }, []],
-    ['data that is already shown', { elementName: 'Load users', afterText: 'Asha Verma', beforeText: 'Asha Verma', requests: [getUsers] }, []],
-    ['a page change without new text', { elementName: 'Save', uiUnchanged: false, requests: [postSave] }, []],
+    [
+      'data that is already shown',
+      {
+        elementName: 'Load users',
+        afterText: 'Asha Verma',
+        beforeText: 'Asha Verma',
+        requests: [getUsers],
+      },
+      [],
+    ],
+    [
+      'a page change without new text',
+      { elementName: 'Save', uiUnchanged: false, requests: [postSave] },
+      [],
+    ],
     ['a save button that sent nothing', { elementName: 'Save', requests: [] }, [getUsers]],
   ])('does not report %s', (_name, overrides, network) => {
-    const result = correlate(input({ interactions: [interaction({ ...unchanged, ...overrides })], network }));
+    const result = correlate(
+      input({ interactions: [interaction({ ...unchanged, ...overrides })], network }),
+    );
     expect(result.findings).toEqual([]);
-    expect(result.checks.filter((check) => ['fail', 'potential_issue'].includes(check.outcome))).toEqual([]);
+    expect(
+      result.checks.filter((check) => ['fail', 'potential_issue'].includes(check.outcome)),
+    ).toEqual([]);
   });
 
   it.each([
-    ['a save without any confirmation', 'Save', postSave, 'POST http://127.0.0.1/api/save returned HTTP 200'],
+    [
+      'a save without any confirmation',
+      'Save',
+      postSave,
+      'POST http://127.0.0.1/api/save returned HTTP 200',
+    ],
     ['loaded data that is never shown', 'Load users', getUsers, 'Asha Verma'],
   ])('reports %s', (_name, elementName, request, text) => {
-    const result = correlate(input({ interactions: [interaction({ ...unchanged, elementName, requests: [request] })] }));
-    expect(result.findings.map((finding) => finding.checkId)).toEqual(['flow.api_success_ui_unchanged']);
+    const result = correlate(
+      input({ interactions: [interaction({ ...unchanged, elementName, requests: [request] })] }),
+    );
+    expect(result.findings.map((finding) => finding.checkId)).toEqual([
+      'flow.api_success_ui_unchanged',
+    ]);
     expect(result.findings[0]?.payload.observation).toContain(text);
     expect(result.findings[0]?.steps).toContain(`Click "${elementName}"`);
   });
@@ -230,7 +287,11 @@ describe('cross-layer correlation', () => {
     const result = correlate(
       input({
         interactions: [
-          interaction({ beforeText: 'Saved items', afterText: 'Saved items\nCould not be saved', requests: [failed] }),
+          interaction({
+            beforeText: 'Saved items',
+            afterText: 'Saved items\nCould not be saved',
+            requests: [failed],
+          }),
         ],
       }),
     );

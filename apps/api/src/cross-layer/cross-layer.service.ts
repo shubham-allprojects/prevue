@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type TestOutcome } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -67,7 +67,11 @@ export class CrossLayerService {
               : null,
       });
 
-      if (item.type === 'snapshot' && payload !== null && (payload.kind === 'page' || payload.kind === 'interaction')) {
+      if (
+        item.type === 'snapshot' &&
+        payload !== null &&
+        (payload.kind === 'page' || payload.kind === 'interaction')
+      ) {
         interactions.push(payload as unknown as InteractionObservation);
       }
       if (item.type === 'network' && payload !== null) {
@@ -130,10 +134,11 @@ export class CrossLayerService {
   ): Promise<void> {
     // Findings on one page can share their first 80 characters, so a hash keeps their evidence apart.
     const hash = createHash('sha256').update(finding.fingerprint).digest('hex').slice(0, 8);
-    const stored = storeEvidenceFile(
+    const stored = await persistEvidenceFile(this.prisma, {
       scanId,
-      `correlation-${finding.fingerprint.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}-${hash}.json`,
-      Buffer.from(
+      type: 'correlation',
+      fileName: `correlation-${finding.fingerprint.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}-${hash}.json`,
+      contents: Buffer.from(
         JSON.stringify({
           ...finding.payload,
           steps: finding.steps,
@@ -141,28 +146,9 @@ export class CrossLayerService {
         }),
         'utf8',
       ),
-      'application/json',
-    );
-
-    let correlationEvidenceId: string | null = null;
-    try {
-      const created = await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'correlation',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-      correlationEvidenceId = created.id;
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+      contentType: 'application/json',
+    });
+    const correlationEvidenceId = stored.id;
 
     let findingId: string;
     try {

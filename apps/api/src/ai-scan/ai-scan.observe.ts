@@ -24,7 +24,12 @@ export async function observePage(
       const isVisible = (element: Element): boolean => {
         const style = window.getComputedStyle(element);
         const rect = element.getBoundingClientRect();
-        return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+        return (
+          style.visibility !== 'hidden' &&
+          style.display !== 'none' &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
       };
       const labelFor = (element: Element): string => {
         const html = element as HTMLElement;
@@ -32,18 +37,26 @@ export async function observePage(
         if (aria) {
           return aria;
         }
-        if (html instanceof HTMLInputElement || html instanceof HTMLTextAreaElement || html instanceof HTMLSelectElement) {
+        if (
+          html instanceof HTMLInputElement ||
+          html instanceof HTMLTextAreaElement ||
+          html instanceof HTMLSelectElement
+        ) {
           const labelled = html.labels?.[0]?.textContent?.trim();
           if (labelled) {
             return labelled;
           }
           return html.getAttribute('placeholder')?.trim() || html.name || html.id || html.type;
         }
-        return (html.innerText || html.textContent || html.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+        return (html.innerText || html.textContent || html.getAttribute('title') || '')
+          .replace(/\s+/g, ' ')
+          .trim();
       };
 
       const candidates = Array.from(
-        document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"]'),
+        document.querySelectorAll(
+          'a, button, input, textarea, select, [role="button"], [role="link"]',
+        ),
       ).filter(isVisible);
 
       const elements = candidates.slice(0, maxElements).map((element, index) => {
@@ -52,7 +65,13 @@ export async function observePage(
         const tag = html.tagName.toLowerCase();
         const role =
           html.getAttribute('role') ||
-          (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'input' || tag === 'textarea' ? 'textbox' : null);
+          (tag === 'a'
+            ? 'link'
+            : tag === 'button'
+              ? 'button'
+              : tag === 'input' || tag === 'textarea'
+                ? 'textbox'
+                : null);
         return {
           id: `el-${index}`,
           tag,
@@ -64,13 +83,15 @@ export async function observePage(
         };
       });
 
-      const forms = Array.from(document.querySelectorAll('form')).slice(0, 6).map((form, index) => ({
-        name: form.getAttribute('aria-label') || form.getAttribute('name') || `form-${index + 1}`,
-        fields: Array.from(form.querySelectorAll('input, textarea, select'))
-          .map((field) => labelFor(field).slice(0, 400))
-          .filter((name) => name.length > 0)
-          .slice(0, 8),
-      }));
+      const forms = Array.from(document.querySelectorAll('form'))
+        .slice(0, 6)
+        .map((form, index) => ({
+          name: form.getAttribute('aria-label') || form.getAttribute('name') || `form-${index + 1}`,
+          fields: Array.from(form.querySelectorAll('input, textarea, select'))
+            .map((field) => labelFor(field).slice(0, 400))
+            .filter((name) => name.length > 0)
+            .slice(0, 8),
+        }));
 
       return {
         url: location.href,

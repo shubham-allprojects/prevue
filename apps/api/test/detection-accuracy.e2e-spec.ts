@@ -62,10 +62,14 @@ describe('Detection accuracy (e2e)', () => {
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-    app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+    app = (
+      await Test.createTestingModule({ imports: [AppModule] }).compile()
+    ).createNestApplication();
     await app.init();
     const prisma = app.get(PrismaService);
-    const target = await prisma.targetApplication.create({ data: { name: 'Accuracy', baseUrl: origin } });
+    const target = await prisma.targetApplication.create({
+      data: { name: 'Accuracy', baseUrl: origin },
+    });
     const scan = await prisma.scan.create({
       data: { targetApplicationId: target.id, status: 'completed', configSnapshot: '{}' },
     });
@@ -77,9 +81,13 @@ describe('Detection accuracy (e2e)', () => {
 
     findings = await app.get(FindingsService).findAll({ scanId: scan.id });
     const elements = await prisma.discoveredElement.findMany({ where: { scanId: scan.id } });
-    const results = await prisma.testResult.findMany({ where: { scanId: scan.id, checkId: 'button.interaction' } });
+    const results = await prisma.testResult.findMany({
+      where: { scanId: scan.id, checkId: 'button.interaction' },
+    });
     const names = new Map(elements.map((element) => [element.id, element.name ?? '']));
-    outcomes = new Map(results.map((result) => [names.get(result.target) ?? result.target, result.outcome]));
+    outcomes = new Map(
+      results.map((result) => [names.get(result.target) ?? result.target, result.outcome]),
+    );
   });
 
   afterAll(async () => {
@@ -89,19 +97,29 @@ describe('Detection accuracy (e2e)', () => {
 
   const reported = (name: string): string[] =>
     findings
-      .filter((finding) => finding.actualBehavior.includes(`"${name}"`) && /^(button|flow)\./.test(finding.fingerprint))
+      .filter(
+        (finding) =>
+          finding.actualBehavior.includes(`"${name}"`) &&
+          /^(button|flow)\./.test(finding.fingerprint),
+      )
       .map((finding) => finding.fingerprint.split(':')[0])
       .sort();
 
-  it.each(['Toggle theme', 'Open help', 'Slow action', 'Remember choice'])('accepts "%s" as working', (name) => {
-    expect(outcomes.get(name)).toBe('pass');
-    expect(reported(name)).toEqual([]);
-  });
+  it.each(['Toggle theme', 'Open help', 'Slow action', 'Remember choice'])(
+    'accepts "%s" as working',
+    (name) => {
+      expect(outcomes.get(name)).toBe('pass');
+      expect(reported(name)).toEqual([]);
+    },
+  );
 
-  it.each(['Hidden action', 'Disabled action', 'Close help'])('does not report unavailable "%s"', (name) => {
-    expect(outcomes.get(name)).not.toBe('fail');
-    expect(reported(name)).toEqual([]);
-  });
+  it.each(['Hidden action', 'Disabled action', 'Close help'])(
+    'does not report unavailable "%s"',
+    (name) => {
+      expect(outcomes.get(name)).not.toBe('fail');
+      expect(reported(name)).toEqual([]);
+    },
+  );
 
   it('still reports the real defects', () => {
     expect(reported('Broken action')).toEqual(['button.interaction']);
@@ -116,7 +134,9 @@ describe('Detection accuracy (e2e)', () => {
   });
 
   it('gives every browser and flow finding an observation, steps and evidence', () => {
-    const checked = findings.filter((finding) => ['browser', 'cross_layer'].includes(finding.module));
+    const checked = findings.filter((finding) =>
+      ['browser', 'cross_layer'].includes(finding.module),
+    );
     expect(checked.length).toBeGreaterThan(0);
     for (const finding of checked) {
       expect(finding.actualBehavior).not.toContain('No additional recorded observation');

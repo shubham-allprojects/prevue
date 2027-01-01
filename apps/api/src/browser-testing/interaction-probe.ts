@@ -18,7 +18,10 @@ export type InteractionEffects = {
 type PageEffects = InteractionEffects & { found: boolean };
 
 // Runs an action and reports what it did. Anything the page was already doing by itself is ignored.
-export async function observeInteraction(page: Page, action: () => Promise<void>): Promise<InteractionEffects> {
+export async function observeInteraction(
+  page: Page,
+  action: () => Promise<void>,
+): Promise<InteractionEffects> {
   const opened = new Set<string>();
   const onDialog = (dialog: Dialog): void => {
     opened.add(`a ${dialog.type()} dialog opened`);
@@ -39,7 +42,9 @@ export async function observeInteraction(page: Page, action: () => Promise<void>
     await page.waitForTimeout(AMBIENT_MS);
     await page.evaluate(beginAction);
     await action();
-    await page.waitForLoadState('networkidle', { timeout: RESPONSE_TIMEOUT_MS }).catch(() => undefined);
+    await page
+      .waitForLoadState('networkidle', { timeout: RESPONSE_TIMEOUT_MS })
+      .catch(() => undefined);
     await page.waitForTimeout(SETTLE_MS);
 
     const deadline = Date.now() + RESPONSE_TIMEOUT_MS;
@@ -52,7 +57,11 @@ export async function observeInteraction(page: Page, action: () => Promise<void>
         changes.add('the page reloaded');
       }
       if (changes.size > 0 || effects.activity.length > 0 || Date.now() >= deadline) {
-        return { changes: [...changes].slice(0, 10), activity: effects.activity, hasCanvas: effects.hasCanvas };
+        return {
+          changes: [...changes].slice(0, 10),
+          activity: effects.activity,
+          hasCanvas: effects.hasCanvas,
+        };
       }
       await page.waitForTimeout(POLL_MS);
     }
@@ -149,7 +158,11 @@ function installProbe(): void {
         continue;
       }
       activity.add(`${label(record.target)} was updated`);
-      if (record.type === 'attributes' && record.target instanceof Element && record.attributeName !== null) {
+      if (
+        record.type === 'attributes' &&
+        record.target instanceof Element &&
+        record.attributeName !== null
+      ) {
         const values = attributes.get(record.target) ?? new Map<string, string | null>();
         if (!values.has(record.attributeName)) {
           values.set(record.attributeName, record.oldValue);
@@ -161,7 +174,12 @@ function installProbe(): void {
       for (const node of Array.from(record.addedNodes)) {
         // A short message counts as a response even when it is gone before the page is read.
         const text = (node.textContent ?? '').trim();
-        if (visibleContent(node) !== '' && /\b(saved|success|successfully|done|copied|updated|added|created|sent|error|failed)\b/i.test(text)) {
+        if (
+          visibleContent(node) !== '' &&
+          /\b(saved|success|successfully|done|copied|updated|added|created|sent|error|failed)\b/i.test(
+            text,
+          )
+        ) {
           changes.add('a message was shown');
         }
         if (!removed.delete(node)) {
@@ -244,10 +262,9 @@ function installProbe(): void {
 
   const controls = (): string =>
     JSON.stringify(
-      Array.from(document.querySelectorAll<HTMLInputElement>('input, select, textarea')).map((control) => [
-        control.value,
-        control.checked,
-      ]),
+      Array.from(document.querySelectorAll<HTMLInputElement>('input, select, textarea')).map(
+        (control) => [control.value, control.checked],
+      ),
     );
   const storage = (): string => {
     try {
@@ -262,7 +279,12 @@ function installProbe(): void {
     begin: () => {
       handle(observer.takeRecords());
       changes.clear();
-      before = { controls: controls(), storage: storage(), title: document.title, focus: document.activeElement };
+      before = {
+        controls: controls(),
+        storage: storage(),
+        title: document.title,
+        focus: document.activeElement,
+      };
       acting = true;
     },
     read: () => {
@@ -281,7 +303,9 @@ function installProbe(): void {
         }
       }
       // Replacing content with the same content, for example after a spinner, changes nothing.
-      const gone = Array.from(removed).filter((node) => !node.isConnected).map(visibleContent);
+      const gone = Array.from(removed)
+        .filter((node) => !node.isConnected)
+        .map(visibleContent);
       for (const node of added) {
         const content = node.isConnected ? visibleContent(node) : '';
         const same = gone.indexOf(content);
@@ -305,7 +329,14 @@ function installProbe(): void {
       }
       const focus = document.activeElement;
       // Clicking a button focuses that button, which says nothing about whether it works.
-      if (focus !== before.focus && focus !== null && focus !== document.body && !focus.matches('button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]')) {
+      if (
+        focus !== before.focus &&
+        focus !== null &&
+        focus !== document.body &&
+        !focus.matches(
+          'button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]',
+        )
+      ) {
         found.add(`focus moved to ${label(focus)}`);
       }
       return {

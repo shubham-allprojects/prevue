@@ -142,9 +142,9 @@ Core entities:
 - `Report`: scan, readiness verdict, payload, generated timestamp
 - `AiScanUsage`: optional AI Advanced Scan token, cost, and progress counters
 
-Indexes follow access patterns: scans by application and created time, findings by scan and severity, fingerprints by application for re-run comparison.
+Indexes follow access patterns: scans by application and created time, findings by scan and severity, and fingerprints unique per scan for re-run comparison.
 
-Deletion of an application is blocked while scans exist, or cascades only through an explicit operator action that also removes evidence files. Schema changes go through Prisma migrations.
+Deletion of an application is blocked while scans exist, or cascades only through an explicit operator action that also removes evidence files. Schema changes go through Prisma migrations. Visible history keeps the newest 30 finished scans by default. Older finished scans move to the recycle bin for 7 days, then Prevue deletes the scan rows and evidence files.
 
 ## Deterministic checks
 

@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path';
 import { resolvePagination, type PaginatedResult } from '../common/pagination.js';
 import { getEvidenceDir, getEvidenceQuarantineDir, isInside } from '../database/storage-paths.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { readCheckpoint } from './scan-orchestration.js';
 import {
@@ -41,19 +42,40 @@ const RECYCLED_ORDER = [
   { id: 'desc' as const },
 ];
 
+const RECYCLED_VERSION_BATCH = 100;
 const RECYCLED_KEYS = {
   where: RECYCLED_WHERE,
   orderBy: { id: 'asc' as const },
+  take: RECYCLED_VERSION_BATCH,
   select: { id: true, deletedAt: true },
 };
 
 // The version changes whenever the set of recycled scans changes, even if the total does not.
-function describeRecycled(scans: Array<{ id: string; deletedAt: Date | null }>): RecycleBinCount {
+// Keys are read in batches so the count endpoint never loads the whole recycle bin at once.
+async function describeRecycled(
+  prisma: Pick<PrismaService, 'scan'> | Prisma.TransactionClient,
+): Promise<RecycleBinCount> {
   const hash = createHash('sha256');
-  for (const scan of scans) {
-    hash.update(`${scan.id}:${scan.deletedAt?.getTime()}\n`);
+  let total = 0;
+  let cursor: string | undefined;
+  for (;;) {
+    const batch = await prisma.scan.findMany({
+      ...RECYCLED_KEYS,
+      ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
+    });
+    if (batch.length === 0) {
+      break;
+    }
+    for (const scan of batch) {
+      hash.update(`${scan.id}:${scan.deletedAt?.getTime()}\n`);
+    }
+    total += batch.length;
+    cursor = batch[batch.length - 1]?.id;
+    if (batch.length < RECYCLED_VERSION_BATCH) {
+      break;
+    }
   }
-  return { total: scans.length, version: hash.digest('hex').slice(0, 16) };
+  return { total, version: hash.digest('hex').slice(0, 16) };
 }
 
 @Injectable()
@@ -97,7 +119,7 @@ export class ScanRetentionService implements OnModuleDestroy {
   }
 
   async countRecycled(): Promise<RecycleBinCount> {
-    return describeRecycled(await this.prisma.scan.findMany(RECYCLED_KEYS));
+    return describeRecycled(this.prisma);
   }
 
   async listRecycled(query: ListScansDto = {}): Promise<RecycleBinPage> {
@@ -157,22 +179,23 @@ export class ScanRetentionService implements OnModuleDestroy {
     });
 
     const { page, limit, skip } = resolvePagination(query);
-    const [recycled, scans] = await this.prisma.$transaction([
-      this.prisma.scan.findMany(RECYCLED_KEYS),
-      this.prisma.scan.findMany({
+    const [recycled, scans] = await this.prisma.$transaction(async (tx) => {
+      const summary = await describeRecycled(tx);
+      const pageScans = await tx.scan.findMany({
         where: RECYCLED_WHERE,
         orderBy: RECYCLED_ORDER,
         skip,
         take: limit,
         select,
-      }),
-    ]);
+      });
+      return [summary, pageScans] as const;
+    });
     const problemCounts = await this.countProblemsForScans(scans);
     return {
       items: scans.map((scan) => toSummary(scan, problemCounts.get(scan.id) ?? 0)),
       page,
       limit,
-      ...describeRecycled(recycled),
+      ...recycled,
     };
   }
 
@@ -233,6 +256,7 @@ export class ScanRetentionService implements OnModuleDestroy {
         deletedAt: null,
         purgeAfter: null,
         restoredAt,
+        historyAt: restoredAt,
       },
     });
     if (restored.count === 0) {

@@ -1,10 +1,18 @@
-import { Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { resolveStoredEvidenceFile } from '../browser/evidence-files.js';
 import { resolveDiscoveryLimits } from '../discovery/discovery-limits.js';
 import { FindingsService, type FindingResponse } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { RegressionTestingService, type RegressionSummary } from '../regression/regression.service.js';
+import {
+  RegressionTestingService,
+  type RegressionSummary,
+} from '../regression/regression.service.js';
 import { renderReportHtml, type HtmlReportEvidence, type HtmlScanReport } from './html.js';
 import { renderReportPdf } from './pdf.js';
 import { assessReadiness, countOutcomes, emptyCheckCounts } from './readiness.js';
@@ -84,7 +92,9 @@ export class ReportsService {
     try {
       return await renderReportPdf(html);
     } catch (error) {
-      this.logger.error(`The PDF report for scan ${scanId} failed. ${error instanceof Error ? error.message : ''}`);
+      this.logger.error(
+        `The PDF report for scan ${scanId} failed. ${error instanceof Error ? error.message : ''}`,
+      );
       throw new InternalServerErrorException('The PDF report could not be created.');
     }
   }
@@ -125,22 +135,30 @@ export class ReportsService {
     const modules = MODULE_ORDER.map((id) => this.buildModule(id, sourceScan, regression));
     const checks = countOutcomes(sourceScan.testResults.map((result) => result.outcome));
     const uncoveredRoutes = sourceScan.discoveredRoutes
-      .filter((route) => !sourceScan.testResults.some((result) => result.target.includes(route.url)))
+      .filter(
+        (route) => !sourceScan.testResults.some((result) => result.target.includes(route.url)),
+      )
       .map((route) => route.url);
     const untestedElements = sourceScan.testResults
       .filter((result) => result.checkId === 'element.untested' || result.outcome === 'untested')
       .filter((result) => result.checkId === 'element.untested')
       .map((result) => result.target);
     const untestedAreas = [
-      ...modules.filter((module) => module.status === 'not_run').map((module) => `${module.id} did not run`),
+      ...modules
+        .filter((module) => module.status === 'not_run')
+        .map((module) => `${module.id} did not run`),
       ...sourceScan.testResults
         .filter((result) => result.outcome === 'untested' || result.outcome === 'skipped')
         .map((result) => `${result.checkId} ${result.target}`),
     ];
     const coverageLimited = sourceScan.discoveredRoutes.length >= limits.maxPages;
-    const findingsMissingEvidence = reportFindings.filter((finding) => finding.evidence.length === 0).length;
+    const findingsMissingEvidence = reportFindings.filter(
+      (finding) => finding.evidence.length === 0,
+    ).length;
     const modulesNotRun =
-      scan.status === 'completed' ? [] : modules.filter((module) => module.status === 'not_run').map((module) => module.id);
+      scan.status === 'completed'
+        ? []
+        : modules.filter((module) => module.status === 'not_run').map((module) => module.id);
     const readiness = assessReadiness({
       scanStatus: scan.status,
       failureReason: scan.failureReason,
@@ -158,10 +176,18 @@ export class ReportsService {
       coverageLimited,
     });
 
-    const introduced = regression?.introduced.length ?? reportFindings.filter((finding) => finding.comparison === 'introduced').length;
-    const persistent = regression?.persistent.length ?? reportFindings.filter((finding) => finding.comparison === 'persistent').length;
-    const resolved = regression?.resolved.length ?? reportFindings.filter((finding) => finding.comparison === 'resolved').length;
-    const reopened = regression?.reopened.length ?? reportFindings.filter((finding) => finding.status === 'reopened').length;
+    const introduced =
+      regression?.introduced.length ??
+      reportFindings.filter((finding) => finding.comparison === 'introduced').length;
+    const persistent =
+      regression?.persistent.length ??
+      reportFindings.filter((finding) => finding.comparison === 'persistent').length;
+    const resolved =
+      regression?.resolved.length ??
+      reportFindings.filter((finding) => finding.comparison === 'resolved').length;
+    const reopened =
+      regression?.reopened.length ??
+      reportFindings.filter((finding) => finding.status === 'reopened').length;
 
     const applicationName = scan.targetApplication.name;
     const applicationUrl = scan.targetApplication.baseUrl;
@@ -205,7 +231,10 @@ export class ReportsService {
       modules,
       findings: reportFindings,
       findingsBySeverity: this.groupFindings(reportFindings, (finding) => finding.severity),
-      findingsByClassification: this.groupFindings(reportFindings, (finding) => finding.classification),
+      findingsByClassification: this.groupFindings(
+        reportFindings,
+        (finding) => finding.classification,
+      ),
       coverage: {
         routes: sourceScan.discoveredRoutes.length,
         elements: sourceScan.discoveredElements.length,
@@ -227,7 +256,11 @@ export class ReportsService {
     status: string;
     currentStage: string | null;
   }): Promise<RegressionSummary | null> {
-    if (scan.status !== 'completed' && scan.currentStage !== 'regression' && scan.currentStage !== 'intelligence') {
+    if (
+      scan.status !== 'completed' &&
+      scan.currentStage !== 'regression' &&
+      scan.currentStage !== 'intelligence'
+    ) {
       return null;
     }
     try {
@@ -249,7 +282,8 @@ export class ReportsService {
     if (id === 'discovery') {
       return {
         id,
-        status: scan.discoveredRoutes.length > 0 || scan.status === 'completed' ? 'completed' : 'not_run',
+        status:
+          scan.discoveredRoutes.length > 0 || scan.status === 'completed' ? 'completed' : 'not_run',
         checks: emptyCheckCounts(),
         untested: [],
       };
@@ -265,14 +299,24 @@ export class ReportsService {
 
     const results = scan.testResults.filter((result) => this.moduleForCheck(result.checkId) === id);
     const status =
-      results.length > 0 ? (scan.status === 'completed' ? 'completed' : 'partial') : scan.status === 'completed' ? 'completed' : 'not_run';
+      results.length > 0
+        ? scan.status === 'completed'
+          ? 'completed'
+          : 'partial'
+        : scan.status === 'completed'
+          ? 'completed'
+          : 'not_run';
     return {
       id,
       status,
       checks: countOutcomes(results.map((result) => result.outcome)),
       untested: results
         .filter((result) => result.outcome === 'untested' || result.outcome === 'skipped')
-        .map((result) => ({ checkId: result.checkId, target: result.target, outcome: result.outcome })),
+        .map((result) => ({
+          checkId: result.checkId,
+          target: result.target,
+          outcome: result.outcome,
+        })),
     };
   }
 
@@ -372,7 +416,9 @@ export class ReportsService {
 
   private readLimits(configSnapshot: string): { maxPages: number; maxDepth: number } {
     try {
-      return resolveDiscoveryLimits(JSON.parse(configSnapshot) as { maxPages?: number; maxDepth?: number });
+      return resolveDiscoveryLimits(
+        JSON.parse(configSnapshot) as { maxPages?: number; maxDepth?: number },
+      );
     } catch {
       return resolveDiscoveryLimits();
     }

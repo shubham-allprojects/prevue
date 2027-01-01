@@ -13,7 +13,11 @@ export function httpUrlFromTarget(target: string): string | null {
   return match?.[0] ?? null;
 }
 
-export function evidenceMatchesFinding(relativePath: string, checkId: string, target: string): boolean {
+export function evidenceMatchesFinding(
+  relativePath: string,
+  checkId: string,
+  target: string,
+): boolean {
   const file = evidenceFileName(relativePath);
   const checkToken = sanitizeToken(checkId);
   const targetToken = sanitizeToken(target);
@@ -32,7 +36,12 @@ export function evidenceMatchesFinding(relativePath: string, checkId: string, ta
     );
   }
 
-  if (file.includes(checkToken) && (targetToken.length === 0 || file.includes(targetToken.slice(0, 60)) || file.includes(targetToken.slice(0, 40)))) {
+  if (
+    file.includes(checkToken) &&
+    (targetToken.length === 0 ||
+      file.includes(targetToken.slice(0, 60)) ||
+      file.includes(targetToken.slice(0, 40)))
+  ) {
     return true;
   }
   if (file.includes(fingerprintToken.slice(0, 80))) {
@@ -43,7 +52,11 @@ export function evidenceMatchesFinding(relativePath: string, checkId: string, ta
     return false;
   }
 
-  if (checkId === 'console.error' && file.startsWith('console-') && file.includes(routeToken.slice(0, 60))) {
+  if (
+    checkId === 'console.error' &&
+    file.startsWith('console-') &&
+    file.includes(routeToken.slice(0, 60))
+  ) {
     return true;
   }
   if (
@@ -60,13 +73,19 @@ export function evidenceMatchesFinding(relativePath: string, checkId: string, ta
   ) {
     return true;
   }
-  if (checkId.startsWith('flow.') && file.startsWith('correlation-') && file.includes(fingerprintToken.slice(0, 80))) {
+  if (
+    checkId.startsWith('flow.') &&
+    file.startsWith('correlation-') &&
+    file.includes(fingerprintToken.slice(0, 80))
+  ) {
     return true;
   }
   if (
     checkId.startsWith('flow.') &&
     routeToken.length > 0 &&
-    (file.startsWith('page-') || file.startsWith('snapshot-page-') || file.startsWith('console-')) &&
+    (file.startsWith('page-') ||
+      file.startsWith('snapshot-page-') ||
+      file.startsWith('console-')) &&
     file.includes(routeToken.slice(0, 60))
   ) {
     return true;

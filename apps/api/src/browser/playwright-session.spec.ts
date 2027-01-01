@@ -59,7 +59,9 @@ describe('PlaywrightSession proxy lifecycle', () => {
         }
       }, otherOrigin);
       expect(blocked).not.toContain('other-port');
-      await expect(page.goto(otherOrigin, { waitUntil: 'domcontentloaded', timeout: 15000 })).rejects.toThrow();
+      await expect(
+        page.goto(otherOrigin, { waitUntil: 'domcontentloaded', timeout: 15000 }),
+      ).rejects.toThrow();
     } finally {
       await session.close();
       await new Promise<void>((resolve, reject) => {

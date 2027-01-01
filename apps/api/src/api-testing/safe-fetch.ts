@@ -14,7 +14,10 @@ export type SafeFetchResult = {
   truncated: boolean;
 };
 
-export async function assertAllowedApiUrl(url: string, allowedOrigins: Set<string>): Promise<string> {
+export async function assertAllowedApiUrl(
+  url: string,
+  allowedOrigins: Set<string>,
+): Promise<string> {
   const normalized = await normalizeAndValidateTargetUrl(url);
   const origin = new URL(normalized).origin;
   if (!allowedOrigins.has(origin)) {

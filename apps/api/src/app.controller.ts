@@ -21,7 +21,7 @@ export class AppController {
   }
 
   @Get('metrics')
-  getMetrics(): MetricsSnapshot {
+  getMetrics(): Promise<MetricsSnapshot> {
     return this.metricsService.snapshot();
   }
 

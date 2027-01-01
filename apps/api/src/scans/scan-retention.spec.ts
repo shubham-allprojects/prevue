@@ -63,12 +63,9 @@ describe('scan retention policy', () => {
   });
 
   it('does not recycle anything when history is within the limit', () => {
-    expect(
-      selectScansToRecycle(
-        [scan('a', 'completed', '2026-01-01T00:00:00.000Z')],
-        30,
-      ),
-    ).toEqual([]);
+    expect(selectScansToRecycle([scan('a', 'completed', '2026-01-01T00:00:00.000Z')], 30)).toEqual(
+      [],
+    );
   });
 
   it('keeps recycle-bin records for the configured number of days', () => {

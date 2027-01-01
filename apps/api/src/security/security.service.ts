@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -53,7 +53,10 @@ export class SecurityTestingService {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
 
-    const allowedOrigins = this.authorizedOrigins(scan.targetApplication.baseUrl, scan.targetApplication.apiBaseUrl);
+    const allowedOrigins = this.authorizedOrigins(
+      scan.targetApplication.baseUrl,
+      scan.targetApplication.apiBaseUrl,
+    );
     const routes =
       scan.discoveredRoutes.length > 0
         ? scan.discoveredRoutes.map((route) => route.url)
@@ -78,7 +81,12 @@ export class SecurityTestingService {
       }
     }
 
-    await this.auditManifests(scanId, scan.targetApplication.baseUrl, allowedOrigins, limits.navigationTimeoutMs);
+    await this.auditManifests(
+      scanId,
+      scan.targetApplication.baseUrl,
+      allowedOrigins,
+      limits.navigationTimeoutMs,
+    );
     completed += 1;
     await this.auditStoredLogs(scanId, routes[0] ?? scan.targetApplication.baseUrl);
     await this.auditStoredNetwork(scanId, routes);
@@ -88,7 +96,11 @@ export class SecurityTestingService {
     }
   }
 
-  private async inspectAuthorizedTls(scanId: string, allowedOrigins: Set<string>, timeoutMs: number): Promise<void> {
+  private async inspectAuthorizedTls(
+    scanId: string,
+    allowedOrigins: Set<string>,
+    timeoutMs: number,
+  ): Promise<void> {
     for (const origin of allowedOrigins) {
       const parsed = new URL(origin);
       if (parsed.protocol !== 'https:') {
@@ -132,7 +144,12 @@ export class SecurityTestingService {
       const response = await securityGet(routeUrl, allowedOrigins, timeoutMs);
       const headerResults = evaluateHeaders(response.url, response.headers);
       const cookieResults = evaluateCookies(response.url, response.setCookie);
-      const redirectResults = evaluateRedirect(response.url, response.status, response.location, allowedOrigins);
+      const redirectResults = evaluateRedirect(
+        response.url,
+        response.status,
+        response.location,
+        allowedOrigins,
+      );
       await this.persistResults(scanId, [...headerResults, ...cookieResults, ...redirectResults]);
 
       const redactedBody = redactSecrets(response.body);
@@ -219,7 +236,9 @@ export class SecurityTestingService {
         url: response.url,
         status: response.status,
         headers: this.redactedHeaders(response.headers),
-        cookies: response.setCookie.map((item) => redactSecrets(item.replace(/=([^;]+)/, '=[REDACTED:cookie]'))),
+        cookies: response.setCookie.map((item) =>
+          redactSecrets(item.replace(/=([^;]+)/, '=[REDACTED:cookie]')),
+        ),
         body: redactedBody.slice(0, 4000),
       });
     } catch (error) {
@@ -247,7 +266,10 @@ export class SecurityTestingService {
       const url = new URL(path, baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`).toString();
       try {
         const response = await securityGet(url, allowedOrigins, timeoutMs);
-        await this.persistResults(scanId, evaluatePackageManifest(response.url, response.status, redactSecrets(response.body)));
+        await this.persistResults(
+          scanId,
+          evaluatePackageManifest(response.url, response.status, redactSecrets(response.body)),
+        );
         if (response.status >= 200 && response.status < 300) {
           await this.persistEvidence(scanId, `sec-manifest-${path}`, {
             url: response.url,
@@ -331,7 +353,11 @@ export class SecurityTestingService {
   private async persistResults(scanId: string, results: SecurityCheckResult[]): Promise<void> {
     for (const result of results) {
       await this.recordResult(scanId, result.checkId, result.target, result.outcome);
-      if (result.outcome === 'fail' || result.outcome === 'potential_issue' || result.outcome === 'error') {
+      if (
+        result.outcome === 'fail' ||
+        result.outcome === 'potential_issue' ||
+        result.outcome === 'error'
+      ) {
         await this.persistEvidence(scanId, `sec-${result.checkId}-${result.target}`, {
           checkId: result.checkId,
           target: result.target,
@@ -371,29 +397,13 @@ export class SecurityTestingService {
   }
 
   private async persistEvidence(scanId: string, name: string, payload: unknown): Promise<void> {
-    const stored = storeEvidenceFile(
+    await persistEvidenceFile(this.prisma, {
       scanId,
-      `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
-      Buffer.from(JSON.stringify(payload), 'utf8'),
-      'application/json',
-    );
-    try {
-      await this.prisma.evidence.create({
-        data: {
-          scanId,
-          type: 'snapshot',
-          relativePath: stored.relativePath,
-          sha256: stored.sha256,
-          byteSize: stored.byteSize,
-          contentType: stored.contentType,
-          redacted: true,
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+      type: 'snapshot',
+      fileName: `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
+      contents: Buffer.from(JSON.stringify(payload), 'utf8'),
+      contentType: 'application/json',
+    });
   }
 
   private async recordResult(

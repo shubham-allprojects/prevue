@@ -95,6 +95,7 @@ model Scan {
   deletedAt            DateTime?
   purgeAfter           DateTime?
   restoredAt           DateTime?
+  historyAt            DateTime          @default(now())
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
   targetApplication    TargetApplication @relation(fields: [targetApplicationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
@@ -118,6 +119,7 @@ model Scan {
   @@index([createdAt])
   @@index([purgeAfter])
   @@index([deletedAt, createdAt])
+  @@index([deletedAt, historyAt, createdAt, id])
   @@index([restoredAt])
 }
 
@@ -137,16 +139,16 @@ model DiscoveredRoute {
 }
 
 model DiscoveredElement {
-  id            String           @id @default(cuid())
+  id            String          @id @default(cuid())
   scanId        String
-  routeId       String?
+  routeId       String
   role          String?
   name          String?
   selectorHint  String?
-  isInteractive Boolean          @default(true)
-  createdAt     DateTime         @default(now())
-  scan          Scan             @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  route         DiscoveredRoute? @relation(fields: [routeId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  isInteractive Boolean         @default(true)
+  createdAt     DateTime        @default(now())
+  scan          Scan            @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  route         DiscoveredRoute @relation(fields: [routeId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 
   @@unique([scanId, routeId, role, selectorHint])
   @@index([scanId])
@@ -198,9 +200,11 @@ model AiScanUsage {
   model              String
   inputTokens        Int      @default(0)
   outputTokens       Int      @default(0)
-  estimatedCostUsd   Float    @default(0)
+  // Stored as integer USD micros (1 USD = 1_000_000) to avoid float rounding.
+  estimatedCostUsd   Int      @default(0)
   callCount          Int      @default(0)
-  budgetUsd          Float
+  // Stored as integer USD micros (1 USD = 1_000_000) to avoid float rounding.
+  budgetUsd          Int
   pagesExplored      Int      @default(0)
   testsExecuted      Int      @default(0)
   findingsDiscovered Int      @default(0)

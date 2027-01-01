@@ -6,14 +6,13 @@ import { join } from 'node:path';
 import { evaluateTls } from './checks.js';
 import { inspectTls } from './tls-inspect.js';
 
-const OPENSSL_CANDIDATES = [
-  'C:\\Program Files\\Git\\usr\\bin\\openssl.exe',
-  'openssl',
-];
+const OPENSSL_CANDIDATES = ['C:\\Program Files\\Git\\usr\\bin\\openssl.exe', 'openssl'];
 
 describe('tls inspection', () => {
   it('inspects a local HTTPS fixture and reports an untrusted certificate', async () => {
-    const openssl = OPENSSL_CANDIDATES.find((candidate) => candidate === 'openssl' || exists(candidate));
+    const openssl = OPENSSL_CANDIDATES.find(
+      (candidate) => candidate === 'openssl' || exists(candidate),
+    );
     if (openssl === undefined) {
       throw new Error('OpenSSL is required to create the local HTTPS fixture.');
     }
@@ -60,7 +59,9 @@ describe('tls inspection', () => {
       const inspection = await inspectTls('127.0.0.1', address.port, 5000);
       expect(inspection.protocol?.startsWith('TLS')).toBe(true);
       const results = evaluateTls(`https://127.0.0.1:${address.port}/`, inspection, '127.0.0.1');
-      expect(results.find((result) => result.checkId === 'sec.tls.untrusted')?.outcome).toBe('fail');
+      expect(results.find((result) => result.checkId === 'sec.tls.untrusted')?.outcome).toBe(
+        'fail',
+      );
       expect(results.find((result) => result.checkId === 'sec.tls.protocol')?.outcome).toBe('pass');
     } finally {
       await new Promise<void>((resolve, reject) => {

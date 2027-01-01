@@ -1,4 +1,5 @@
 import {
+  findingFtsMatch,
   findingSearchNeedles,
   findingSearchWhere,
   normalizeFindingSearch,
@@ -22,12 +23,23 @@ describe('findings list query helpers', () => {
       ],
     });
     expect(findingSearchWhere([], ['element-1'])).toBeUndefined();
+    expect(findingSearchWhere(['missing'], [], ['finding-1'])).toEqual({
+      OR: [{ id: { in: ['finding-1'] } }],
+    });
+    expect(findingSearchWhere(['ab', 'missing'], [], ['finding-1'])).toEqual({
+      OR: [
+        { id: { in: ['finding-1'] } },
+        { title: { contains: 'ab' } },
+        { fingerprint: { contains: 'ab' } },
+      ],
+    });
+    expect(findingFtsMatch(['missing', 'html-has-lang'])).toBe('"missing" OR "html-has-lang"');
+    expect(findingFtsMatch(['ab'])).toBeNull();
   });
 
   it('returns known filter values in a stable order', () => {
-    expect(sortKnownValues(['low', 'critical', 'low'], ['critical', 'high', 'medium', 'low'])).toEqual([
-      'critical',
-      'low',
-    ]);
+    expect(
+      sortKnownValues(['low', 'critical', 'low'], ['critical', 'high', 'medium', 'low']),
+    ).toEqual(['critical', 'low']);
   });
 });

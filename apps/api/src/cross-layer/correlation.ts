@@ -1,4 +1,5 @@
-export type TestOutcomeDraft = 'pass' | 'fail' | 'error' | 'skipped' | 'potential_issue' | 'untested';
+export type TestOutcomeDraft =
+  'pass' | 'fail' | 'error' | 'skipped' | 'potential_issue' | 'untested';
 export type FindingClassification = 'confirmed_defect' | 'potential_issue';
 
 export type NetworkObservation = {
@@ -85,7 +86,8 @@ export type CorrelationOutput = {
   findings: CorrelationFinding[];
 };
 
-const SUCCESS_PATTERN = /\b(successfully|success|saved|submitted|created|updated|recorded|complete)\b/i;
+const SUCCESS_PATTERN =
+  /\b(successfully|success|saved|submitted|created|updated|recorded|complete)\b/i;
 const ERROR_PATTERN = /\b(error|failed|failure|unable to|could not|invalid)\b/i;
 const PERSIST_NAME_PATTERN = /\b(save|submit|create|update|add|store|persist|upload)\b/i;
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -129,7 +131,8 @@ export function isApiLikeRequest(request: NetworkObservation): boolean {
 export function correlate(input: CorrelationInput): CorrelationOutput {
   const checks = new Map<string, CorrelationCheck>();
   const findings = new Map<string, CorrelationFinding>();
-  const interactions = input.interactions.length > 0 ? input.interactions : fallbackInteractions(input.network);
+  const interactions =
+    input.interactions.length > 0 ? input.interactions : fallbackInteractions(input.network);
 
   if (interactions.length === 0) {
     return {
@@ -222,7 +225,10 @@ function correlateInteraction(
     }
   }
 
-  const failures = requests.filter((request) => requestFailed(request, input)).map(describeRequest).join('; ');
+  const failures = requests
+    .filter((request) => requestFailed(request, input))
+    .map(describeRequest)
+    .join('; ');
   if (anyApiFailed) {
     recordCheck(checks, 'flow.ui_action_api_failed', target, 'fail');
     const finding = buildFinding({
@@ -345,7 +351,12 @@ function correlateInteraction(
 
   if (!persistAction || (persistObserved && persistFailed === false)) {
     if (checks.get(checkKey('flow.incomplete_interaction', target)) === undefined) {
-      recordCheck(checks, 'flow.incomplete_interaction', target, persistAction ? 'pass' : 'untested');
+      recordCheck(
+        checks,
+        'flow.incomplete_interaction',
+        target,
+        persistAction ? 'pass' : 'untested',
+      );
     }
   }
 }
@@ -372,10 +383,14 @@ function resolveRequests(
 ): NetworkObservation[] {
   // Requests from loading the page say nothing about a button that sent none.
   if (interaction.kind === 'interaction' || interaction.requests.length > 0) {
-    return interaction.requests.filter((request) => isApiLikeRequest(request) && !isTelemetry(request));
+    return interaction.requests.filter(
+      (request) => isApiLikeRequest(request) && !isTelemetry(request),
+    );
   }
   return network.filter(
-    (request) => isApiLikeRequest(request) && (request.pageUrl === interaction.routeUrl || request.pageUrl == null),
+    (request) =>
+      isApiLikeRequest(request) &&
+      (request.pageUrl === interaction.routeUrl || request.pageUrl == null),
   );
 }
 
@@ -384,7 +399,9 @@ function isTelemetry(request: NetworkObservation): boolean {
   return (
     request.resourceType === 'ping' ||
     (url !== null && TELEMETRY_HOST_PATTERN.test(url.hostname)) ||
-    (url !== null && MUTATING_METHODS.has(request.method.toUpperCase()) && TELEMETRY_PATH_PATTERN.test(url.pathname))
+    (url !== null &&
+      MUTATING_METHODS.has(request.method.toUpperCase()) &&
+      TELEMETRY_PATH_PATTERN.test(url.pathname))
   );
 }
 
@@ -451,7 +468,11 @@ function displayedValues(body: string | null | undefined): string[] {
   const values: string[] = [];
   const visit = (value: unknown, key: string): void => {
     if (typeof value === 'string') {
-      if (DISPLAYED_KEYS.has(key.toLowerCase()) && value.trim().length >= 3 && !value.includes('[REDACTED')) {
+      if (
+        DISPLAYED_KEYS.has(key.toLowerCase()) &&
+        value.trim().length >= 3 &&
+        !value.includes('[REDACTED')
+      ) {
         values.push(value.trim());
       }
     } else if (value !== null && typeof value === 'object') {
@@ -485,7 +506,11 @@ function uniqueApiRequests(requests: NetworkObservation[]): NetworkObservation[]
   for (const request of requests) {
     const key = `${request.method.toUpperCase()} ${request.url}`;
     const current = unique.get(key);
-    if (current === undefined || (current.status === null && request.status !== null) || request.failed === true) {
+    if (
+      current === undefined ||
+      (current.status === null && request.status !== null) ||
+      request.failed === true
+    ) {
       unique.set(key, request);
     }
   }
@@ -521,11 +546,16 @@ function interactionTarget(interaction: InteractionObservation): string {
   return interaction.routeUrl;
 }
 
-function reproducibleSteps(interaction: InteractionObservation, requests: NetworkObservation[]): string[] {
+function reproducibleSteps(
+  interaction: InteractionObservation,
+  requests: NetworkObservation[],
+): string[] {
   const steps = [`Open ${interaction.routeUrl}`];
   if (interaction.kind === 'interaction') {
     const verb = interaction.action === 'submit' ? 'Submit' : 'Click';
-    steps.push(`${verb} ${interaction.elementName ? `"${interaction.elementName}"` : `the unnamed ${interaction.role ?? 'control'}`}`);
+    steps.push(
+      `${verb} ${interaction.elementName ? `"${interaction.elementName}"` : `the unnamed ${interaction.role ?? 'control'}`}`,
+    );
   }
   for (const request of requests) {
     steps.push(
@@ -560,7 +590,11 @@ function buildFinding(args: {
     severity: args.severity,
     title: args.title,
     steps: args.steps,
-    relatedEvidencePaths: relatedEvidencePaths(args.interaction, args.requests, args.input.evidence),
+    relatedEvidencePaths: relatedEvidencePaths(
+      args.interaction,
+      args.requests,
+      args.input.evidence,
+    ),
     payload: {
       checkId: args.checkId,
       target: args.target,

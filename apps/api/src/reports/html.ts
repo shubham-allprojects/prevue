@@ -51,7 +51,10 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
     .join('');
   const otherEvidence = finding.evidence
     .filter((item) => !item.previewDataUri)
-    .map((item) => `<li>${escapeHtml(evidenceLabel(item.type))}${item.available === false ? ' (unavailable)' : ''}</li>`)
+    .map(
+      (item) =>
+        `<li>${escapeHtml(evidenceLabel(item.type))}${item.available === false ? ' (unavailable)' : ''}</li>`,
+    )
     .join('');
 
   return `<article>
@@ -75,9 +78,15 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
 }
 
 function displayText(value: string, affectedUrl?: string | null): string {
-  let text = value.replace(/Screenshot stored at \S+/gi, '').replace(/\S+\.png\b/gi, '').trim();
+  let text = value
+    .replace(/Screenshot stored at \S+/gi, '')
+    .replace(/\S+\.png\b/gi, '')
+    .trim();
   INTERNAL_ID.lastIndex = 0;
-  text = text.replace(INTERNAL_ID, affectedUrl && affectedUrl.length > 0 ? affectedUrl : 'this page');
+  text = text.replace(
+    INTERNAL_ID,
+    affectedUrl && affectedUrl.length > 0 ? affectedUrl : 'this page',
+  );
   CHECK_ID.lastIndex = 0;
   text = text.replace(CHECK_ID, (checkId) =>
     checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,

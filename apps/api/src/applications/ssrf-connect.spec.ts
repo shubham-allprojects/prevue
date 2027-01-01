@@ -13,9 +13,9 @@ describe('createSafeLookup', () => {
   it('allows public addresses for resolvable public hosts', async () => {
     const records = await lookupAll('example.com', false);
     expect(records.length).toBeGreaterThan(0);
-    expect(records.every((record) => record.address !== '127.0.0.1' && record.address !== '::1')).toBe(
-      true,
-    );
+    expect(
+      records.every((record) => record.address !== '127.0.0.1' && record.address !== '::1'),
+    ).toBe(true);
   });
 });
 

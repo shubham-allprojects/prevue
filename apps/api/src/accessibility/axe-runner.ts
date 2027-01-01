@@ -30,60 +30,63 @@ export type AxeAuditResult = {
 
 export async function runAxeAudit(page: Page): Promise<AxeAuditResult> {
   await page.addScriptTag({ content: AXE_SOURCE });
-  return page.evaluate(async (tags) => {
-    const axe = (
-      window as unknown as {
-        axe: {
-          run: (
-            context: Document,
-            options: { runOnly: { type: string; values: string[] } },
-          ) => Promise<{
-            violations: Array<{
-              id: string;
-              impact?: string | null;
-              tags: string[];
-              help: string;
-              helpUrl: string;
-              description: string;
-              nodes: Array<{ html: string; target: string[]; failureSummary?: string }>;
+  return page.evaluate(
+    async (tags) => {
+      const axe = (
+        window as unknown as {
+          axe: {
+            run: (
+              context: Document,
+              options: { runOnly: { type: string; values: string[] } },
+            ) => Promise<{
+              violations: Array<{
+                id: string;
+                impact?: string | null;
+                tags: string[];
+                help: string;
+                helpUrl: string;
+                description: string;
+                nodes: Array<{ html: string; target: string[]; failureSummary?: string }>;
+              }>;
+              incomplete: Array<{
+                id: string;
+                impact?: string | null;
+                tags: string[];
+                help: string;
+                helpUrl: string;
+                description: string;
+                nodes: Array<{ html: string; target: string[]; failureSummary?: string }>;
+              }>;
             }>;
-            incomplete: Array<{
-              id: string;
-              impact?: string | null;
-              tags: string[];
-              help: string;
-              helpUrl: string;
-              description: string;
-              nodes: Array<{ html: string; target: string[]; failureSummary?: string }>;
-            }>;
-          }>;
-        };
-      }
-    ).axe;
+          };
+        }
+      ).axe;
 
-    const results = await axe.run(document, {
-      runOnly: { type: 'tag', values: tags },
-    });
+      const results = await axe.run(document, {
+        runOnly: { type: 'tag', values: tags },
+      });
 
-    const mapRule = (rule: (typeof results.violations)[number]) => ({
-      id: rule.id,
-      impact: rule.impact ?? null,
-      tags: rule.tags,
-      help: rule.help,
-      helpUrl: rule.helpUrl,
-      description: rule.description,
-      nodes: rule.nodes.map((node) => ({
-        html: node.html,
-        target: node.target,
-        failureSummary: node.failureSummary ?? null,
-      })),
-    });
+      const mapRule = (rule: (typeof results.violations)[number]) => ({
+        id: rule.id,
+        impact: rule.impact ?? null,
+        tags: rule.tags,
+        help: rule.help,
+        helpUrl: rule.helpUrl,
+        description: rule.description,
+        nodes: rule.nodes.map((node) => ({
+          html: node.html,
+          target: node.target,
+          failureSummary: node.failureSummary ?? null,
+        })),
+      });
 
-    return {
-      violations: results.violations.map(mapRule),
-      incomplete: results.incomplete.map(mapRule),
-    };
-  }, [...WCAG_TAGS]);
+      return {
+        violations: results.violations.map(mapRule),
+        incomplete: results.incomplete.map(mapRule),
+      };
+    },
+    [...WCAG_TAGS],
+  );
 }
 
 export function severityFromImpact(

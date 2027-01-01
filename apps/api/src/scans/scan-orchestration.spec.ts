@@ -174,12 +174,18 @@ describe('transient retry classification', () => {
   it('retries network and timeout failures but not quota or auth failures', () => {
     expect(classifyRetryableFailure({ message: 'network timeout' }).retryable).toBe(true);
     expect(classifyRetryableFailure({ status: 503, message: 'unavailable' }).retryable).toBe(true);
-    expect(classifyRetryableFailure({ status: 429, code: 'insufficient_quota' }).retryable).toBe(false);
-    expect(classifyRetryableFailure({ status: 401, message: 'invalid_api_key' }).retryable).toBe(false);
-    expect(classifyRetryableFailure({ message: 'page.goto: net::ERR_CONNECTION_REFUSED' }).retryable).toBe(
+    expect(classifyRetryableFailure({ status: 429, code: 'insufficient_quota' }).retryable).toBe(
+      false,
+    );
+    expect(classifyRetryableFailure({ status: 401, message: 'invalid_api_key' }).retryable).toBe(
+      false,
+    );
+    expect(
+      classifyRetryableFailure({ message: 'page.goto: net::ERR_CONNECTION_REFUSED' }).retryable,
+    ).toBe(true);
+    expect(classifyRetryableFailure({ message: 'page.goto: net::ERR_FAILED' }).retryable).toBe(
       true,
     );
-    expect(classifyRetryableFailure({ message: 'page.goto: net::ERR_FAILED' }).retryable).toBe(true);
     expect(classifyRetryableFailure({ message: 'billing_hard_limit' }).retryable).toBe(false);
   });
 
@@ -210,7 +216,10 @@ describe('transient retry classification', () => {
     await expect(
       withBoundedRetry(async () => {
         quotaAttempts += 1;
-        throw Object.assign(new Error('insufficient_quota'), { status: 429, code: 'insufficient_quota' });
+        throw Object.assign(new Error('insufficient_quota'), {
+          status: 429,
+          code: 'insufficient_quota',
+        });
       }),
     ).rejects.toThrow('insufficient_quota');
     expect(quotaAttempts).toBe(1);

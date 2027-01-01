@@ -25,7 +25,12 @@ const WINDOWS = process.platform === 'win32';
 const POWERSHELL = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
 const CONSOLE_SCRIPT = resolve(import.meta.dirname, 'setup/windows-console.ps1');
 
-type Api = { child: ChildProcess; port: number; output: () => string; exited: Promise<number | null> };
+type Api = {
+  child: ChildProcess;
+  port: number;
+  output: () => string;
+  exited: Promise<number | null>;
+};
 type ScanBody = { id: string; status: string; failureReason: string | null };
 
 describe('API process ownership and shutdown (e2e)', () => {
@@ -61,7 +66,10 @@ describe('API process ownership and shutdown (e2e)', () => {
     const first = startApi(storage.env, portA);
     const second = startApi(storage.env, portB);
 
-    const loser = await Promise.race([first.exited.then(() => first), second.exited.then(() => second)]);
+    const loser = await Promise.race([
+      first.exited.then(() => first),
+      second.exited.then(() => second),
+    ]);
     const winner = loser === first ? second : first;
     expect(await loser.exited).toBe(1);
     expect(loser.output()).toContain('already using this data folder');
@@ -120,54 +128,62 @@ describe('API process ownership and shutdown (e2e)', () => {
     await expect(storage.prisma.scan.count()).resolves.toBe(0);
   });
 
-  it.each(['running', 'paused', 'performance'] as const)('exits on Ctrl+C and resumes the scan (%s)', async (phase) => {
-    const status = phase === 'paused' ? 'paused' : 'running';
-    const storage = createStorage(`graceful-${phase}`);
-    const first = startApi(storage.env, await freePort());
-    await waitForHealth(first);
-    const scanId = await startScan(first);
-    if (phase === 'paused') {
-      await post(first, `/scans/${scanId}/pause`);
-    }
-    if (phase === 'performance') {
-      await waitFor('a page to be measured', () =>
-        storage.prisma.scan.findFirst({ where: { id: scanId, currentStage: 'performance' } }),
+  it.each(['running', 'paused', 'performance'] as const)(
+    'exits on Ctrl+C and resumes the scan (%s)',
+    async (phase) => {
+      const status = phase === 'paused' ? 'paused' : 'running';
+      const storage = createStorage(`graceful-${phase}`);
+      const first = startApi(storage.env, await freePort());
+      await waitForHealth(first);
+      const scanId = await startScan(first);
+      if (phase === 'paused') {
+        await post(first, `/scans/${scanId}/pause`);
+      }
+      if (phase === 'performance') {
+        await waitFor('a page to be measured', () =>
+          storage.prisma.scan.findFirst({ where: { id: scanId, currentStage: 'performance' } }),
+        );
+        await new Promise((done) => setTimeout(done, 3000));
+      }
+
+      await expectCleanExit(first);
+
+      const stored = await storage.prisma.scan.findUniqueOrThrow({ where: { id: scanId } });
+      expect(stored.status).toBe(status);
+      expect(stored.finishedAt).toBeNull();
+      expect(stored.failureReason).toContain('API process stopped');
+      const pages = completedPages(stored.configSnapshot);
+      expect(pages.length).toBeGreaterThan(0);
+
+      const second = startApi(storage.env, await freePort());
+      await waitForHealth(second);
+      const finished = await waitForTerminal(storage.prisma, scanId);
+      expect(finished.status).toBe('completed');
+      expect(finished.failureReason).toBeNull();
+      expect(completedPages(finished.configSnapshot)).toEqual(expect.arrayContaining(pages));
+      await expectNoDuplicates(storage.prisma, scanId);
+
+      // The interruption must not show up as a problem of the scanned site.
+      const uninterrupted = await post<ScanBody>(second, '/scans', {
+        applicationId: finished.targetApplicationId,
+        maxPages: 2,
+      });
+      expect((await waitForTerminal(storage.prisma, uninterrupted.id)).status).toBe('completed');
+      expect(await findingKeys(storage.prisma, scanId)).toEqual(
+        await findingKeys(storage.prisma, uninterrupted.id),
       );
-      await new Promise((done) => setTimeout(done, 3000));
-    }
-
-    await expectCleanExit(first);
-
-    const stored = await storage.prisma.scan.findUniqueOrThrow({ where: { id: scanId } });
-    expect(stored.status).toBe(status);
-    expect(stored.finishedAt).toBeNull();
-    expect(stored.failureReason).toContain('API process stopped');
-    const pages = completedPages(stored.configSnapshot);
-    expect(pages.length).toBeGreaterThan(0);
-
-    const second = startApi(storage.env, await freePort());
-    await waitForHealth(second);
-    const finished = await waitForTerminal(storage.prisma, scanId);
-    expect(finished.status).toBe('completed');
-    expect(finished.failureReason).toBeNull();
-    expect(completedPages(finished.configSnapshot)).toEqual(expect.arrayContaining(pages));
-    await expectNoDuplicates(storage.prisma, scanId);
-
-    // The interruption must not show up as a problem of the scanned site.
-    const uninterrupted = await post<ScanBody>(second, '/scans', {
-      applicationId: finished.targetApplicationId,
-      maxPages: 2,
-    });
-    expect((await waitForTerminal(storage.prisma, uninterrupted.id)).status).toBe('completed');
-    expect(await findingKeys(storage.prisma, scanId)).toEqual(await findingKeys(storage.prisma, uninterrupted.id));
-  });
+    },
+  );
 
   it('resumes an AI scan that was stopped during its Standard Scan', async () => {
     const storage = createStorage('graceful-ai');
     const env = { ...storage.env, AI_SCAN_SCRIPTED: '1' };
     const first = startApi(env, await freePort());
     await waitForHealth(first);
-    const application = await post<{ id: string }>(first, '/applications', { name: 'Lifecycle', baseUrl: origin });
+    const application = await post<{ id: string }>(first, '/applications', {
+      name: 'Lifecycle',
+      baseUrl: origin,
+    });
     const scan = await post<ScanBody>(first, '/scans', {
       applicationId: application.id,
       mode: 'ai_advanced',
@@ -199,14 +215,19 @@ describe('API process ownership and shutdown (e2e)', () => {
       DATABASE_URL: directory.databaseUrl,
     };
     execSync('pnpm exec prisma migrate deploy', { cwd: API_ROOT, env, stdio: 'pipe' });
-    const prisma = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: directory.databaseUrl }) });
+    const prisma = new PrismaClient({
+      adapter: new PrismaBetterSqlite3({ url: directory.databaseUrl }),
+    });
     clients.push(prisma);
     return { prisma, env };
   }
 
   function startApi(env: NodeJS.ProcessEnv, port: number): Api {
     const [command, args] = WINDOWS
-      ? ['powershell.exe', [...POWERSHELL, '-File', CONSOLE_SCRIPT, process.execPath, 'dist/main.js']]
+      ? [
+          'powershell.exe',
+          [...POWERSHELL, '-File', CONSOLE_SCRIPT, process.execPath, 'dist/main.js'],
+        ]
       : [process.execPath, ['dist/main.js']];
     const child = spawn(command, args, {
       cwd: API_ROOT,
@@ -227,7 +248,9 @@ describe('API process ownership and shutdown (e2e)', () => {
   }
 
   async function seedInterruptedScan(prisma: PrismaClient): Promise<string> {
-    const application = await prisma.targetApplication.create({ data: { name: 'Lifecycle', baseUrl: origin } });
+    const application = await prisma.targetApplication.create({
+      data: { name: 'Lifecycle', baseUrl: origin },
+    });
     const scan = await prisma.scan.create({
       data: {
         targetApplicationId: application.id,
@@ -242,8 +265,14 @@ describe('API process ownership and shutdown (e2e)', () => {
   }
 
   async function startScan(api: Api): Promise<string> {
-    const application = await post<{ id: string }>(api, '/applications', { name: 'Lifecycle', baseUrl: origin });
-    const scan = await post<ScanBody>(api, '/scans', { applicationId: application.id, maxPages: 2 });
+    const application = await post<{ id: string }>(api, '/applications', {
+      name: 'Lifecycle',
+      baseUrl: origin,
+    });
+    const scan = await post<ScanBody>(api, '/scans', {
+      applicationId: application.id,
+      maxPages: 2,
+    });
     const prisma = clients.at(-1) as PrismaClient;
     await waitFor('a saved page', async () => {
       const row = await prisma.scan.findUniqueOrThrow({ where: { id: scan.id } });
@@ -283,7 +312,10 @@ describe('Database failures during a scan (e2e)', () => {
 
   it('reports a failed creation and accepts the next scan', async () => {
     await breakDatabase('BEFORE INSERT ON "Scan"');
-    const refused = await request(app.getHttpServer()).post('/scans').send({ applicationId, maxPages: 1 }).expect(500);
+    const refused = await request(app.getHttpServer())
+      .post('/scans')
+      .send({ applicationId, maxPages: 1 })
+      .expect(500);
     expect(JSON.stringify(refused.body)).not.toContain('simulated');
     await expect(prisma.scan.count()).resolves.toBe(0);
 
@@ -313,20 +345,25 @@ describe('Database failures during a scan (e2e)', () => {
     expect(failed.progressPercent).toBeLessThan(100);
     expect(failed.failureReason).not.toContain('simulated');
     const findings = await prisma.finding.findMany({ where: { scanId }, orderBy: { id: 'asc' } });
-    const stages = (JSON.parse(failed.configSnapshot) as { completedStages: string[] }).completedStages;
+    const stages = (JSON.parse(failed.configSnapshot) as { completedStages: string[] })
+      .completedStages;
     expect(stages).toContain('regression');
 
     await repairDatabase();
     await request(app.getHttpServer()).post(`/scans/${scanId}/retry`).expect(201);
     expect((await waitForTerminal(prisma, scanId)).status).toBe('completed');
-    await expect(prisma.finding.findMany({ where: { scanId }, orderBy: { id: 'asc' } })).resolves.toEqual(findings);
+    await expect(
+      prisma.finding.findMany({ where: { scanId }, orderBy: { id: 'asc' } }),
+    ).resolves.toEqual(findings);
   });
 
   it('saves the failure later when no outcome can be stored at first', async () => {
     await breakDatabase(`BEFORE UPDATE ON "Scan" WHEN NEW."status" IN ('completed', 'failed')`);
     const scanId = await createScan();
     await waitFor('the scan to stop', async () =>
-      (app.get(ScansService) as unknown as { unsaved: Map<string, unknown> }).unsaved.has(scanId) ? true : null,
+      (app.get(ScansService) as unknown as { unsaved: Map<string, unknown> }).unsaved.has(scanId)
+        ? true
+        : null,
     );
     expect((await prisma.scan.findUniqueOrThrow({ where: { id: scanId } })).status).toBe('running');
     await request(app.getHttpServer()).get('/scans').expect(200);
@@ -341,10 +378,14 @@ describe('Database failures during a scan (e2e)', () => {
   // Runs last: a worker that ignores shutdown keeps this data folder locked until the process exits.
   it('stops waiting for a stuck worker, keeps its checkpoint and does not hand over the data folder', async () => {
     vi.stubEnv('SCAN_SHUTDOWN_TIMEOUT_MS', '500');
-    vi.spyOn(app.get(DiscoveryService), 'execute').mockImplementation(() => new Promise(() => undefined));
+    vi.spyOn(app.get(DiscoveryService), 'execute').mockImplementation(
+      () => new Promise(() => undefined),
+    );
     const scanId = await createScan();
     const before = await waitFor('the scan to run', () =>
-      prisma.scan.findFirst({ where: { id: scanId, status: 'running', currentStage: 'discovery' } }),
+      prisma.scan.findFirst({
+        where: { id: scanId, status: 'running', currentStage: 'discovery' },
+      }),
     );
 
     const startedAt = Date.now();
@@ -360,7 +401,10 @@ describe('Database failures during a scan (e2e)', () => {
   });
 
   async function createScan(): Promise<string> {
-    const created = await request(app.getHttpServer()).post('/scans').send({ applicationId, maxPages: 1 }).expect(201);
+    const created = await request(app.getHttpServer())
+      .post('/scans')
+      .send({ applicationId, maxPages: 1 })
+      .expect(201);
     return (created.body as ScanBody).id;
   }
 
@@ -418,7 +462,9 @@ async function expectCleanExit(api: Api): Promise<void> {
   expect(code).not.toBe(130);
   if (WINDOWS) {
     const query = `@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${parseInt(api.output(), 10)}').Count`;
-    const leftovers = execFileSync('powershell.exe', [...POWERSHELL, '-Command', query], { encoding: 'utf8' });
+    const leftovers = execFileSync('powershell.exe', [...POWERSHELL, '-Command', query], {
+      encoding: 'utf8',
+    });
     expect(leftovers.trim()).toBe('0');
   }
 }
@@ -476,12 +522,16 @@ async function expectNoDuplicates(prisma: PrismaClient, scanId: string): Promise
 
 async function findingKeys(prisma: PrismaClient, scanId: string): Promise<string[]> {
   const findings = await prisma.finding.findMany({ where: { scanId } });
-  return findings.map((finding) => `${finding.module}: ${finding.title} (${finding.fingerprint})`).sort();
+  return findings
+    .map((finding) => `${finding.module}: ${finding.title} (${finding.fingerprint})`)
+    .sort();
 }
 
 function completedPages(configSnapshot: string): string[] {
   const parsed = JSON.parse(configSnapshot) as { completedPages?: Record<string, string[]> };
-  return Object.entries(parsed.completedPages ?? {}).flatMap(([stage, pages]) => pages.map((page) => `${stage}:${page}`));
+  return Object.entries(parsed.completedPages ?? {}).flatMap(([stage, pages]) =>
+    pages.map((page) => `${stage}:${page}`),
+  );
 }
 
 async function waitFor<T>(what: string, check: () => Promise<T | null>): Promise<T> {

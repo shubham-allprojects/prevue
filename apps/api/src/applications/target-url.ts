@@ -111,7 +111,10 @@ export async function resolveHostnameAddresses(hostname: string): Promise<string
   }
 
   try {
-    const records = await withTimeout(lookup(normalized, { all: true, verbatim: true }), DNS_TIMEOUT_MS);
+    const records = await withTimeout(
+      lookup(normalized, { all: true, verbatim: true }),
+      DNS_TIMEOUT_MS,
+    );
     if (records.length === 0) {
       throw new TargetUrlResolutionError('URL hostname could not be resolved.');
     }
@@ -298,7 +301,10 @@ function isAllowedAddress(address: string, allowLoopback: boolean): boolean {
 
 function isAllowedIpv4(address: string, allowLoopback: boolean): boolean {
   const octets = address.split('.').map((part) => Number(part));
-  if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
+  if (
+    octets.length !== 4 ||
+    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
+  ) {
     return false;
   }
 
@@ -326,7 +332,12 @@ function isAllowedIpv6(address: string, allowLoopback: boolean): boolean {
   if (normalized === '::1') {
     return allowLoopback;
   }
-  if (normalized === '::' || normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) {
+  if (
+    normalized === '::' ||
+    normalized.startsWith('fe80:') ||
+    normalized.startsWith('fc') ||
+    normalized.startsWith('fd')
+  ) {
     return false;
   }
   return true;

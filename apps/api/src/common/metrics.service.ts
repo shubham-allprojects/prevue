@@ -1,4 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
+import { getSqliteDatabasePath } from '../database/storage-paths.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 type RouteMetrics = {
   requests: number;
@@ -21,6 +26,13 @@ export type MetricsSnapshot = {
     errorRate: number;
     averageDurationMs: number;
   };
+  database: {
+    queryDurationMs: number;
+    databaseBytes: number;
+  };
+  backup: {
+    latestBackupAt: string | null;
+  };
   routes: Array<{
     method: string;
     path: string;
@@ -38,6 +50,8 @@ export class MetricsService {
   private errors = 0;
   private totalDurationMs = 0;
   private readonly routes = new Map<string, RouteMetrics>();
+
+  constructor(private readonly prisma: PrismaService) {}
 
   record(method: string, path: string, statusCode: number, durationMs: number): void {
     this.total += 1;
@@ -61,7 +75,7 @@ export class MetricsService {
     this.routes.set(key, current);
   }
 
-  snapshot(): MetricsSnapshot {
+  async snapshot(): Promise<MetricsSnapshot> {
     const memory = process.memoryUsage();
     return {
       service: 'prevue-api',
@@ -78,6 +92,13 @@ export class MetricsService {
         averageDurationMs:
           this.total === 0 ? 0 : Number((this.totalDurationMs / this.total).toFixed(2)),
       },
+      database: {
+        queryDurationMs: await this.measureDatabaseQuery(),
+        databaseBytes: readDatabaseBytes(),
+      },
+      backup: {
+        latestBackupAt: readLatestBackupAt(),
+      },
       routes: [...this.routes.entries()]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([key, value]) => {
@@ -92,5 +113,41 @@ export class MetricsService {
           };
         }),
     };
+  }
+
+  private async measureDatabaseQuery(): Promise<number> {
+    const startedAt = Date.now();
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+    } catch {
+      return -1;
+    }
+    return Date.now() - startedAt;
+  }
+}
+
+function readDatabaseBytes(): number {
+  try {
+    return statSync(getSqliteDatabasePath()).size;
+  } catch {
+    return 0;
+  }
+}
+
+function readLatestBackupAt(): string | null {
+  const destination = resolve(
+    process.env.PREVUE_BACKUP_DIR?.trim() || resolve(homedir(), 'PrevueBackups'),
+  );
+  if (!existsSync(destination)) {
+    return null;
+  }
+  try {
+    const latest = readdirSync(destination, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('prevue-backup-'))
+      .map((entry) => statSync(resolve(destination, entry.name)).mtime)
+      .sort((left, right) => right.getTime() - left.getTime())[0];
+    return latest === undefined ? null : latest.toISOString();
+  } catch {
+    return null;
   }
 }

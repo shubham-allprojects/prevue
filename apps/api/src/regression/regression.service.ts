@@ -20,7 +20,9 @@ import {
 } from './inventory.js';
 import { RegressionCancelledError, RegressionTimeoutError } from './regression.errors.js';
 
-type ClassifiedFinding = FindingResponse & { changeClass: 'regression' | 'expected_change' | 'unchanged' };
+type ClassifiedFinding = FindingResponse & {
+  changeClass: 'regression' | 'expected_change' | 'unchanged';
+};
 
 export type RegressionSummary = {
   scanId: string;
@@ -98,13 +100,22 @@ export class RegressionTestingService {
     return this.buildSummary(query.scanId, query.baselineScanId);
   }
 
-  private async buildSummary(scanId: string, requestedBaselineScanId?: string): Promise<RegressionSummary> {
+  private async buildSummary(
+    scanId: string,
+    requestedBaselineScanId?: string,
+  ): Promise<RegressionSummary> {
     const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
     if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${scanId} was not found.`);
     }
-    if (scan.status !== 'completed' && scan.currentStage !== 'regression' && scan.currentStage !== 'intelligence') {
-      throw new BadRequestException('Regression comparison requires a scan that has finished intelligence.');
+    if (
+      scan.status !== 'completed' &&
+      scan.currentStage !== 'regression' &&
+      scan.currentStage !== 'intelligence'
+    ) {
+      throw new BadRequestException(
+        'Regression comparison requires a scan that has finished intelligence.',
+      );
     }
 
     const baseline = await this.resolveBaseline(scan, requestedBaselineScanId);
@@ -227,7 +238,9 @@ export class RegressionTestingService {
         throw new NotFoundException(`Scan ${baselineScanId} was not found.`);
       }
       if (baseline.targetApplicationId !== scan.targetApplicationId) {
-        throw new BadRequestException('Regression comparison requires scans of the same application.');
+        throw new BadRequestException(
+          'Regression comparison requires scans of the same application.',
+        );
       }
       if (baseline.id === scan.id) {
         throw new BadRequestException('A scan cannot be compared with itself.');
@@ -290,7 +303,10 @@ export class RegressionTestingService {
         continue;
       }
       const match = target.match(/https?:\/\/[^\s#|]+/);
-      routes.set(finding.fingerprint, match?.[0] ?? (target.startsWith('http') ? target.split('#')[0] : null));
+      routes.set(
+        finding.fingerprint,
+        match?.[0] ?? (target.startsWith('http') ? target.split('#')[0] : null),
+      );
     }
     return routes;
   }
@@ -344,7 +360,9 @@ export class RegressionTestingService {
 
   private async loadEvidenceFacts(scanId: string): Promise<{ count: number; preserved: boolean }> {
     const evidence = await this.prisma.evidence.findMany({ where: { scanId } });
-    const preserved = evidence.every((item) => existsSync(resolve(getEvidenceDir(), item.relativePath)));
+    const preserved = evidence.every((item) =>
+      existsSync(resolve(getEvidenceDir(), item.relativePath)),
+    );
     return { count: evidence.length, preserved: evidence.length === 0 ? true : preserved };
   }
 

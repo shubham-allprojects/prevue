@@ -48,7 +48,8 @@ export const openApiDocument = {
     },
     '/metrics': {
       get: {
-        summary: 'Read local request counts, error rates, durations and memory use',
+        summary:
+          'Read local request counts, error rates, durations, memory use, database size, query time and latest backup time',
         responses: { '200': { description: 'Current process metrics.' } },
       },
     },

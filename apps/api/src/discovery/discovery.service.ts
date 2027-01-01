@@ -68,7 +68,11 @@ export class DiscoveryService {
     );
   }
 
-  private async persistDiscoveryCheckpoint(scanId: string, url: string, links: string[]): Promise<void> {
+  private async persistDiscoveryCheckpoint(
+    scanId: string,
+    url: string,
+    links: string[],
+  ): Promise<void> {
     const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
     if (scan === null) {
       return;

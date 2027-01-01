@@ -1,5 +1,9 @@
 import OpenAI from 'openai';
-import { estimateOpenAiCostUsd, readOpenAiApiKey, readOpenAiModel } from '../openai/openai-config.js';
+import {
+  estimateOpenAiCostUsd,
+  readOpenAiApiKey,
+  readOpenAiModel,
+} from '../openai/openai-config.js';
 import { redactValue } from '../security/redact.js';
 import { AiScanError, classifyOpenAiFailure } from './ai-scan.errors.js';
 import type { AiObservation, AiPlannerAction, AiProposedFinding } from './ai-scan.types.js';
@@ -31,7 +35,10 @@ const ACTION_SCHEMA = {
           ],
           properties: {
             title: { type: 'string' },
-            severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'informational'] },
+            severity: {
+              type: 'string',
+              enum: ['critical', 'high', 'medium', 'low', 'informational'],
+            },
             classification: { type: 'string', enum: ['confirmed_defect', 'potential_issue'] },
             expectedBehavior: { type: 'string' },
             actualBehavior: { type: 'string' },
@@ -191,10 +198,16 @@ export function parsePlannerAction(raw: string): AiPlannerAction {
   ) {
     throw new AiScanError('openai_service', 'OpenAI returned an unsupported exploration action.');
   }
-  const reason = typeof value.reason === 'string' && value.reason.trim().length > 0 ? value.reason.trim() : 'Continue exploration.';
+  const reason =
+    typeof value.reason === 'string' && value.reason.trim().length > 0
+      ? value.reason.trim()
+      : 'Continue exploration.';
   const finding = action === 'report' ? parseFinding(value.finding) : undefined;
   if (action === 'report' && finding === undefined) {
-    throw new AiScanError('openai_service', 'OpenAI reported a finding without the required evidence fields.');
+    throw new AiScanError(
+      'openai_service',
+      'OpenAI reported a finding without the required evidence fields.',
+    );
   }
   return {
     action,
@@ -217,9 +230,16 @@ function parseFinding(value: unknown): AiProposedFinding | undefined {
   const expectedBehavior = readRequired(finding.expectedBehavior);
   const actualBehavior = readRequired(finding.actualBehavior);
   const steps = Array.isArray(finding.reproductionSteps)
-    ? finding.reproductionSteps.filter((step): step is string => typeof step === 'string' && step.trim().length > 0)
+    ? finding.reproductionSteps.filter(
+        (step): step is string => typeof step === 'string' && step.trim().length > 0,
+      )
     : [];
-  if (title === null || expectedBehavior === null || actualBehavior === null || steps.length === 0) {
+  if (
+    title === null ||
+    expectedBehavior === null ||
+    actualBehavior === null ||
+    steps.length === 0
+  ) {
     return undefined;
   }
   const severity =
@@ -230,7 +250,8 @@ function parseFinding(value: unknown): AiProposedFinding | undefined {
     finding.severity === 'informational'
       ? finding.severity
       : 'medium';
-  const classification = finding.classification === 'potential_issue' ? 'potential_issue' : 'confirmed_defect';
+  const classification =
+    finding.classification === 'potential_issue' ? 'potential_issue' : 'confirmed_defect';
   return {
     title,
     severity,
@@ -249,10 +270,17 @@ function readRequired(value: unknown): string | null {
 function scriptedPlan(input: PlannerRequest): PlannerResult {
   const step = input.scriptedStep ?? 0;
   const email = input.observation.elements.find((element) => /email/i.test(element.name));
-  const submit = input.observation.elements.find((element) => /send|submit|save/i.test(element.name));
+  const submit = input.observation.elements.find((element) =>
+    /send|submit|save/i.test(element.name),
+  );
   let action: AiPlannerAction = { action: 'stop', reason: 'Scripted exploration finished.' };
   if (step === 0 && email) {
-    action = { action: 'fill', elementId: email.id, valueKind: 'invalid', reason: 'Submit an invalid email.' };
+    action = {
+      action: 'fill',
+      elementId: email.id,
+      valueKind: 'invalid',
+      reason: 'Submit an invalid email.',
+    };
   } else if (step === 1 && submit) {
     action = { action: 'click', elementId: submit.id, reason: 'Submit the contact form.' };
   } else if (step === 2 && /thanks|received|success/i.test(input.observation.visibleText)) {
@@ -263,7 +291,8 @@ function scriptedPlan(input: PlannerRequest): PlannerResult {
         title: 'Contact form accepts an invalid email address',
         severity: 'medium',
         classification: 'confirmed_defect',
-        expectedBehavior: 'The form should reject an invalid email address and keep the user on the form.',
+        expectedBehavior:
+          'The form should reject an invalid email address and keep the user on the form.',
         actualBehavior: 'The form showed a success message after an invalid email was submitted.',
         reproductionSteps: [
           `Open ${input.observation.url}`,

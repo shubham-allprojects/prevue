@@ -8,7 +8,9 @@ const DEFAULT_WEB_ORIGINS = ['http://localhost:3100', 'http://127.0.0.1:3100', '
 export function requireLoopbackHost(value: string | undefined): string {
   const host = value?.trim() || 'localhost';
   if (!LOOPBACK_HOSTS.has(host.toLowerCase()) && host !== '::1') {
-    throw new Error('HOST must be localhost, 127.0.0.1 or ::1. Prevue only accepts connections from this computer.');
+    throw new Error(
+      'HOST must be localhost, 127.0.0.1 or ::1. Prevue only accepts connections from this computer.',
+    );
   }
   return host === '[::1]' ? '::1' : host;
 }
@@ -20,7 +22,11 @@ export function readWebOrigins(): string[] {
     return DEFAULT_WEB_ORIGINS;
   }
   const url = URL.canParse(configured) ? new URL(configured) : null;
-  if (url === null || !['http:', 'https:'].includes(url.protocol) || !LOOPBACK_HOSTS.has(url.hostname)) {
+  if (
+    url === null ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    !LOOPBACK_HOSTS.has(url.hostname)
+  ) {
     throw new Error('PREVUE_WEB_ORIGIN must be a local address such as http://localhost:3100.');
   }
   return [url.origin];
@@ -47,10 +53,14 @@ export function findAccessProblem(
   }
   if (headers['sec-fetch-site'] === 'cross-site') {
     const opensPage =
-      method === 'GET' && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document';
+      method === 'GET' &&
+      headers['sec-fetch-mode'] === 'navigate' &&
+      headers['sec-fetch-dest'] === 'document';
     const referer = headers.referer;
     const fromFrontend =
-      referer !== undefined && URL.canParse(referer) && webOrigins.includes(new URL(referer).origin);
+      referer !== undefined &&
+      URL.canParse(referer) &&
+      webOrigins.includes(new URL(referer).origin);
     if (!opensPage && !fromFrontend) {
       return 'Cross-site requests are not allowed.';
     }
@@ -58,7 +68,11 @@ export function findAccessProblem(
   return null;
 }
 
-export function localAccessMiddleware(request: Request, response: Response, next: NextFunction): void {
+export function localAccessMiddleware(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+): void {
   const problem = findAccessProblem(
     { method: request.method, headers: request.headers, localPort: request.socket.localPort },
     readWebOrigins(),

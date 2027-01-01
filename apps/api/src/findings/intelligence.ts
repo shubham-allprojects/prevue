@@ -15,10 +15,7 @@ export type RootCause = {
   assumptions: string[];
 };
 
-const CRITICAL_CHECKS = new Set([
-  'flow.ui_success_api_failed',
-  'api.blocked_destination',
-]);
+const CRITICAL_CHECKS = new Set(['flow.ui_success_api_failed', 'api.blocked_destination']);
 
 const HIGH_CHECKS = new Set([
   'page.unreachable',
@@ -68,7 +65,10 @@ const SECURITY_MEDIUM_CHECKS = new Set([
 ]);
 
 export function classifyOutcome(outcome: string, existingClassification?: string): FindingClass {
-  if (existingClassification === 'confirmed_defect' || existingClassification === 'potential_issue') {
+  if (
+    existingClassification === 'confirmed_defect' ||
+    existingClassification === 'potential_issue'
+  ) {
     return existingClassification;
   }
   if (existingClassification === 'untested_area') {
@@ -95,7 +95,10 @@ export function classifySeverity(
     if (/\bseverity high\b/i.test(evidenceText) || /\b"severity":"high"\b/i.test(evidenceText)) {
       return 'high';
     }
-    if (/\bseverity medium\b/i.test(evidenceText) || /\b"severity":"medium"\b/i.test(evidenceText)) {
+    if (
+      /\bseverity medium\b/i.test(evidenceText) ||
+      /\b"severity":"medium"\b/i.test(evidenceText)
+    ) {
       return 'medium';
     }
     return classification === 'potential_issue' ? 'medium' : 'low';

@@ -6,7 +6,11 @@ import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { chromium, type Browser } from 'playwright';
 import { observePage } from '../src/ai-scan/ai-scan.observe.js';
-import { AiScanPlanner, buildPlannerPrompt, type PlannerRequest } from '../src/ai-scan/ai-scan.planner.js';
+import {
+  AiScanPlanner,
+  buildPlannerPrompt,
+  type PlannerRequest,
+} from '../src/ai-scan/ai-scan.planner.js';
 import { AiScanService } from '../src/ai-scan/ai-scan.service.js';
 import { AppModule } from '../src/app.module.js';
 import { takeRedactedScreenshot } from '../src/browser/redacted-screenshot.js';
@@ -31,7 +35,10 @@ describe('AI scan origins and redaction (e2e)', () => {
     process.env.AI_SCAN_SCRIPTED = '1';
     api = await listen((url, response) => {
       apiHits.push(url);
-      response.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+      response.writeHead(200, {
+        'content-type': 'application/json',
+        'access-control-allow-origin': '*',
+      });
       response.end('{"items":3}');
     });
     unregistered = await listen((url, response) => {
@@ -60,7 +67,9 @@ describe('AI scan origins and redaction (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
-    await Promise.all([site, api, unregistered].map((server) => new Promise((done) => server.close(done))));
+    await Promise.all(
+      [site, api, unregistered].map((server) => new Promise((done) => server.close(done))),
+    );
     if (originalScripted === undefined) {
       delete process.env.AI_SCAN_SCRIPTED;
     } else {
@@ -71,7 +80,10 @@ describe('AI scan origins and redaction (e2e)', () => {
   it('reaches the registered API, blocks other ports and stores no secrets', async () => {
     const planned: PlannerRequest[] = [];
     const plan = AiScanPlanner.prototype.plan;
-    vi.spyOn(AiScanPlanner.prototype, 'plan').mockImplementation(function (this: AiScanPlanner, input) {
+    vi.spyOn(AiScanPlanner.prototype, 'plan').mockImplementation(function (
+      this: AiScanPlanner,
+      input,
+    ) {
       planned.push(input);
       return plan.call(this, input);
     });
@@ -88,22 +100,34 @@ describe('AI scan origins and redaction (e2e)', () => {
     }
 
     // Some observations happen before the response is rendered, so one that shows it is enough.
-    expect(planned.some((input) => input.observation.visibleText.includes('Items loaded: 3'))).toBe(true);
+    expect(planned.some((input) => input.observation.visibleText.includes('Items loaded: 3'))).toBe(
+      true,
+    );
 
-    const findings = await prisma.finding.findMany({ where: { scanId }, include: { evidence: true } });
+    const findings = await prisma.finding.findMany({
+      where: { scanId },
+      include: { evidence: true },
+    });
     expect(findings.length).toBeGreaterThan(0);
     expect(JSON.stringify(findings)).not.toContain(SECRET);
-    expect(findings.flatMap((finding) => finding.evidence).every((item) => item.redacted)).toBe(true);
+    expect(findings.flatMap((finding) => finding.evidence).every((item) => item.redacted)).toBe(
+      true,
+    );
 
     const directory = resolve(getEvidenceDir(), scanId);
     const files = readdirSync(directory).filter((name) => name.endsWith('.json'));
     const contents = files.map((name) => readFileSync(resolve(directory, name), 'utf8'));
     expect(contents.join('\n')).not.toContain(SECRET);
     const snapshotName = files.find((name) => !name.endsWith('-network.json'));
-    const { network } = JSON.parse(readFileSync(resolve(directory, snapshotName ?? ''), 'utf8')) as {
+    const { network } = JSON.parse(
+      readFileSync(resolve(directory, snapshotName ?? ''), 'utf8'),
+    ) as {
       network: StoredNetwork[];
     };
-    expect(network.find((item) => item.url.startsWith(originOf(api)))).toMatchObject({ status: 200, failed: false });
+    expect(network.find((item) => item.url.startsWith(originOf(api)))).toMatchObject({
+      status: 200,
+      failed: false,
+    });
     expect(network.find((item) => item.url.startsWith(originOf(unregistered)))).toMatchObject({
       status: null,
       failed: false,
@@ -119,10 +143,19 @@ describe('AI scan origins and redaction (e2e)', () => {
 
   async function runAiScan(apiBaseUrl: string | null): Promise<string> {
     const application = await prisma.targetApplication.create({
-      data: { name: 'AI origins', baseUrl: `${originOf(site)}/?case=${apiBaseUrl === null ? 'none' : 'api'}`, apiBaseUrl },
+      data: {
+        name: 'AI origins',
+        baseUrl: `${originOf(site)}/?case=${apiBaseUrl === null ? 'none' : 'api'}`,
+        apiBaseUrl,
+      },
     });
     const scan = await prisma.scan.create({
-      data: { targetApplicationId: application.id, status: 'running', configSnapshot: '{}', startedAt: new Date() },
+      data: {
+        targetApplicationId: application.id,
+        status: 'running',
+        configSnapshot: '{}',
+        startedAt: new Date(),
+      },
     });
     await app.get(AiScanService).execute(scan.id, `${originOf(site)}/`, 120_000);
     await prisma.scan.update({ where: { id: scan.id }, data: { status: 'completed' } });
@@ -159,7 +192,9 @@ describe('Redacted screenshots (e2e)', () => {
     ['a frame', (value: string) => `<iframe srcdoc="<p>password: ${value}</p>"></iframe>`],
     [
       'a shadow root',
-      (value: string) => `<div><template shadowrootmode="open"><p>password: ${value}</p></template></div>
+      (
+        value: string,
+      ) => `<div><template shadowrootmode="open"><p>password: ${value}</p></template></div>
         <script>for (const t of document.querySelectorAll('template')) {
           t.parentElement.attachShadow({ mode: 'open' }).append(t.content); }</script>`,
     ],
@@ -180,7 +215,12 @@ describe('Redacted screenshots (e2e)', () => {
     const page = await browser.newPage();
     try {
       await page.setContent(`<p>${'x'.repeat(880)} password: ${SECRET}</p>`);
-      const observation = await observePage(page, { consoleErrors: [], network: [], lastAction: null, maxChars: 900 });
+      const observation = await observePage(page, {
+        consoleErrors: [],
+        network: [],
+        lastAction: null,
+        maxChars: 900,
+      });
       expect(observation.visibleText).not.toContain('hunter2');
     } finally {
       await page.close();

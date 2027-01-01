@@ -11,7 +11,8 @@ export function maxAutomaticRetries(): number {
 
 export function classifyRetryableFailure(error: unknown): RetryableFailure {
   const status = readNumber(error, 'status');
-  const code = `${readString(error, 'code')} ${readString(error, 'name')} ${readString(error, 'message')}`.toLowerCase();
+  const code =
+    `${readString(error, 'code')} ${readString(error, 'name')} ${readString(error, 'message')}`.toLowerCase();
   if (
     code.includes('insufficient_quota') ||
     code.includes('openai_quota') ||

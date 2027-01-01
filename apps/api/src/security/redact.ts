@@ -1,7 +1,10 @@
 // Patterns that raise a security finding. Redaction below is deliberately broader.
 // Values that Prevue already redacted never count as a detected secret.
 const SECRET_PATTERNS: Array<{ kind: string; pattern: RegExp }> = [
-  { kind: 'private_key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
+  {
+    kind: 'private_key',
+    pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  },
   { kind: 'aws_access_key', pattern: /\bAKIA[0-9A-Z]{16}\b/g },
   { kind: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
   {
@@ -16,7 +19,14 @@ const MASK = `${REDACTED_PREFIX}:credential]`;
 
 const SECRET_KEY =
   /password|passwd|passphrase|passcode|secret(?!ary)|apikey|accesskey|privatekey|signingkey|encryptionkey|(?:tokens?|pwd|jwt|otp)$/;
-const SECRET_KEY_NAMES = new Set(['pass', 'sid', 'sessionid', 'connectsid', 'phpsessid', 'jsessionid']);
+const SECRET_KEY_NAMES = new Set([
+  'pass',
+  'sid',
+  'sessionid',
+  'connectsid',
+  'phpsessid',
+  'jsessionid',
+]);
 const HEADER_KEY_NAMES = new Set(['authorization', 'proxyauthorization', 'cookie', 'setcookie']);
 // Keys such as passwordPolicy or tokenType describe a secret without containing one.
 const DESCRIPTIVE_KEY =
@@ -43,7 +53,8 @@ export function detectSecrets(value: string): SecretMatch[] {
     if (!item.pattern.test(value)) {
       continue;
     }
-    const checkId = item.kind === 'private_key' ? 'sec.sensitive.private_key' : 'sec.sensitive.credential';
+    const checkId =
+      item.kind === 'private_key' ? 'sec.sensitive.private_key' : 'sec.sensitive.credential';
     const key = `${checkId}:${item.kind}`;
     if (seen.has(key)) {
       continue;
@@ -59,7 +70,11 @@ export function isSensitiveKey(key: string): boolean {
   if (DESCRIPTIVE_KEY.test(normalized)) {
     return false;
   }
-  return HEADER_KEY_NAMES.has(normalized) || SECRET_KEY_NAMES.has(normalized) || SECRET_KEY.test(normalized);
+  return (
+    HEADER_KEY_NAMES.has(normalized) ||
+    SECRET_KEY_NAMES.has(normalized) ||
+    SECRET_KEY.test(normalized)
+  );
 }
 
 // Redacts free text: JSON fragments, form data, headers, HTML and visible page text.
@@ -114,13 +129,16 @@ function redactNode(value: unknown, sensitive: boolean): unknown {
   }
 
   // Form fields and HAR headers are often stored as { name: 'password', value: '...' }.
-  const label = [value.name, value.key, value.field].find((item): item is string => typeof item === 'string');
+  const label = [value.name, value.key, value.field].find(
+    (item): item is string => typeof item === 'string',
+  );
   const labelled = label !== undefined && isSensitiveKey(label);
   const redacted: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value)) {
     // Token counts such as { total_tokens: 120 } are usage data.
     const usageCount = typeof child === 'number' && normalizeKey(key).endsWith('tokens');
-    const childSensitive = sensitive || (isSensitiveKey(key) && !usageCount) || (labelled && key === 'value');
+    const childSensitive =
+      sensitive || (isSensitiveKey(key) && !usageCount) || (labelled && key === 'value');
     redacted[key] = redactNode(child, childSensitive);
   }
   return redacted;
@@ -141,7 +159,10 @@ function redactKnownFormats(value: string): string {
       `${REDACTED_PREFIX}:private_key]`,
     )
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, `${REDACTED_PREFIX}:aws_access_key]`)
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?/g, `${REDACTED_PREFIX}:jwt]`)
+    .replace(
+      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?/g,
+      `${REDACTED_PREFIX}:jwt]`,
+    )
     .replace(
       /\b(?:sk-[A-Za-z0-9_-]{16,}|[spr]k_(?:live|test)_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,})/g,
       MASK,
@@ -150,7 +171,10 @@ function redactKnownFormats(value: string): string {
       /\b(Bearer)\s+(?=[\w.~+/=-]*\d|[\w.~+/=-]{20})[\w.~+/=-]{8,}/g,
       `$1 ${REDACTED_PREFIX}:authorization]`,
     )
-    .replace(/(\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/:@"'<>]{0,256}:)[^\s/@"'<>]{1,256}@/gi, `$1${MASK}@`);
+    .replace(
+      /(\b[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/:@"'<>]{0,256}:)[^\s/@"'<>]{1,256}@/gi,
+      `$1${MASK}@`,
+    );
 }
 
 function redactQuotedKeys(text: string): string {
@@ -167,7 +191,8 @@ function redactQuotedKeys(text: string): string {
     const start = match.index + match[0].length;
     const end = endOfValue(text, start);
     const raw = text.slice(start, end);
-    const keep = raw.length === 0 || LITERAL.test(raw) || FULLY_REDACTED.test(raw) || raw === quote + quote;
+    const keep =
+      raw.length === 0 || LITERAL.test(raw) || FULLY_REDACTED.test(raw) || raw === quote + quote;
     output += text.slice(position, start) + (keep ? raw : `${quote}${MASK}${quote}`);
     position = end;
     QUOTED_KEY.lastIndex = Math.max(end, match.index + 1);
@@ -247,12 +272,17 @@ function endOfString(text: string, start: number): number | null {
 
 function redactHtmlFields(text: string): string {
   return text.replace(/<(?:input|meta|button|textarea)\b[^>]{0,4000}>/gi, (tag) => {
-    const attributes = [...tag.matchAll(/\b(type|name|id|property|autocomplete)\s*=\s*["']?([^\s"'>]+)/gi)];
+    const attributes = [
+      ...tag.matchAll(/\b(type|name|id|property|autocomplete)\s*=\s*["']?([^\s"'>]+)/gi),
+    ];
     const sensitive = attributes.some(([, attribute, value]) => {
       if (attribute?.toLowerCase() === 'type') {
         return value?.toLowerCase() === 'password';
       }
-      return /^(?:current-password|new-password|one-time-code)$/i.test(value ?? '') || isSensitiveKey(value ?? '');
+      return (
+        /^(?:current-password|new-password|one-time-code)$/i.test(value ?? '') ||
+        isSensitiveKey(value ?? '')
+      );
     });
     return sensitive
       ? tag.replace(/(\b(?:value|content)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi, `$1"${MASK}"`)
@@ -308,9 +338,11 @@ function redactPlainKeys(text: string): string {
   return output + text.slice(position);
 }
 
-const SECRET_LABEL =
-  String.raw`(?:api|access|secret|private|client|auth|refresh|session|bearer|security|recovery)[ _-](?:key|token|secret|code)`;
-const LABEL_WITH_SEPARATOR = new RegExp(String.raw`\b(${SECRET_LABEL}\s*[:=]\s*)(?!\[REDACTED)["']?[^\s"'<>,;]{4,}["']?`, 'gi');
+const SECRET_LABEL = String.raw`(?:api|access|secret|private|client|auth|refresh|session|bearer|security|recovery)[ _-](?:key|token|secret|code)`;
+const LABEL_WITH_SEPARATOR = new RegExp(
+  String.raw`\b(${SECRET_LABEL}\s*[:=]\s*)(?!\[REDACTED)["']?[^\s"'<>,;]{4,}["']?`,
+  'gi',
+);
 const LABEL_THEN_VALUE = new RegExp(
   String.raw`\b((?:${SECRET_LABEL}|password|passcode|passphrase|token|secret)\s+(?:is\s+)?)(?!\[REDACTED|https?:)(?=[^\s"'<>,;]*\d)(?=[^\s"'<>,;]*[A-Za-z])[^\s"'<>,;]{8,}`,
   'gi',

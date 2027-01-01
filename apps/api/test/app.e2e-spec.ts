@@ -34,6 +34,8 @@ describe('AppController (e2e)', () => {
     expect(response.body.service).toBe('prevue-api');
     expect(response.body.requests.total).toBeGreaterThanOrEqual(0);
     expect(response.body.memory.rssBytes).toBeGreaterThan(0);
+    expect(response.body.database.queryDurationMs).toBeGreaterThanOrEqual(0);
+    expect(response.body.database.databaseBytes).toBeGreaterThan(0);
   });
 
   it('/openapi.json (GET)', async () => {

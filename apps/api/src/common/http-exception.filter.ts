@@ -19,11 +19,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const payload = exception.getResponse();
-      response.status(status).json(
-        typeof payload === 'string'
-          ? { statusCode: status, message: payload }
-          : payload,
-      );
+      response
+        .status(status)
+        .json(typeof payload === 'string' ? { statusCode: status, message: payload } : payload);
       return;
     }
 

@@ -6,7 +6,7 @@ NestJS REST API for Prevue.
 pnpm --filter @prevue/api dev
 ```
 
-The development server listens on http://localhost:3101.
+The development server applies pending Prisma migrations, then listens on http://localhost:3101.
 
 - Health: `GET /health`
 - Metrics: `GET /metrics`
@@ -19,7 +19,7 @@ List endpoints always return `{ items, page, limit, total }`. If `page` or `limi
 | Method | Path                                      | Purpose                                                                                              |
 | ------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | GET    | `/health`                                 | Application, database and storage health                                                             |
-| GET    | `/metrics`                                | Request counts, error rates, durations and memory                                                    |
+| GET    | `/metrics`                                | Request counts, error rates, durations, memory, database size, query time and latest backup time     |
 | GET    | `/owner`                                  | Stored owner identity                                                                                |
 | GET    | `/openapi.json`                           | OpenAPI document                                                                                     |
 | POST   | `/applications`                           | Register a target. Body: `name`, `baseUrl`, optional `apiBaseUrl`                                    |
@@ -58,7 +58,7 @@ pnpm prisma:generate
 pnpm exec prisma migrate deploy
 ```
 
-Take a backup before migrating. The migration `20270101170000_drop_finding_analysis` drops the unused `FindingAnalysis` table. Prisma does not reverse that drop. To recover the dropped table, restore a backup taken before the migration. After restore, switch `PREVUE_DATA_DIR` and `DATABASE_URL` to the restored copy as printed by the restore command.
+Take a backup before migrating. The migration `20270101170000_drop_finding_analysis` drops the unused `FindingAnalysis` table. The migration `20270102010000_database_integrity` rebuilds tables to add CHECK constraints, the `Scan.standardScanId` foreign key, required discovered-element routes, integer AI costs, a stored `historyAt` sort column, and finding search indexes. Prisma does not reverse those changes. The following migration `20270102020000_history_sort_index` adds the covering index used by scan history order. To recover, restore a backup taken before the migration. After restore, switch `PREVUE_DATA_DIR` and `DATABASE_URL` to the restored copy as printed by the restore command.
 
 ## Backup and restore
 
@@ -70,6 +70,12 @@ pnpm run restore --from "path-to-backup-folder"
 ```
 
 Restore writes a new folder under `restored-data` and never replaces `data`.
+
+Prevue does not take automatic backups. The recovery point is the last successful backup. The recovery time is the time to restore that backup and point Prevue at the restored folder. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. New backups are encrypted with AES-256-GCM using `PREVUE_BACKUP_KEY` or `~/.prevue-backup-key`. Keep that key with the backups. Older unencrypted backups still restore. Keep backups on a private disk.
+
+## Retention
+
+Visible scan history keeps the newest 30 completed, cancelled, or failed scans by default. Older finished scans move to the recycle bin for 7 days, then Prevue deletes the scan rows and evidence files. Active scans are never recycled. Change the limits with `SCAN_RETENTION_LIMIT`, `SCAN_RECYCLE_BIN_DAYS` and `SCAN_CLEANUP_INTERVAL_MS`.
 
 ## Tests
 

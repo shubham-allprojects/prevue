@@ -180,6 +180,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
             status: 'queued',
             currentStage: 'queued',
             progressPercent: 0,
+            historyAt: new Date(),
             configSnapshot: JSON.stringify({
               kind: 'scan',
               mode,

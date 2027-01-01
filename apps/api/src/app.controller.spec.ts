@@ -42,11 +42,12 @@ describe('AppController', () => {
   });
 
   describe('metrics', () => {
-    it('returns request counts and memory use', () => {
-      const metrics = appController.getMetrics();
+    it('returns request counts and memory use', async () => {
+      const metrics = await appController.getMetrics();
       expect(metrics.service).toBe('prevue-api');
       expect(metrics.requests.total).toBeGreaterThanOrEqual(0);
       expect(metrics.memory.rssBytes).toBeGreaterThan(0);
+      expect(metrics.database.queryDurationMs).toBeGreaterThanOrEqual(0);
     });
   });
 

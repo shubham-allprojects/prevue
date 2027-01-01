@@ -29,39 +29,57 @@ const EXPECTED_BY_CHECK: Record<string, string> = {
   'api.unreachable': 'The API endpoint should be reachable.',
   'api.timeout': 'The API endpoint should respond before the configured timeout.',
   'api.invalid_json': 'The API endpoint should return valid JSON when JSON is expected.',
-  'api.missing_required_field': 'The API response should include required fields from the recorded contract.',
-  'api.unexpected_status': 'The API endpoint should return a successful status for the recorded request.',
+  'api.missing_required_field':
+    'The API response should include required fields from the recorded contract.',
+  'api.unexpected_status':
+    'The API endpoint should return a successful status for the recorded request.',
   'api.response_too_large': 'The API response should stay within the configured size limit.',
-  'api.mutating_skipped': 'Mutating API operations should be reviewed separately; the scan skipped them.',
+  'api.mutating_skipped':
+    'Mutating API operations should be reviewed separately; the scan skipped them.',
   'api.blocked_destination': 'The API request should stay on an authorized destination.',
-  'flow.ui_success_api_failed': 'A successful UI action should be matched by a successful API request.',
+  'flow.ui_success_api_failed':
+    'A successful UI action should be matched by a successful API request.',
   'flow.ui_action_api_failed': 'A UI action should not be followed by a failed API request.',
   'flow.persistence_failed': 'A persistence action should store the submitted data.',
-  'flow.api_success_ui_unchanged': 'A successful API response should produce a corresponding UI change.',
+  'flow.api_success_ui_unchanged':
+    'A successful API response should produce a corresponding UI change.',
   'flow.incomplete_interaction': 'The recorded interaction should complete.',
   'flow.correlated_failures': 'Related UI and API checks should succeed together.',
 };
 
 const SUGGESTED_FIX_BY_CHECK: Record<string, string> = {
-  'page.unreachable': 'Suggestion: restore routing or server availability for the recorded URL, then re-scan.',
-  'page.http_error': 'Suggestion: make the recorded route return a successful response or present an intentional handled error.',
+  'page.unreachable':
+    'Suggestion: restore routing or server availability for the recorded URL, then re-scan.',
+  'page.http_error':
+    'Suggestion: make the recorded route return a successful response or present an intentional handled error.',
   'page.error': 'Suggestion: fix the uncaught page error recorded during navigation.',
-  'console.error': 'Suggestion: fix the recorded console error and the request or script that produced it.',
-  'network.request_failed': 'Suggestion: restore the failed request or handle the failure in the UI.',
+  'console.error':
+    'Suggestion: fix the recorded console error and the request or script that produced it.',
+  'network.request_failed':
+    'Suggestion: restore the failed request or handle the failure in the UI.',
   'link.visible_navigation': 'Suggestion: correct the link target or the destination route.',
   'button.interaction': 'Suggestion: make the recorded button respond to interaction.',
-  'form.required_validation': 'Suggestion: enforce required-field validation before the form submits.',
+  'form.required_validation':
+    'Suggestion: enforce required-field validation before the form submits.',
   'input.interaction': 'Suggestion: make the recorded input accept interaction.',
   'api.unreachable': 'Suggestion: restore the recorded API endpoint.',
-  'api.timeout': 'Suggestion: reduce API latency or raise the timeout only after confirming the endpoint is healthy.',
+  'api.timeout':
+    'Suggestion: reduce API latency or raise the timeout only after confirming the endpoint is healthy.',
   'api.invalid_json': 'Suggestion: return valid JSON from the recorded API endpoint.',
-  'api.missing_required_field': 'Suggestion: include the missing required field in the API response.',
-  'api.unexpected_status': 'Suggestion: correct the API handler so the recorded request returns the expected status.',
-  'api.response_too_large': 'Suggestion: reduce the recorded API response size or page the payload.',
-  'flow.ui_success_api_failed': 'Suggestion: align the UI success path with the failing API request recorded in the evidence.',
-  'flow.ui_action_api_failed': 'Suggestion: fix the failed API request that followed the recorded UI action.',
-  'flow.persistence_failed': 'Suggestion: persist the submitted data and confirm it after the recorded action.',
-  'flow.api_success_ui_unchanged': 'Suggestion: update the UI after the successful API response recorded in the evidence.',
+  'api.missing_required_field':
+    'Suggestion: include the missing required field in the API response.',
+  'api.unexpected_status':
+    'Suggestion: correct the API handler so the recorded request returns the expected status.',
+  'api.response_too_large':
+    'Suggestion: reduce the recorded API response size or page the payload.',
+  'flow.ui_success_api_failed':
+    'Suggestion: align the UI success path with the failing API request recorded in the evidence.',
+  'flow.ui_action_api_failed':
+    'Suggestion: fix the failed API request that followed the recorded UI action.',
+  'flow.persistence_failed':
+    'Suggestion: persist the submitted data and confirm it after the recorded action.',
+  'flow.api_success_ui_unchanged':
+    'Suggestion: update the UI after the successful API response recorded in the evidence.',
   'flow.incomplete_interaction': 'Suggestion: complete the recorded interaction path and re-scan.',
 };
 
@@ -109,7 +127,12 @@ export function buildFindingHandoff(input: {
       : `No stored evidence was available to explain ${checkId} on ${target}.`);
 
   return {
-    description: descriptionFrom(input.title, input.classification, input.evidenceNotes, actualBehavior),
+    description: descriptionFrom(
+      input.title,
+      input.classification,
+      input.evidenceNotes,
+      actualBehavior,
+    ),
     affectedUrl,
     expectedBehavior,
     actualBehavior,
@@ -155,7 +178,9 @@ function aiFindingHandoff(
     expectedBehavior,
     actualBehavior,
     probableRootCause: input.rootCause ?? actualBehavior,
-    suggestedFix: suggestedFix ? `Suggestion: ${suggestedFix.replace(/^Suggestion:\s*/i, '')}` : null,
+    suggestedFix: suggestedFix
+      ? `Suggestion: ${suggestedFix.replace(/^Suggestion:\s*/i, '')}`
+      : null,
     reproductionSteps:
       input.reproductionSteps.length > 0
         ? input.reproductionSteps
@@ -252,7 +277,12 @@ function actualBehaviorFrom(
       const failure = payload.failed === true ? ' failed' : '';
       facts.push(`${method} ${url}${status}${failure}`);
     }
-    if (item.type === 'snapshot' && payload !== null && typeof payload.afterText === 'string' && payload.afterText.length > 0) {
+    if (
+      item.type === 'snapshot' &&
+      payload !== null &&
+      typeof payload.afterText === 'string' &&
+      payload.afterText.length > 0
+    ) {
       facts.push(`Page text after the recorded action: ${payload.afterText}`);
     }
     if (item.type === 'correlation' && payload !== null && Array.isArray(payload.steps)) {
@@ -275,12 +305,19 @@ function actualBehaviorFrom(
   return facts.join(' ');
 }
 
-function affectedUrlFrom(target: string, evidence: EvidencePayload[], discoveredUrl: string | null): string | null {
+function affectedUrlFrom(
+  target: string,
+  evidence: EvidencePayload[],
+  discoveredUrl: string | null,
+): string | null {
   const targetUrl = target.match(/https?:\/\/[^\s#]+/);
   if (targetUrl?.[0]) {
     return targetUrl[0];
   }
-  if (discoveredUrl !== null && (discoveredUrl.startsWith('http://') || discoveredUrl.startsWith('https://'))) {
+  if (
+    discoveredUrl !== null &&
+    (discoveredUrl.startsWith('http://') || discoveredUrl.startsWith('https://'))
+  ) {
     return discoveredUrl;
   }
 
@@ -291,7 +328,10 @@ function affectedUrlFrom(target: string, evidence: EvidencePayload[], discovered
     }
     for (const key of ['routeUrl', 'pageUrl', 'url'] as const) {
       const value = payload[key];
-      if (typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://'))) {
+      if (
+        typeof value === 'string' &&
+        (value.startsWith('http://') || value.startsWith('https://'))
+      ) {
         return value;
       }
     }
@@ -309,8 +349,14 @@ function reproductionStepsFrom(input: {
   evidence: EvidencePayload[];
 }): string[] {
   const correlation = input.evidence.find((item) => item.type === 'correlation');
-  if (correlation?.payload !== null && correlation?.payload !== undefined && Array.isArray(correlation.payload.steps)) {
-    const steps = correlation.payload.steps.filter((step): step is string => typeof step === 'string');
+  if (
+    correlation?.payload !== null &&
+    correlation?.payload !== undefined &&
+    Array.isArray(correlation.payload.steps)
+  ) {
+    const steps = correlation.payload.steps.filter(
+      (step): step is string => typeof step === 'string',
+    );
     if (steps.length > 0) {
       return steps;
     }
@@ -324,8 +370,14 @@ function reproductionStepsFrom(input: {
   }
 
   const consoleEvidence = input.evidence.find((item) => item.type === 'console');
-  if (consoleEvidence?.payload !== null && consoleEvidence?.payload !== undefined && Array.isArray(consoleEvidence.payload.errors)) {
-    const errors = consoleEvidence.payload.errors.filter((error): error is string => typeof error === 'string');
+  if (
+    consoleEvidence?.payload !== null &&
+    consoleEvidence?.payload !== undefined &&
+    Array.isArray(consoleEvidence.payload.errors)
+  ) {
+    const errors = consoleEvidence.payload.errors.filter(
+      (error): error is string => typeof error === 'string',
+    );
     if (errors[0]) {
       steps.push(`Observe the recorded console error: ${errors[0]}`);
     }
@@ -335,9 +387,16 @@ function reproductionStepsFrom(input: {
     (item) => item.type === 'network' || item.type === 'api_exchange',
   );
   if (requestEvidence?.payload !== null && requestEvidence?.payload !== undefined) {
-    const method = typeof requestEvidence.payload.method === 'string' ? requestEvidence.payload.method : 'REQUEST';
-    const url = typeof requestEvidence.payload.url === 'string' ? requestEvidence.payload.url : input.target;
-    const status = typeof requestEvidence.payload.status === 'number' ? ` HTTP ${requestEvidence.payload.status}` : '';
+    const method =
+      typeof requestEvidence.payload.method === 'string'
+        ? requestEvidence.payload.method
+        : 'REQUEST';
+    const url =
+      typeof requestEvidence.payload.url === 'string' ? requestEvidence.payload.url : input.target;
+    const status =
+      typeof requestEvidence.payload.status === 'number'
+        ? ` HTTP ${requestEvidence.payload.status}`
+        : '';
     steps.push(`Observe ${method} ${url}${status}`);
   }
 
