@@ -57,7 +57,10 @@ export function useScanActions({
       }
       toast.add({
         title: 'Unable to scan again',
-        description: errorMessage(error),
+        description:
+          error instanceof ApiError && error.status === 409
+            ? 'A scan is already running. Wait for it to finish, then try again.'
+            : errorMessage(error),
         type: 'error',
       });
     },

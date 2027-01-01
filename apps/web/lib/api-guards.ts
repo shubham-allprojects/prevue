@@ -74,6 +74,9 @@ export function isScanSummary(value: unknown): value is ScanSummary {
     isEmptyOr(value.finishedAt, 'string') &&
     isEmptyOr(value.problemCount, 'number') &&
     isEmptyOr(value.estimatedRemainingSeconds, 'number') &&
+    (value.hasActiveScan === undefined ||
+      value.hasActiveScan === null ||
+      typeof value.hasActiveScan === 'boolean') &&
     isAiUsage(value.aiUsage)
   );
 }

@@ -71,7 +71,10 @@ export function ScanDetailView() {
     ...scanStatusQuery(scanId),
     placeholderData: readCachedScanSummary(queryClient, scanId),
     refetchOnMount: (query) => (isActiveScan(query.state.data?.status ?? '') ? 'always' : true),
-    refetchInterval: (current) => (isActiveScan(current.state.data?.status ?? '') ? 2000 : false),
+    refetchInterval: (current) =>
+      isActiveScan(current.state.data?.status ?? '') || current.state.data?.hasActiveScan === true
+        ? 2000
+        : false,
   });
 
   const scan = scanQuery.data;
@@ -146,6 +149,8 @@ export function ScanDetailView() {
             <ScanActions
               scan={scan}
               mutations={mutations}
+              anotherScanActive={scan.hasActiveScan === true}
+              scanListPending={scan.hasActiveScan === undefined}
               onCancelRequest={() => setCancelOpen(true)}
               onAiRerunRequest={() => setAiConfirmOpen(true)}
             />

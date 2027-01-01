@@ -19,6 +19,7 @@ export type ScanSummary = {
   standardScanId?: string | null;
   reusedStandardScan?: boolean;
   retryable?: boolean;
+  hasActiveScan?: boolean;
   estimatedRemainingSeconds?: number | null;
   aiUsage?: {
     model: string;

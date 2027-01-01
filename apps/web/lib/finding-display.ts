@@ -3,7 +3,7 @@ import type { Finding } from '@/lib/api-types';
 const INTERNAL_ID = /\b[a-z0-9]{20,}\b/gi;
 const CHECK_ID = /\b[a-z][a-z0-9]*(?:\.[a-z0-9_-]+)+\b/gi;
 const HYPHEN_RULE = /\b[a-z]+(?:-[a-z0-9]+)+\b/gi;
-const URL_IN_TEXT = /https?:\/\/[^\s]+/gi;
+const URL_IN_TEXT = /https?:\/\/[^\s]+|\b(?:sha256|nonce)-[A-Za-z0-9+/=]+/gi;
 
 function humanizeCheckId(checkId: string): string {
   const last = checkId.split('.').pop() ?? checkId;

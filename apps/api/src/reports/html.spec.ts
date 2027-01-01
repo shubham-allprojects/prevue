@@ -80,4 +80,76 @@ describe('HTML report export', () => {
     expect(html).not.toContain('Pre-QA');
     expect(html).not.toContain('untested');
   });
+
+  it('keeps recorded URLs and CSP hashes intact', () => {
+    const affectedUrl = 'http://localhost:3100/scans/cmydj35820000egr6gc5dy5m6';
+    const html = renderReportHtml({
+      scanId: 'cmydj35820000egr6gc5dy5m6',
+      applicationId: 'app-1',
+      applicationUrl: 'http://localhost:3100',
+      scanStatus: 'completed',
+      failureReason: null,
+      verdict: 'ready_with_warnings',
+      generatedAt: '2026-12-31T00:00:00.000Z',
+      counts: {
+        routes: 1,
+        elements: 1,
+        testResults: 1,
+        findings: 1,
+        openFindings: 1,
+        introduced: 1,
+        persistent: 0,
+        resolved: 0,
+        reopened: 0,
+        regressions: 0,
+        expectedChanges: 0,
+      },
+      checks: { total: 1, passed: 0, failed: 1, potential: 0, untested: 0 },
+      modules: [],
+      findings: [
+        {
+          fingerprint: `console.error:${affectedUrl}`,
+          title: `console.error failed for ${affectedUrl}.`,
+          description: `Console errors on ${affectedUrl}: hash ('sha256-+2CzKwle/NJ0UvucUOLdugo4JHh0ey6H2Nd6GiSF5V4=').`,
+          severity: 'medium',
+          classification: 'confirmed_defect',
+          status: 'open',
+          comparison: 'introduced',
+          module: 'browser',
+          affectedUrl,
+          reproductionSteps: [`Open ${affectedUrl}`],
+          expectedBehavior: 'The page should load without console errors.',
+          actualBehavior: `Console errors on ${affectedUrl}.`,
+          suggestedFix: 'Suggestion: fix the recorded console error.',
+          evidence: [],
+        },
+      ],
+      findingsBySeverity: { medium: [] },
+      findingsByClassification: { confirmed_defect: [] },
+      coverage: {
+        routes: 1,
+        elements: 1,
+        maxPages: 1,
+        maxDepth: 1,
+        coverageLimited: false,
+        uncoveredRoutes: [],
+        untestedElements: [],
+        untestedAreas: [],
+      },
+      regressionCounts: { introduced: 1, persistent: 0, resolved: 0, reopened: 0 },
+      regression: null,
+      readiness: {
+        verdict: 'ready_with_warnings',
+        blockers: [],
+        warnings: [],
+        limitations: [],
+        disclaimer: 'This Pre-QA assessment is based only on stored scan evidence.',
+      },
+    } as ScanReportResponse);
+
+    expect(html).toContain(`Open ${affectedUrl}`);
+    expect(html).toContain(`console.error on ${affectedUrl}.`);
+    expect(html).toContain('sha256-+2CzKwle/NJ0UvucUOLdugo4JHh0ey6H2Nd6GiSF5V4=');
+    expect(html).not.toContain(`scans/${affectedUrl}`);
+  });
 });

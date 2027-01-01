@@ -38,3 +38,8 @@ test('does not rewrite URLs inside finding details', () => {
     }),
   ).toBe(`Open ${affectedUrl}`);
 });
+
+test('does not rewrite CSP hashes inside finding details', () => {
+  const hash = "hash ('sha256-+2CzKwle/NJ0UvucUOLdugo4JHh0ey6H2Nd6GiSF5V4=')";
+  expect(displayFindingText(hash, { affectedUrl })).toBe(hash);
+});

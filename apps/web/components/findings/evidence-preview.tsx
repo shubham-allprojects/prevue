@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { apiUrl } from '@/lib/api';
 import { evidenceFilePath, formatBytes, typeLabel } from '@/lib/evidence-display';
 import type { EvidencePreviewState } from '@/lib/use-evidence-preview';
+import { evidenceZoomClass } from '@/lib/evidence-zoom';
 import { cn } from '@/lib/utils';
 
 export function EvidencePreview({
@@ -81,9 +82,9 @@ export function EvidencePreview({
             decoding="async"
             className={cn(
               'max-h-112 max-w-full origin-center transition-opacity duration-200 motion-reduce:transition-none',
+              evidenceZoomClass(zoom),
               imageLoaded ? 'opacity-100' : 'pointer-events-none absolute opacity-0',
             )}
-            style={{ transform: `scale(${zoom})` }}
             onLoad={(event) => handleImageLoad(event.currentTarget)}
             onError={handleImageError}
           />

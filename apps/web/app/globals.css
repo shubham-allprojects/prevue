@@ -207,6 +207,40 @@
   overflow: hidden;
 }
 
+.evidence-zoom-50 {
+  transform: scale(0.5);
+}
+.evidence-zoom-75 {
+  transform: scale(0.75);
+}
+.evidence-zoom-100 {
+  transform: scale(1);
+}
+.evidence-zoom-125 {
+  transform: scale(1.25);
+}
+.evidence-zoom-150 {
+  transform: scale(1.5);
+}
+.evidence-zoom-175 {
+  transform: scale(1.75);
+}
+.evidence-zoom-200 {
+  transform: scale(2);
+}
+.evidence-zoom-225 {
+  transform: scale(2.25);
+}
+.evidence-zoom-250 {
+  transform: scale(2.5);
+}
+.evidence-zoom-275 {
+  transform: scale(2.75);
+}
+.evidence-zoom-300 {
+  transform: scale(3);
+}
+
 .scan-progress-running::after {
   content: '';
   position: absolute;

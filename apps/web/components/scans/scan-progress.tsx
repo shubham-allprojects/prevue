@@ -117,14 +117,22 @@ export function ScanProgress({
         aria-valuenow={percent}
         aria-label="Scan progress"
       >
-        <div
+        {/* SVG width is not a CSS style attribute, so the page CSP cannot block the fill. */}
+        <svg
           className={cn(
-            'h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none',
-            progressTone(status),
+            'block h-full w-full',
+            progressTone(status).replace('bg-', 'text-'),
             running ? 'scan-progress-running' : null,
           )}
-          style={{ width: `${percent}%` }}
-        />
+          aria-hidden="true"
+        >
+          <rect
+            className="transition-[width] duration-500 ease-out motion-reduce:transition-none"
+            width={`${percent}%`}
+            height="100%"
+            fill="currentColor"
+          />
+        </svg>
       </div>
       <ScanRemainingTime
         status={status}

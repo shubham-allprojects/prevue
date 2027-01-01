@@ -1,7 +1,7 @@
 import type { MockPrevueApi } from './mock-api.ts';
 import { scanFixture } from './mock-data.ts';
 import { jsonResponse, paginate } from './mock-responses.ts';
-import type { MockResponse } from './mock-types.ts';
+import type { MockResponse, MockScan } from './mock-types.ts';
 
 // Changes whenever the set of recycled scans changes, like the real API.
 function recycleBinVersion(api: MockPrevueApi): string {
@@ -62,7 +62,7 @@ export function handleScanRoutes(
     });
     api.createdScanMode = created.mode;
     api.scans.unshift(created);
-    return jsonResponse({ ...created, routes: [], testResults: [] }, 201);
+    return jsonResponse({ ...withActiveScan(api, created), routes: [], testResults: [] }, 201);
   }
 
   const scanAction = pathname.match(/^\/scans\/([^/]+)\/(pause|resume|cancel|retry|restore)$/);
@@ -78,7 +78,7 @@ export function handleScanRoutes(
       const restored = { ...recycled, restoredAt: new Date().toISOString() };
       api.scans = api.scans.filter((item) => item.id !== scanId);
       api.scans.unshift(restored);
-      return jsonResponse(restored);
+      return jsonResponse(withActiveScan(api, restored));
     }
     const scan = api.scans.find((item) => item.id === scanId);
     if (!scan) {
@@ -103,7 +103,7 @@ export function handleScanRoutes(
       scan.finishedAt = null;
     }
     scan.updatedAt = new Date().toISOString();
-    return jsonResponse({ ...scan, routes: [], testResults: [] });
+    return jsonResponse({ ...withActiveScan(api, scan), routes: [], testResults: [] });
   }
 
   const report = pathname.match(/^\/scans\/[^/]+\/report\.(html|pdf|json)$/);
@@ -124,8 +124,17 @@ export function handleScanRoutes(
     if (!scan) {
       return jsonResponse({ message: 'Scan was not found.' }, 404);
     }
-    return jsonResponse(scan);
+    return jsonResponse(withActiveScan(api, scan));
   }
 
   return null;
+}
+
+function withActiveScan(api: MockPrevueApi, scan: MockScan): MockScan & { hasActiveScan: boolean } {
+  return {
+    ...scan,
+    hasActiveScan: api.scans.some(
+      (item) => item.status === 'queued' || item.status === 'running' || item.status === 'paused',
+    ),
+  };
 }

@@ -10,6 +10,20 @@ export type HtmlScanReport = Omit<ScanReportResponse, 'findings'> & {
 
 const INTERNAL_ID = /\b[a-z0-9]{20,}\b/gi;
 const CHECK_ID = /\b[a-z][a-z0-9]*(?:\.[a-z0-9_-]+)+\b/gi;
+const PROTECTED_TEXT = /https?:\/\/[^\s]+|\b(?:sha256|nonce)-[A-Za-z0-9+/=]+/gi;
+
+// Keep recorded URLs and CSP tokens intact. Replacing ids inside them invents addresses.
+function replaceOutsideProtectedText(text: string, replace: (value: string) => string): string {
+  const tokens: string[] = [];
+  const masked = text.replace(PROTECTED_TEXT, (token) => {
+    tokens.push(token);
+    return `@@TOK${tokens.length - 1}@@`;
+  });
+  return replace(masked).replace(
+    /@@TOK(\d+)@@/g,
+    (_, index: string) => tokens[Number(index)] ?? '',
+  );
+}
 
 export function renderReportHtml(report: HtmlScanReport | ScanReportResponse): string {
   const applicationUrl = report.applicationUrl ?? 'Scanned application';
@@ -78,25 +92,27 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
 }
 
 function displayText(value: string, affectedUrl?: string | null): string {
-  let text = value
+  const text = value
     .replace(/Screenshot stored at \S+/gi, '')
     .replace(/\S+\.png\b/gi, '')
     .trim();
-  INTERNAL_ID.lastIndex = 0;
-  text = text.replace(
-    INTERNAL_ID,
-    affectedUrl && affectedUrl.length > 0 ? affectedUrl : 'this page',
-  );
-  CHECK_ID.lastIndex = 0;
-  text = text.replace(CHECK_ID, (checkId) =>
-    checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,
-  );
-  return text
-    .replace(/\bfailed for\b/gi, 'on')
-    .replace(/\bfailed on\b/gi, 'on')
-    .replace(/\breported a potential issue for\b/gi, 'may have a problem on')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return replaceOutsideProtectedText(text, (masked) => {
+    INTERNAL_ID.lastIndex = 0;
+    let next = masked.replace(
+      INTERNAL_ID,
+      affectedUrl && affectedUrl.length > 0 ? affectedUrl : 'this page',
+    );
+    CHECK_ID.lastIndex = 0;
+    next = next.replace(CHECK_ID, (checkId) =>
+      checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,
+    );
+    return next
+      .replace(/\bfailed for\b/gi, 'on')
+      .replace(/\bfailed on\b/gi, 'on')
+      .replace(/\breported a potential issue for\b/gi, 'may have a problem on')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  });
 }
 
 function humanizeCheckId(checkId: string): string {

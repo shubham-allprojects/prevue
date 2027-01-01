@@ -127,14 +127,24 @@ export class ScanReadsService {
     if (scan === null || scan.deletedAt !== null) {
       throw new NotFoundException(`Scan ${id} was not found.`);
     }
-    return this.withRemainingEstimate(
-      this.toSummary(scan, {
-        applicationUrl: scan.targetApplication.baseUrl,
-        problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
-        aiUsage: scan.aiUsage,
+    const [summary, activeScan] = await Promise.all([
+      this.withRemainingEstimate(
+        this.toSummary(scan, {
+          applicationUrl: scan.targetApplication.baseUrl,
+          problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
+          aiUsage: scan.aiUsage,
+        }),
+        scan,
+      ),
+      this.prisma.scan.findFirst({
+        where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
+        select: { id: true },
       }),
-      scan,
-    );
+    ]);
+    return {
+      ...summary,
+      hasActiveScan: activeScan !== null || this.scanControl.activeScanId() !== null,
+    };
   }
 
   async findDetailsPage(id: string, query: GetScanDto): Promise<PaginatedScanDetails> {

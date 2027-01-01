@@ -16,11 +16,15 @@ import type { ScanActionMutations } from '@/lib/use-scan-actions';
 export function ScanActions({
   scan,
   mutations,
+  anotherScanActive,
+  scanListPending,
   onCancelRequest,
   onAiRerunRequest,
 }: {
   scan: ScanSummary;
   mutations: ScanActionMutations;
+  anotherScanActive: boolean;
+  scanListPending: boolean;
   onCancelRequest: () => void;
   onAiRerunRequest: () => void;
 }) {
@@ -104,7 +108,13 @@ export function ScanActions({
             type="button"
             variant="outline"
             className="w-full sm:w-auto"
-            disabled={rerunMutation.isPending || retryMutation.isPending}
+            disabled={
+              rerunMutation.isPending ||
+              retryMutation.isPending ||
+              scanListPending ||
+              anotherScanActive
+            }
+            aria-describedby={anotherScanActive ? 'scan-again-blocked' : undefined}
             onClick={() => {
               if (scan.mode === 'ai_advanced') {
                 onAiRerunRequest();
@@ -116,6 +126,11 @@ export function ScanActions({
             {rerunMutation.isPending ? <Spinner /> : null}
             {rerunMutation.isPending ? 'Starting…' : 'Scan again'}
           </Button>
+          {anotherScanActive ? (
+            <p id="scan-again-blocked" className="w-full text-xs text-muted-foreground sm:w-auto">
+              A scan is already running.
+            </p>
+          ) : null}
         </>
       )}
     </div>
