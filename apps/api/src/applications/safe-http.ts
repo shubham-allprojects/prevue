@@ -11,9 +11,11 @@ export type SafeHttpResponse = {
   body: Buffer;
 };
 
+const DEFAULT_MAX_BODY_BYTES = 1_000_000;
+
 export async function safeHttpGet(
   url: string,
-  init: { signal: AbortSignal; headers: Record<string, string> },
+  init: { signal: AbortSignal; headers: Record<string, string>; maxBytes?: number },
 ): Promise<SafeHttpResponse> {
   const parsed = new URL(url);
   const requester = parsed.protocol === 'https:' ? httpsRequest : httpRequest;
@@ -34,7 +36,7 @@ export async function safeHttpGet(
         servername: isIP(hostname) === 0 ? hostname : undefined,
       },
       (response) => {
-        collectBody(response)
+        collectBody(response, init.maxBytes ?? DEFAULT_MAX_BODY_BYTES)
           .then((body) => {
             resolve({
               status: response.statusCode ?? 0,
@@ -60,14 +62,47 @@ export async function safeHttpGet(
   });
 }
 
-function collectBody(response: IncomingMessage): Promise<Buffer> {
+function collectBody(response: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const finish = (body: Buffer) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(body);
+    };
+
     response.on('data', (chunk: Buffer | string) => {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      if (settled) {
+        return;
+      }
+      const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      const remaining = maxBytes + 1 - total;
+      if (remaining <= 0) {
+        response.destroy();
+        finish(Buffer.concat(chunks, total));
+        return;
+      }
+      const slice = buffer.byteLength > remaining ? buffer.subarray(0, remaining) : buffer;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (total > maxBytes) {
+        response.destroy();
+        finish(Buffer.concat(chunks, total));
+      }
     });
-    response.on('end', () => resolve(Buffer.concat(chunks)));
-    response.on('error', reject);
+    response.on('end', () => finish(Buffer.concat(chunks, total)));
+    response.on('error', (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(error);
+    });
   });
 }
 

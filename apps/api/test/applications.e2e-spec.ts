@@ -5,6 +5,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { deleteScansForApplications } from './cleanup-scans.js';
 
 type ApplicationBody = {
   id: string;
@@ -36,9 +37,7 @@ describe('Applications (e2e)', () => {
     }
 
     const ids = createdIds.splice(0, createdIds.length);
-    await prisma.scan.deleteMany({
-      where: { targetApplicationId: { in: ids } },
-    });
+    await deleteScansForApplications(prisma, ids);
     await prisma.targetApplication.deleteMany({
       where: { id: { in: ids } },
     });

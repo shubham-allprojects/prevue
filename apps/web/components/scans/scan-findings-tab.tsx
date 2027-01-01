@@ -51,8 +51,9 @@ export function ScanFindingsTab({
   const total = findingsQuery.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / LIST_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
-  const rangeStart = total === 0 ? 0 : (currentPage - 1) * LIST_PAGE_SIZE + 1;
-  const rangeEnd = (currentPage - 1) * LIST_PAGE_SIZE + findings.length;
+  const displayedPage = findingsQuery.data?.page ?? currentPage;
+  const rangeStart = total === 0 ? 0 : (displayedPage - 1) * LIST_PAGE_SIZE + 1;
+  const rangeEnd = (displayedPage - 1) * LIST_PAGE_SIZE + findings.length;
   const filtersActive = search.trim().length > 0 || severityFilter !== 'All Severity';
   const resultSummary = `Showing ${findings.length} of ${total} problems`;
   const severityOptions = [
@@ -176,7 +177,7 @@ export function ScanFindingsTab({
             <>
               <ScanFindingsList scanId={scanId} findings={findings} onOpenFinding={onOpenFinding} />
               <ListPagination
-                page={currentPage}
+                page={displayedPage}
                 pageCount={pageCount}
                 rangeStart={rangeStart}
                 rangeEnd={rangeEnd}

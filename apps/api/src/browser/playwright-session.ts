@@ -83,48 +83,58 @@ export class PlaywrightSession {
     this.blockedRequests = new WeakSet();
     this.blockedUrls = new Set();
     this.blockedDependencies = 0;
-    this.proxy = await startSsrfProxy(origin, allowedOrigins);
-    this.browser = await chromium.launch({
-      headless: true,
-      // Playwright's own Ctrl+C handler exits the process before an interrupted scan is saved.
-      handleSIGINT: false,
-      args: [
-        `--proxy-server=http://127.0.0.1:${this.proxy.port}`,
-        '--proxy-bypass-list=<-loopback>',
-        ...(remoteDebuggingPort === undefined
-          ? []
-          : [`--remote-debugging-port=${remoteDebuggingPort}`]),
-      ],
-    });
-    this.context = await this.browser.newContext({
-      javaScriptEnabled: true,
-      bypassCSP: false,
-    });
-    await this.context.route('**/*', async (route) => {
-      const request = route.request();
-      try {
-        await assertBrowserRequestAllowed(
-          request.url(),
-          origin,
-          request.resourceType() === 'document' || request.isNavigationRequest(),
-          allowedOrigins,
-        );
-        await route.continue();
-      } catch (error) {
-        if (isPolicyBlock(error)) {
-          this.markBlocked(request);
+    try {
+      this.proxy = await startSsrfProxy(origin, allowedOrigins);
+      this.browser = await chromium.launch({
+        headless: true,
+        // Playwright's own Ctrl+C handler exits the process before an interrupted scan is saved.
+        handleSIGINT: false,
+        args: [
+          `--proxy-server=http://127.0.0.1:${this.proxy.port}`,
+          '--proxy-bypass-list=<-loopback>',
+          ...(remoteDebuggingPort === undefined
+            ? []
+            : [`--remote-debugging-port=${remoteDebuggingPort}`]),
+        ],
+      });
+      if (this.cancelled) {
+        throw new Error('Browser session was cancelled.');
+      }
+      this.context = await this.browser.newContext({
+        javaScriptEnabled: true,
+        bypassCSP: false,
+      });
+      await this.context.route('**/*', async (route) => {
+        const request = route.request();
+        try {
+          await assertBrowserRequestAllowed(
+            request.url(),
+            origin,
+            request.resourceType() === 'document' || request.isNavigationRequest(),
+            allowedOrigins,
+          );
+          await route.continue();
+        } catch (error) {
+          if (isPolicyBlock(error)) {
+            this.markBlocked(request);
+          }
+          await route.abort();
         }
-        await route.abort();
+      });
+      // Redirects are not routed again, so the proxy reports those blocks with a response header.
+      this.context.on('response', (response) => {
+        if (response.headers()[BLOCKED_HEADER] !== undefined) {
+          this.markBlocked(response.request());
+        }
+      });
+      this.page = await this.context.newPage();
+      return this.page;
+    } catch (error) {
+      if (this.cancelled) {
+        throw new Error('Browser session was cancelled.', { cause: error });
       }
-    });
-    // Redirects are not routed again, so the proxy reports those blocks with a response header.
-    this.context.on('response', (response) => {
-      if (response.headers()[BLOCKED_HEADER] !== undefined) {
-        this.markBlocked(response.request());
-      }
-    });
-    this.page = await this.context.newPage();
-    return this.page;
+      throw error;
+    }
   }
 
   requirePage(): Page {

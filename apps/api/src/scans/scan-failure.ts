@@ -19,7 +19,7 @@ export function failureReason(error: unknown, fallback: string): string {
   if (isDatabaseError(error)) {
     return DATABASE_FAILURE;
   }
-  return error instanceof Error ? error.message : fallback;
+  return error instanceof Error ? redactAndTruncate(error.message, MAX_LOG_LENGTH) : fallback;
 }
 
 // One log-safe line. Prisma puts the cause last, after the query it was running.

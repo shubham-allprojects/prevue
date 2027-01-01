@@ -1,10 +1,11 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { MAX_PAGE_SIZE } from '../../common/pagination.js';
+import { IsResourceId } from '../../common/resource-id.js';
 
 export class ListScansDto {
   @IsOptional()
-  @IsString()
+  @IsResourceId()
   applicationId?: string;
 
   @IsOptional()

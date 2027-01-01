@@ -9,6 +9,7 @@ import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ScansService } from '../src/scans/scans.service.js';
+import { deleteScansForApplications } from './cleanup-scans.js';
 
 const MODULES = [
   'discovery',
@@ -96,13 +97,7 @@ describe('Scan reporting (e2e)', () => {
       }
     }
 
-    const remaining = await prisma.scan.findMany({
-      where: { targetApplicationId: { in: ids } },
-      orderBy: { createdAt: 'desc' },
-    });
-    for (const scan of remaining) {
-      await prisma.scan.delete({ where: { id: scan.id } });
-    }
+    await deleteScansForApplications(prisma, ids);
     await prisma.targetApplication.deleteMany({
       where: { id: { in: ids } },
     });

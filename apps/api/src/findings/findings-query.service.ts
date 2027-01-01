@@ -30,6 +30,8 @@ import {
 
 export type { FindingFilterOptions, FindingResponse, FindingSummaryResponse };
 
+const MAX_SEARCH_MATCHES = 5_000;
+
 type FindingListItem = FindingResponse | FindingSummaryResponse;
 
 @Injectable()
@@ -308,11 +310,13 @@ export class FindingsQueryService {
       scanIds === null
         ? await this.prisma.$queryRaw<Array<{ findingId: string }>>`
             SELECT "findingId" FROM "FindingFts" WHERE "FindingFts" MATCH ${match}
+            LIMIT ${MAX_SEARCH_MATCHES}
           `
         : await this.prisma.$queryRaw<Array<{ findingId: string }>>`
             SELECT "findingId" FROM "FindingFts"
             WHERE "FindingFts" MATCH ${match}
               AND "scanId" IN (${Prisma.join(scanIds)})
+            LIMIT ${MAX_SEARCH_MATCHES}
           `;
     return rows.map((row) => row.findingId);
   }
@@ -330,11 +334,13 @@ export class FindingsQueryService {
         scanIds === null
           ? await this.prisma.$queryRaw<Array<{ routeId: string }>>`
               SELECT "routeId" FROM "RouteFts" WHERE "RouteFts" MATCH ${match}
+              LIMIT ${MAX_SEARCH_MATCHES}
             `
           : await this.prisma.$queryRaw<Array<{ routeId: string }>>`
               SELECT "routeId" FROM "RouteFts"
               WHERE "RouteFts" MATCH ${match}
                 AND "scanId" IN (${Prisma.join(scanIds)})
+              LIMIT ${MAX_SEARCH_MATCHES}
             `;
       for (const row of rows) {
         routeIds.add(row.routeId);
@@ -350,6 +356,7 @@ export class FindingsQueryService {
           })),
         },
         select: { id: true },
+        take: MAX_SEARCH_MATCHES,
       });
       for (const route of routes) {
         routeIds.add(route.id);
@@ -366,6 +373,7 @@ export class FindingsQueryService {
         routeId: { in: [...routeIds] },
       },
       select: { id: true },
+      take: MAX_SEARCH_MATCHES,
     });
     return elements.map((element) => element.id);
   }

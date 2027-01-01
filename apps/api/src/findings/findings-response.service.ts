@@ -68,7 +68,7 @@ export type FindingSummaryResponse = {
   updatedAt: Date;
 };
 
-type FindingReadContext = {
+export type FindingReadContext = {
   evidenceByScan: Map<
     string,
     Array<{
@@ -406,6 +406,10 @@ export class FindingsResponseService {
       );
     }
     return discoveredUrlByKey;
+  }
+
+  async loadScanEvidenceContext(scanId: string): Promise<FindingReadContext> {
+    return this.loadReadContext([scanId]);
   }
 
   private async loadReadContext(scanIds: string[]): Promise<FindingReadContext> {

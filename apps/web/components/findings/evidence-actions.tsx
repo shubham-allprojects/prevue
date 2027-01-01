@@ -12,6 +12,7 @@ export function EvidenceActions({ preview }: { preview: EvidencePreviewState }) 
     actionError,
     downloadSelected,
     openFullscreen,
+    retryLastAction,
   } = preview;
 
   return (
@@ -54,7 +55,7 @@ export function EvidenceActions({ preview }: { preview: EvidencePreviewState }) 
             variant="outline"
             size="sm"
             disabled={downloadPending}
-            onClick={() => void downloadSelected()}
+            onClick={() => void retryLastAction()}
           >
             {downloadPending ? <Spinner /> : null}
             Retry

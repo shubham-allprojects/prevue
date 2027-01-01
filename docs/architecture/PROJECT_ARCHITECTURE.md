@@ -51,7 +51,7 @@ SQLite is the MVP store because Prevue is a local single-operator tool. Evidence
 | ------------ | ------------------------------------------------------------------------------------------------------------- |
 | Home         | Accept a URL, start a scan, and show previous scan history                                                    |
 | Scan results | Show progress, pause, resume, cancel, findings, evidence, and AI Advanced Scan results when that mode is used |
-| Reports      | Download JSON and HTML reports for a finished scan                                                            |
+| Reports      | Download JSON, HTML, and PDF reports for a finished scan                                                      |
 
 The frontend calls only the NestJS REST API. It does not execute checks, write evidence, or open the SQLite file.
 
@@ -145,6 +145,8 @@ Core entities:
 Indexes follow access patterns: scans by application and created time, findings by scan and severity, and fingerprints unique per scan for re-run comparison.
 
 Deletion of an application is blocked while scans exist, or cascades only through an explicit operator action that also removes evidence files. Schema changes go through Prisma migrations. Visible history keeps the newest 30 finished scans by default. Older finished scans move to the recycle bin for 7 days, then Prevue deletes the scan rows and evidence files.
+
+Some API modules stay longer than 400 lines because each file owns one scan stage or detection engine. Splitting those files would scatter the stage sequence without creating a new responsibility. Web source files stay under 250 lines.
 
 ## Deterministic checks
 

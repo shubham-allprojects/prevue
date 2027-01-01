@@ -71,7 +71,7 @@ pnpm run restore --from "path-to-backup-folder"
 
 Restore writes a new folder under `restored-data` and never replaces `data`.
 
-Prevue does not take automatic backups. The recovery point is the last successful backup. The recovery time is the time to restore that backup and point Prevue at the restored folder. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. New backups are encrypted with AES-256-GCM using `PREVUE_BACKUP_KEY` or `~/.prevue-backup-key`. Keep that key with the backups. Older unencrypted backups still restore. Keep backups on a private disk.
+Prevue does not take automatic backups. The recovery point is the last successful backup. The recovery time is the time to restore that backup and point Prevue at the restored folder. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. New backups are encrypted with AES-256-GCM using `PREVUE_BACKUP_KEY` or `~/.prevue-backup-key`. Keep that key separately from the backups. Older unencrypted backups still restore. Encrypt or replace those leftover folders before relying on them. Keep backups on a private disk.
 
 ## Retention
 

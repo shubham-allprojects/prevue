@@ -16,7 +16,18 @@ export function OwnerLabelClient() {
   }
 
   if (query.isError) {
-    return <span className="inline-block min-w-34" />;
+    return (
+      <span className="inline-flex min-w-34 items-center gap-2">
+        <span>Owner unavailable</span>
+        <button
+          type="button"
+          className="text-xs underline underline-offset-2"
+          onClick={() => void query.refetch()}
+        >
+          Retry
+        </button>
+      </span>
+    );
   }
 
   return (

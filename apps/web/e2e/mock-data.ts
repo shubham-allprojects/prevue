@@ -54,7 +54,7 @@ export function recycledFixture(id: string, applicationUrl: string): MockRecycle
   return {
     ...scanFixture({ id, applicationUrl, problemCount: 1 }),
     deletedAt: '2026-12-31T10:00:00.000Z',
-    purgeAfter: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    purgeAfter: '2999-01-01T00:00:00.000Z',
     restorable: true,
   };
 }

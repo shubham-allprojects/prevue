@@ -18,7 +18,8 @@ export function useRecycleBin(page: number) {
     ...recycleBinListQuery(page),
     refetchOnWindowFocus: true,
     // The list reloads when the shared version changes, so it only retries here after a failure.
-    refetchInterval: (query) => (query.state.status === 'error' ? 5000 : false),
+    refetchInterval: (query) =>
+      query.state.status === 'error' && query.state.fetchFailureCount < 4 ? 5000 : false,
   });
   const recycleBinCount = useQuery({
     ...recycleBinCountQuery(),

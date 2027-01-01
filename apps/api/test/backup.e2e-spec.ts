@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -13,7 +14,14 @@ import {
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createBackup, REPO_ROOT, restoreBackup, verifyBackup } from '../scripts/backup-lib.js';
+import { decryptBackupBytes } from '../scripts/backup-crypto.js';
+import {
+  createBackup,
+  encryptPlaintextBackup,
+  REPO_ROOT,
+  restoreBackup,
+  verifyBackup,
+} from '../scripts/backup-lib.js';
 import { AppModule } from '../src/app.module.js';
 import {
   getEvidenceDir,
@@ -107,6 +115,45 @@ describe('Backup and restore (e2e)', () => {
     } finally {
       restored.close();
     }
+  });
+
+  it('encrypts an older unencrypted backup in place', () => {
+    const { directory, manifest } = backup();
+    for (const file of manifest.files) {
+      const path = resolve(directory, file.path);
+      writeFileSync(path, decryptBackupBytes(readFileSync(path)));
+    }
+    const plaintextManifest = {
+      ...manifest,
+      formatVersion: 1 as const,
+      files: manifest.files.map((file) => {
+        const contents = readFileSync(resolve(directory, file.path));
+        return {
+          path: file.path,
+          byteSize: contents.byteLength,
+          sha256: createHash('sha256').update(contents).digest('hex'),
+        };
+      }),
+    };
+    delete plaintextManifest.encryption;
+    writeFileSync(
+      resolve(directory, 'manifest.json'),
+      `${JSON.stringify(plaintextManifest, null, 2)}\n`,
+    );
+    expect(readFileSync(resolve(directory, 'prevue.db')).subarray(0, 16).toString('utf8')).toBe(
+      'SQLite format 3\0',
+    );
+
+    const encrypted = encryptPlaintextBackup(directory);
+    expect(encrypted.formatVersion).toBe(2);
+    expect(encrypted.encryption).toBe('aes-256-gcm');
+    expect(readFileSync(resolve(directory, 'prevue.db')).subarray(0, 16).toString('utf8')).not.toBe(
+      'SQLite format 3\0',
+    );
+
+    const target = resolve(workDir, 'from-encrypted');
+    restoreBackup({ backup: directory, target, liveDataDir: getPrevueDataDir() });
+    expect(existsSync(resolve(target, 'prevue.db'))).toBe(true);
   });
 
   it('creates a new folder every time and leaves earlier backups unchanged', () => {

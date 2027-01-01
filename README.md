@@ -64,7 +64,8 @@ pnpm run backup --dest "D:/PrevueBackups"
 Each run creates and verifies a new folder, and existing backups are never changed. The default destination is
 `PrevueBackups` in your home folder. Set `PREVUE_BACKUP_DIR` in `apps/api/.env` to change it. New backups are
 encrypted with AES-256-GCM. Set `PREVUE_BACKUP_KEY` in `apps/api/.env`, or keep `~/.prevue-backup-key`. Without
-that key, encrypted backups cannot be restored. Older unencrypted backups still restore. Backups contain scan
+that key, encrypted backups cannot be restored. Store the key separately from the backup folders. Older
+unencrypted backups still restore. Encrypt or replace those leftover folders before relying on them. Backups contain scan
 evidence, so store them somewhere private.
 
 ```bash
@@ -77,7 +78,7 @@ prints the two settings that switch Prevue to the restored copy.
 Evidence folders without a matching scan are moved to `data/evidence-quarantine`. Prevue never deletes them, and
 backups include them.
 
-Prevue does not take automatic backups. The recovery point is the last successful backup. Restore time is the recovery time. Prevue never deletes backup folders. Keep the backup key with the backup folders.
+Prevue does not take automatic backups. The recovery point is the last successful backup. Restore time is the recovery time. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. Keep the backup key separately from the backup folders.
 
 Scan history keeps the newest 30 finished scans by default. Older finished scans stay in the recycle bin for 7 days, then Prevue deletes them with their evidence.
 

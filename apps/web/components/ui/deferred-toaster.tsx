@@ -8,11 +8,13 @@ export function DeferredToaster() {
   useEffect(() => {
     let cancelled = false;
 
-    void import('@/components/ui/toast').then((module) => {
-      if (!cancelled) {
-        setToaster(() => module.Toaster);
-      }
-    });
+    void import('@/components/ui/toast')
+      .then((module) => {
+        if (!cancelled) {
+          setToaster(() => module.Toaster);
+        }
+      })
+      .catch(() => undefined);
 
     return () => {
       cancelled = true;

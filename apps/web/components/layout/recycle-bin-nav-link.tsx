@@ -18,19 +18,29 @@ export function RecycleBinNavLink() {
     refetchInterval: pathname === '/recycle-bin' ? RECYCLE_BIN_PAGE_POLL_MS : OTHER_PAGES_POLL_MS,
     select: (data) => data.total,
   });
-  const count = recycleBinQuery.data ?? 0;
+  const count = recycleBinQuery.data;
+  const countUnavailable = recycleBinQuery.isError && count === undefined;
+  const label = countUnavailable
+    ? 'Recycle Bin, count unavailable'
+    : count !== undefined && count > 0
+      ? `Recycle Bin, ${count} recycled scans`
+      : 'Recycle Bin';
 
   return (
     <Link
       href="/recycle-bin"
       tabIndex={0}
       prefetch
-      title="Recycle Bin"
-      aria-label={count > 0 ? `Recycle Bin, ${count} recycled scans` : 'Recycle Bin'}
+      title={countUnavailable ? 'Recycle Bin count unavailable' : 'Recycle Bin'}
+      aria-label={label}
       className="relative inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <Trash2Icon className="size-4" />
-      {count > 0 ? (
+      {countUnavailable ? (
+        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-2xs font-medium text-white">
+          !
+        </span>
+      ) : count !== undefined && count > 0 ? (
         <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-2xs font-medium text-primary-foreground">
           {count}
         </span>

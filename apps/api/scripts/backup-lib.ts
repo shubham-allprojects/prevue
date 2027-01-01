@@ -122,6 +122,54 @@ export function verifyBackup(directory: string): BackupManifest {
   return manifest;
 }
 
+// Encrypts an older unencrypted backup in place after verifying it.
+export function encryptPlaintextBackup(directory: string): BackupManifest {
+  const manifest = verifyBackup(directory);
+  if (manifest.formatVersion === 2) {
+    return manifest;
+  }
+
+  const partial = `${directory}.encrypting`;
+  if (existsSync(partial)) {
+    throw new BackupError(
+      `An unfinished backup encryption already exists at ${partial}. Review it before retrying.`,
+    );
+  }
+
+  mkdirSync(partial);
+  try {
+    const encryptedFiles: FileEntry[] = [];
+    for (const file of manifest.files) {
+      const source = resolve(directory, file.path);
+      const destination = resolve(partial, file.path);
+      copyAndHash(source, destination, file.sha256);
+      encryptedFiles.push(encryptStoredFile(destination, file.path));
+    }
+    const encryptedManifest: BackupManifest = {
+      ...manifest,
+      formatVersion: 2,
+      encryption: 'aes-256-gcm',
+      files: encryptedFiles,
+    };
+    writeFileSync(
+      resolve(partial, MANIFEST_FILE),
+      `${JSON.stringify(encryptedManifest, null, 2)}\n`,
+    );
+    verifyBackup(partial);
+
+    for (const file of encryptedManifest.files) {
+      writeFileSync(resolve(directory, file.path), readFileSync(resolve(partial, file.path)));
+    }
+    writeFileSync(
+      resolve(directory, MANIFEST_FILE),
+      `${JSON.stringify(encryptedManifest, null, 2)}\n`,
+    );
+    return verifyBackup(directory);
+  } finally {
+    rmSync(partial, { recursive: true, force: true });
+  }
+}
+
 // Restores into a new folder only, so the data in use is never overwritten.
 export function restoreBackup(options: {
   backup: string;

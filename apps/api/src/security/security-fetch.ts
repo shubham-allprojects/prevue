@@ -27,6 +27,7 @@ export async function securityGet(
     const response = await safeHttpGet(normalized, {
       signal: controller.signal,
       headers: { accept: 'text/html, application/json, text/plain, */*' },
+      maxBytes: MAX_BODY_BYTES,
     });
     return {
       url: normalized,

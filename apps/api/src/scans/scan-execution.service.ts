@@ -158,7 +158,7 @@ export class ScanExecutionService {
         await this.requireHost().persistInterruptedCheckpoint(INTERRUPTED_REASON);
         return;
       }
-      if (this.isCancellationError(error)) {
+      if (this.wasCancelled(error)) {
         await this.requireHost().saveOutcome(scanId, {
           status: 'cancelled',
           reason: this.cancellationReason(error),
@@ -228,7 +228,7 @@ export class ScanExecutionService {
         await work();
         return;
       } catch (error) {
-        if (this.isCancellationError(error) || this.scanControl.isCancelled()) {
+        if (this.wasCancelled(error)) {
           throw error;
         }
         const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
@@ -324,6 +324,10 @@ export class ScanExecutionService {
     );
   }
 
+  private wasCancelled(error: unknown): boolean {
+    return this.isCancellationError(error) || this.scanControl.isCancelled();
+  }
+
   private isCancellationError(error: unknown): boolean {
     return (
       error instanceof ScanCancelledSignal ||
@@ -342,6 +346,9 @@ export class ScanExecutionService {
   }
 
   private cancellationReason(error: unknown): string {
+    if (this.scanControl.isCancelled() && !this.isCancellationError(error)) {
+      return 'Scan was cancelled.';
+    }
     if (error instanceof ScanCancelledSignal) {
       return 'Scan was cancelled.';
     }
@@ -437,7 +444,7 @@ export class ScanExecutionService {
       await this.requireHost().finish(nested.id, 'completed', null);
     } catch (error) {
       if (!this.scanControl.isInterrupted()) {
-        const outcome = this.isCancellationError(error)
+        const outcome = this.wasCancelled(error)
           ? { status: 'cancelled' as const, reason: this.cancellationReason(error) }
           : { status: 'failed' as const, reason: failureReason(error, 'Standard Scan failed.') };
         await this.requireHost()

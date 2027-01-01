@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module.js';
 import { DiscoveryService } from '../src/discovery/discovery.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ScansService } from '../src/scans/scans.service.js';
+import { deleteScansForApplications } from './cleanup-scans.js';
 
 type DiscoveryBody = {
   id: string;
@@ -65,9 +66,7 @@ describe('Discovery (e2e)', () => {
       }
     }
 
-    await prisma.scan.deleteMany({
-      where: { targetApplicationId: { in: ids } },
-    });
+    await deleteScansForApplications(prisma, ids);
     await prisma.targetApplication.deleteMany({
       where: { id: { in: ids } },
     });

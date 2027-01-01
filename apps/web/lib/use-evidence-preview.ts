@@ -5,6 +5,7 @@ import type { FindingEvidence } from '@/lib/api-types';
 import { evidenceFilePath, fileNameFromPath } from '@/lib/evidence-display';
 
 type PreviewPayload = { kind: 'text'; text: string } | { kind: 'unsupported' };
+type EvidenceAction = 'download' | 'fullscreen';
 
 export type EvidencePreviewState = ReturnType<typeof useEvidencePreview>;
 
@@ -26,6 +27,7 @@ export function useEvidencePreview({
   const [imageLoaded, setImageLoaded] = useState(false);
   const [downloadPending, setDownloadPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [lastFailedAction, setLastFailedAction] = useState<EvidenceAction | null>(null);
   const [previewAttempt, setPreviewAttempt] = useState(0);
 
   const resolvedId = evidence.some((item) => item.id === selectedId)
@@ -91,6 +93,7 @@ export function useEvidencePreview({
     setImageFailed(false);
     setImageLoaded(false);
     setActionError(null);
+    setLastFailedAction(null);
     setPreviewAttempt(0);
   }
 
@@ -126,6 +129,7 @@ export function useEvidencePreview({
     }
     setDownloadPending(true);
     setActionError(null);
+    setLastFailedAction(null);
     try {
       await apiDownload(
         evidenceFilePath(findingId, selected, true),
@@ -133,6 +137,7 @@ export function useEvidencePreview({
       );
     } catch (error) {
       setActionError(errorMessage(error, 'The evidence file could not be downloaded.'));
+      setLastFailedAction('download');
     } finally {
       setDownloadPending(false);
     }
@@ -144,6 +149,7 @@ export function useEvidencePreview({
       return;
     }
     setActionError(null);
+    setLastFailedAction(null);
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
@@ -152,7 +158,16 @@ export function useEvidencePreview({
       await node.requestFullscreen();
     } catch (error) {
       setActionError(errorMessage(error, 'Fullscreen preview is unavailable in this browser.'));
+      setLastFailedAction('fullscreen');
     }
+  }
+
+  async function retryLastAction() {
+    if (lastFailedAction === 'fullscreen') {
+      await openFullscreen();
+      return;
+    }
+    await downloadSelected();
   }
 
   return {
@@ -171,6 +186,7 @@ export function useEvidencePreview({
     previewAttempt,
     downloadPending,
     actionError,
+    lastFailedAction,
     selectItem,
     selectIndex,
     handleImageLoad,
@@ -178,5 +194,6 @@ export function useEvidencePreview({
     retryPreview,
     downloadSelected,
     openFullscreen,
+    retryLastAction,
   };
 }

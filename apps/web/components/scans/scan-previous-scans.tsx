@@ -19,6 +19,7 @@ export function ScanPreviousScans() {
   const queryClient = useQueryClient();
   const page = readPageParam(searchParams.get('page'));
   const { scansQuery, scans, totalScans, pageCount } = useScanHistory(page);
+  const displayedPage = scansQuery.data?.page ?? page;
 
   function setPage(nextPage: number) {
     router.push(scansListHref(nextPage));
@@ -64,10 +65,10 @@ export function ScanPreviousScans() {
         >
           <ScanHistoryList scans={scans} />
           <ListPagination
-            page={page}
+            page={displayedPage}
             pageCount={pageCount}
-            rangeStart={totalScans === 0 ? 0 : (page - 1) * LIST_PAGE_SIZE + 1}
-            rangeEnd={(page - 1) * LIST_PAGE_SIZE + scans.length}
+            rangeStart={totalScans === 0 ? 0 : (displayedPage - 1) * LIST_PAGE_SIZE + 1}
+            rangeEnd={(displayedPage - 1) * LIST_PAGE_SIZE + scans.length}
             total={totalScans}
             noun="scans"
             onPageChange={setPage}

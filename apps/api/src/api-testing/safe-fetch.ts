@@ -43,6 +43,7 @@ export async function safeGet(
     const response = await safeHttpGet(normalized, {
       signal: controller.signal,
       headers: { accept: 'application/json, text/plain, */*' },
+      maxBytes: limits.maxResponseBytes,
     });
 
     if (response.status >= 300 && response.status < 400) {

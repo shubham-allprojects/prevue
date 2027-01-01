@@ -102,45 +102,39 @@ export class ScanReadsService {
     };
   }
 
-  async findOne(id: string, view: 'status'): Promise<ScanSummary>;
-  async findOne(id: string, view?: 'full'): Promise<ScanDetails>;
-  async findOne(id: string, view: 'full' | 'status' = 'full'): Promise<ScanDetails | ScanSummary> {
-    if (view === 'status') {
-      const scan = await this.prisma.scan.findUnique({
-        where: { id },
-        select: {
-          id: true,
-          targetApplicationId: true,
-          status: true,
-          currentStage: true,
-          progressPercent: true,
-          failureReason: true,
-          startedAt: true,
-          finishedAt: true,
-          createdAt: true,
-          updatedAt: true,
-          restoredAt: true,
-          deletedAt: true,
-          configSnapshot: true,
-          standardScanId: true,
-          targetApplication: { select: { baseUrl: true } },
-          aiUsage: true,
-        },
-      });
-      if (scan === null || scan.deletedAt !== null) {
-        throw new NotFoundException(`Scan ${id} was not found.`);
-      }
-      return this.withRemainingEstimate(
-        this.toSummary(scan, {
-          applicationUrl: scan.targetApplication.baseUrl,
-          problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
-          aiUsage: scan.aiUsage,
-        }),
-        scan,
-      );
+  async findOne(id: string): Promise<ScanSummary> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        targetApplicationId: true,
+        status: true,
+        currentStage: true,
+        progressPercent: true,
+        failureReason: true,
+        startedAt: true,
+        finishedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        restoredAt: true,
+        deletedAt: true,
+        configSnapshot: true,
+        standardScanId: true,
+        targetApplication: { select: { baseUrl: true } },
+        aiUsage: true,
+      },
+    });
+    if (scan === null || scan.deletedAt !== null) {
+      throw new NotFoundException(`Scan ${id} was not found.`);
     }
-
-    return this.readScanDetails(id);
+    return this.withRemainingEstimate(
+      this.toSummary(scan, {
+        applicationUrl: scan.targetApplication.baseUrl,
+        problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
+        aiUsage: scan.aiUsage,
+      }),
+      scan,
+    );
   }
 
   async findDetailsPage(id: string, query: GetScanDto): Promise<PaginatedScanDetails> {
@@ -211,50 +205,6 @@ export class ScanReadsService {
         limit,
         total: testResultTotal,
       },
-    };
-  }
-
-  private async readScanDetails(id: string): Promise<ScanDetails> {
-    const details = await this.readScanSummaryDetails(id);
-    const [routes, elements, testResults] = await Promise.all([
-      this.prisma.discoveredRoute.findMany({
-        where: { scanId: details.sourceScanId },
-        orderBy: { createdAt: 'asc' },
-      }),
-      this.prisma.discoveredElement.findMany({
-        where: { scanId: details.sourceScanId },
-        orderBy: { createdAt: 'asc' },
-      }),
-      this.prisma.testResult.findMany({
-        where: { scanId: details.sourceScanId },
-        orderBy: { createdAt: 'asc' },
-      }),
-    ]);
-
-    return {
-      ...details.summary,
-      limits: details.limits,
-      routes: routes.map((route) => ({
-        id: route.id,
-        url: route.url,
-        httpStatus: route.httpStatus,
-        title: route.title,
-        discoverySource: route.discoverySource,
-      })),
-      elements: elements.map((element) => ({
-        id: element.id,
-        routeId: element.routeId,
-        role: element.role,
-        name: element.name,
-        selectorHint: element.selectorHint,
-        isInteractive: element.isInteractive,
-      })),
-      testResults: testResults.map((result) => ({
-        id: result.id,
-        checkId: result.checkId,
-        target: result.target,
-        outcome: result.outcome,
-      })),
     };
   }
 

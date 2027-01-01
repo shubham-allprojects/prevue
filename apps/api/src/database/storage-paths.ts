@@ -1,4 +1,6 @@
-import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 
 function apiRoot(): string {
@@ -77,7 +79,53 @@ export function resolveSqliteDatabaseUrl(): string {
   return toSqliteUrl(getSqliteDatabasePath());
 }
 
+function windowsAccount(): string {
+  const domain = process.env.USERDOMAIN?.trim();
+  const username = process.env.USERNAME?.trim() || userInfo().username;
+  return domain ? `${domain}\\${username}` : username;
+}
+
+function restrictDirectoryAccess(directory: string): void {
+  try {
+    if (process.platform === 'win32') {
+      const account = windowsAccount();
+      // Grant first so removing inherited Users access cannot lock out the current process.
+      execFileSync('icacls', [directory, '/grant:r', `${account}:(OI)(CI)F`, '/T'], {
+        stdio: 'ignore',
+      });
+      execFileSync('icacls', [directory, '/inheritance:d', '/T'], { stdio: 'ignore' });
+      execFileSync(
+        'icacls',
+        [directory, '/remove:g', 'BUILTIN\\Users', 'NT AUTHORITY\\Authenticated Users', '/T'],
+        { stdio: 'ignore' },
+      );
+      execFileSync(
+        'icacls',
+        [
+          directory,
+          '/grant:r',
+          `${account}:(OI)(CI)F`,
+          'SYSTEM:(OI)(CI)F',
+          'Administrators:(OI)(CI)F',
+          '/T',
+        ],
+        { stdio: 'ignore' },
+      );
+      return;
+    }
+    chmodSync(directory, 0o700);
+  } catch {
+    // Directory creation still succeeded. A later start can retry the permission change.
+  }
+}
+
 export function ensureStorageDirectories(): void {
-  mkdirSync(getPrevueDataDir(), { recursive: true });
-  mkdirSync(getEvidenceDir(), { recursive: true });
+  const dataDir = getPrevueDataDir();
+  const evidenceDir = getEvidenceDir();
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(evidenceDir, { recursive: true });
+  // Isolated e2e copies are temporary and must stay writable by the test process.
+  if (!process.env.PREVUE_E2E_RUN_DIR) {
+    restrictDirectoryAccess(dataDir);
+  }
 }

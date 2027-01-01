@@ -1,12 +1,11 @@
-import { IsOptional, IsString, MinLength } from 'class-validator';
+import { IsOptional } from 'class-validator';
+import { IsResourceId } from '../../common/resource-id.js';
 
 export class RegressionQueryDto {
-  @IsString()
-  @MinLength(1)
+  @IsResourceId()
   scanId!: string;
 
   @IsOptional()
-  @IsString()
-  @MinLength(1)
+  @IsResourceId()
   baselineScanId?: string;
 }

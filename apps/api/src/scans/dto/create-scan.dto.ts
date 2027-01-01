@@ -1,9 +1,9 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsResourceId } from '../../common/resource-id.js';
 
 export class CreateScanDto {
-  @IsString()
-  @MinLength(1)
+  @IsResourceId()
   applicationId!: string;
 
   @IsOptional()
@@ -44,7 +44,6 @@ export class CreateScanDto {
   openApiUrl?: string;
 
   @IsOptional()
-  @IsString()
-  @MinLength(1)
+  @IsResourceId()
   parentScanId?: string;
 }

@@ -125,6 +125,7 @@ export class FindingsService {
     const results = await this.prisma.testResult.findMany({ where: { scanId } });
     const existing = await this.prisma.finding.findMany({ where: { scanId } });
     const existingFingerprints = new Set(existing.map((finding) => finding.fingerprint));
+    const evidenceContext = await this.findingsResponse.loadScanEvidenceContext(scanId);
 
     for (const result of results) {
       if (!ACTIONABLE_OUTCOMES.has(result.outcome)) {
@@ -149,6 +150,7 @@ export class FindingsService {
         scanId,
         result.checkId,
         result.target,
+        evidenceContext,
       );
       if (evidence.length === 0) {
         continue;
@@ -164,22 +166,25 @@ export class FindingsService {
 
       const classification = classifyOutcome(result.outcome);
       try {
-        const finding = await this.prisma.finding.create({
-          data: {
-            scanId,
-            fingerprint,
-            classification,
-            module: moduleForCheck(result.checkId),
-            severity: classifySeverity(result.checkId, classification),
-            title: this.titleFor(result.checkId, result.target, classification),
-            status: 'open',
-          },
+        await this.prisma.$transaction(async (tx) => {
+          const finding = await tx.finding.create({
+            data: {
+              scanId,
+              fingerprint,
+              classification,
+              module: moduleForCheck(result.checkId),
+              severity: classifySeverity(result.checkId, classification),
+              title: this.titleFor(result.checkId, result.target, classification),
+              status: 'open',
+            },
+          });
+          await this.attachEvidence(
+            finding.id,
+            evidence.map((item) => item.id),
+            tx,
+          );
         });
         existingFingerprints.add(fingerprint);
-        await this.attachEvidence(
-          finding.id,
-          evidence.map((item) => item.id),
-        );
       } catch (error) {
         if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
           throw error;
@@ -197,6 +202,7 @@ export class FindingsService {
     const resultByFingerprint = new Map(
       results.map((result) => [fingerprintFor(result.checkId, result.target), result]),
     );
+    const evidenceContext = await this.findingsResponse.loadScanEvidenceContext(scanId);
 
     for (const finding of findings) {
       if (finding.fingerprint.startsWith('ai.explore:')) {
@@ -206,11 +212,19 @@ export class FindingsService {
       const target = targetParts.join(':');
       const result = resultByFingerprint.get(finding.fingerprint);
       const classification = classifyOutcome(result?.outcome ?? 'fail', finding.classification);
-      const matched = await this.findingsResponse.matchEvidence(scanId, checkId, target);
-      await this.attachEvidence(
-        finding.id,
-        matched.map((item) => item.id),
+      const matched = await this.findingsResponse.matchEvidence(
+        scanId,
+        checkId,
+        target,
+        evidenceContext,
       );
+      await this.prisma.$transaction(async (tx) => {
+        await this.attachEvidence(
+          finding.id,
+          matched.map((item) => item.id),
+          tx,
+        );
+      });
       const attached = await this.prisma.evidence.findMany({ where: { findingId: finding.id } });
       // The recorded observation explains a finding best, so it comes first.
       const evidence = [
@@ -322,17 +336,21 @@ export class FindingsService {
     }
   }
 
-  private async attachEvidence(findingId: string, evidenceIds: string[]): Promise<void> {
-    for (const id of evidenceIds) {
-      const current = await this.prisma.evidence.findUnique({ where: { id } });
-      if (current === null || (current.findingId !== null && current.findingId !== findingId)) {
-        continue;
-      }
-      await this.prisma.evidence.update({
-        where: { id },
-        data: { findingId },
-      });
+  private async attachEvidence(
+    findingId: string,
+    evidenceIds: string[],
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<void> {
+    if (evidenceIds.length === 0) {
+      return;
     }
+    await db.evidence.updateMany({
+      where: {
+        id: { in: evidenceIds },
+        OR: [{ findingId: null }, { findingId }],
+      },
+      data: { findingId },
+    });
   }
 
   private titleFor(checkId: string, target: string, classification: FindingClass): string {

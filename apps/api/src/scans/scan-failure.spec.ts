@@ -20,7 +20,8 @@ describe('scan failures', () => {
   it('keeps other failure reasons and redacts secrets in logs', () => {
     const error = new Error('Page failed: password=hunter2-Zx81');
     expect(isDatabaseError(error)).toBe(false);
-    expect(failureReason(error, 'fallback')).toBe(error.message);
+    expect(failureReason(error, 'fallback')).toContain('Page failed');
+    expect(failureReason(error, 'fallback')).not.toContain('hunter2');
     expect(failureReason('text', 'fallback')).toBe('fallback');
     expect(describeFailure(error)).toContain('Page failed');
     expect(describeFailure(error)).not.toContain('hunter2');

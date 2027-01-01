@@ -37,7 +37,7 @@ import {
   readScanLimits,
   type PaginatedScanDetails,
 } from './scan-reads.service.js';
-import type { PaginatedScans, ScanDetails, ScanSummary } from './scan-types.js';
+import type { PaginatedScans, ScanSummary } from './scan-types.js';
 import { ScanControl } from './scan-control.js';
 
 export type { PaginatedScans, ScanDetails, ScanSummary } from './scan-types.js';
@@ -206,17 +206,15 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
       });
       return created;
     });
-    return this.findOne(scan.id, 'status');
+    return this.findOne(scan.id);
   }
 
   async findAll(query: ListScansDto = {}): Promise<PaginatedScans> {
     return this.scanReads.findAll(query);
   }
 
-  async findOne(id: string, view: 'status'): Promise<ScanSummary>;
-  async findOne(id: string, view?: 'full'): Promise<ScanDetails>;
-  async findOne(id: string, view: 'full' | 'status' = 'full'): Promise<ScanDetails | ScanSummary> {
-    return view === 'status' ? this.scanReads.findOne(id, 'status') : this.scanReads.findOne(id);
+  findOne(id: string): Promise<ScanSummary> {
+    return this.scanReads.findOne(id);
   }
 
   findDetailsPage(id: string, query: GetScanDto): Promise<PaginatedScanDetails> {
@@ -226,7 +224,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
   async pause(id: string): Promise<ScanSummary> {
     const scan = await this.requireScan(id);
     if (scan.status === 'paused') {
-      return this.findOne(id, 'status');
+      return this.findOne(id);
     }
     if (scan.status !== 'queued' && scan.status !== 'running') {
       throw new ConflictException('Only a queued or running scan can be paused.');
@@ -259,10 +257,10 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
         this.scanControl.isPauseRequested()
       ) {
         this.scanControl.requestResume(id);
-        return this.findOne(id, 'status');
+        return this.findOne(id);
       }
       if (scan.status === 'running' || scan.status === 'queued') {
-        return this.findOne(id, 'status');
+        return this.findOne(id);
       }
       throw new ConflictException('Only a paused scan can be resumed.');
     }
@@ -283,7 +281,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
   async cancel(id: string): Promise<ScanSummary> {
     const scan = await this.requireScan(id);
     if (scan.status === 'cancelled') {
-      return this.findOne(id, 'status');
+      return this.findOne(id);
     }
     if (!isActiveScanStatus(scan.status)) {
       throw new ConflictException('Only a queued, running, or paused scan can be cancelled.');
@@ -302,7 +300,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
         this.scanControl.release(id);
       }
     }
-    return this.findOne(id, 'status');
+    return this.findOne(id);
   }
 
   async retry(id: string): Promise<ScanSummary> {
@@ -349,7 +347,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
         mode,
       });
     });
-    return this.findOne(id, 'status');
+    return this.findOne(id);
   }
 
   async finish(
@@ -554,13 +552,13 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     const deadline = Date.now() + PAUSE_WAIT_MS;
     while (Date.now() < deadline) {
       this.assertAcceptingScans();
-      const scan = await this.findOne(id, 'status');
+      const scan = await this.findOne(id);
       if (statuses.includes(scan.status)) {
         return scan;
       }
       await delay(50);
     }
-    return this.findOne(id, 'status');
+    return this.findOne(id);
   }
 
   private async requireScan(id: string) {

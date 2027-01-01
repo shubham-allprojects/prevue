@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { IdParamDto } from '../common/id-params.dto.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
 import { GetScanDto, ListScansDto } from './dto/list-scans.dto.js';
 import {
@@ -38,37 +39,37 @@ export class ScansController {
 
   @Get(':id')
   async findOne(
-    @Param('id') id: string,
+    @Param() params: IdParamDto,
     @Query() query: GetScanDto,
   ): Promise<PaginatedScanDetails | ScanSummary> {
     if (query.view === 'status') {
-      return this.scansService.findOne(id, 'status');
+      return this.scansService.findOne(params.id);
     }
-    return this.scansService.findDetailsPage(id, query);
+    return this.scansService.findDetailsPage(params.id, query);
   }
 
   @Post(':id/restore')
-  restore(@Param('id') id: string): Promise<ScanSummary> {
-    return this.scanRetentionService.restore(id);
+  restore(@Param() params: IdParamDto): Promise<ScanSummary> {
+    return this.scanRetentionService.restore(params.id);
   }
 
   @Post(':id/pause')
-  pause(@Param('id') id: string): Promise<ScanSummary> {
-    return this.scansService.pause(id);
+  pause(@Param() params: IdParamDto): Promise<ScanSummary> {
+    return this.scansService.pause(params.id);
   }
 
   @Post(':id/resume')
-  resume(@Param('id') id: string): Promise<ScanSummary> {
-    return this.scansService.resume(id);
+  resume(@Param() params: IdParamDto): Promise<ScanSummary> {
+    return this.scansService.resume(params.id);
   }
 
   @Post(':id/cancel')
-  cancel(@Param('id') id: string): Promise<ScanSummary> {
-    return this.scansService.cancel(id);
+  cancel(@Param() params: IdParamDto): Promise<ScanSummary> {
+    return this.scansService.cancel(params.id);
   }
 
   @Post(':id/retry')
-  retry(@Param('id') id: string): Promise<ScanSummary> {
-    return this.scansService.retry(id);
+  retry(@Param() params: IdParamDto): Promise<ScanSummary> {
+    return this.scansService.retry(params.id);
   }
 }

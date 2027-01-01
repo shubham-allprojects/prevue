@@ -1,6 +1,6 @@
-import { IsString } from 'class-validator';
+import { IsResourceId } from '../../common/resource-id.js';
 
 export class FindingFilterOptionsDto {
-  @IsString()
+  @IsResourceId()
   scanId!: string;
 }

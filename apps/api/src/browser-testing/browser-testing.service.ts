@@ -38,6 +38,7 @@ const BLOCKED_BY_PREVUE = 'Blocked by the Prevue network policy.';
 // Errors an application raises when a request it depends on does not go through.
 const REQUEST_FAILURE_PATTERN = /failed to fetch|networkerror|load failed|network error/i;
 const RESPONSE_BODY_LIMIT = 4000;
+const MAX_BROWSER_BODY_BYTES = 1_000_000;
 
 @Injectable()
 export class BrowserTestingService implements BrowserElementHost {
@@ -74,9 +75,17 @@ export class BrowserTestingService implements BrowserElementHost {
     });
 
     this.scanControl.throwIfCancelled();
-    const page = await this.session.open(origin, {
-      allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
-    });
+    let page: Page;
+    try {
+      page = await this.session.open(origin, {
+        allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+      });
+    } catch (error) {
+      if (this.isCancelled()) {
+        throw new BrowserTestingCancelledError();
+      }
+      throw error;
+    }
     this.scanControl.throwIfCancelled();
     const total = Math.max(routes.length, 1);
     let completed = 0;
@@ -226,14 +235,28 @@ export class BrowserTestingService implements BrowserElementHost {
       };
       evidence.requests.push(observation);
       if (this.shouldCaptureBody(observation)) {
-        evidence.bodyJobs.push(
-          response
-            .text()
-            .then((body) => {
-              observation.body = redactAndTruncate(body, RESPONSE_BODY_LIMIT);
-            })
-            .catch(() => undefined),
-        );
+        const rawLength = response.headers()['content-length'];
+        const declaredLength =
+          rawLength == null || rawLength === '' ? Number.NaN : Number(rawLength);
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_BROWSER_BODY_BYTES) {
+          observation.body = redactAndTruncate(
+            'Response body exceeded the capture limit.',
+            RESPONSE_BODY_LIMIT,
+          );
+        } else {
+          evidence.bodyJobs.push(
+            response
+              .body()
+              .then((body) => {
+                const slice =
+                  body.byteLength > MAX_BROWSER_BODY_BYTES
+                    ? body.subarray(0, RESPONSE_BODY_LIMIT)
+                    : body;
+                observation.body = redactAndTruncate(slice.toString('utf8'), RESPONSE_BODY_LIMIT);
+              })
+              .catch(() => undefined),
+          );
+        }
       }
     };
     const onObservedRequestFailed = (request: Request) => {

@@ -97,7 +97,7 @@ test.describe('visual layout', () => {
       caret: 'hide',
       fullPage: true,
       // Date lines change with the current time. The line is full width so the mask stays the same size.
-      mask: [page.locator('article li p').filter({ hasText: 'Removed' })],
+      mask: [page.locator('article li div.min-w-0')],
     });
   });
 });

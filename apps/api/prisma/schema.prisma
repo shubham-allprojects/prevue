@@ -243,3 +243,6 @@ model Evidence {
   @@index([scanId])
   @@index([findingId])
 }
+
+// FindingFts and RouteFts are SQLite FTS5 virtual tables created by SQL migrations and kept in sync by triggers.
+// Prisma Client cannot query them as models. Search uses $queryRaw with a result limit.

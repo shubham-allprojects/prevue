@@ -9,20 +9,35 @@ export type OpenApiDocument = {
 };
 
 export function parseOpenApiDocument(raw: string): OpenApiDocument {
-  const parsed = JSON.parse(raw) as {
-    paths?: Record<string, Record<string, OpenApiPathItem>>;
-  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return { operations: [] };
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { operations: [] };
+  }
+
+  const paths = (parsed as { paths?: unknown }).paths;
+  if (paths === null || typeof paths !== 'object' || Array.isArray(paths)) {
+    return { operations: [] };
+  }
+
   const operations: OpenApiOperation[] = [];
 
-  for (const [path, methods] of Object.entries(parsed.paths ?? {})) {
-    for (const [method, operation] of Object.entries(methods)) {
+  for (const [path, methods] of Object.entries(paths as Record<string, unknown>)) {
+    if (methods === null || typeof methods !== 'object' || Array.isArray(methods)) {
+      continue;
+    }
+    for (const [method, operation] of Object.entries(methods as Record<string, unknown>)) {
       if (method.startsWith('x-') || typeof operation !== 'object' || operation === null) {
         continue;
       }
       operations.push({
         method: method.toUpperCase(),
         path,
-        requiredFields: readRequiredFields(operation),
+        requiredFields: readRequiredFields(operation as OpenApiPathItem),
       });
     }
   }

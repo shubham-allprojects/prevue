@@ -10,6 +10,7 @@ import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir, getEvidenceQuarantineDir } from '../src/database/storage-paths.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ScanRetentionService } from '../src/scans/scan-retention.service.js';
+import { deleteScansForApplications } from './cleanup-scans.js';
 
 type ScanBody = {
   id: string;
@@ -68,13 +69,7 @@ describe('Scan retention (e2e)', () => {
       where: { targetApplicationId: { in: ids } },
       select: { id: true },
     });
-    await prisma.scan.updateMany({
-      where: { parentScanId: { in: scans.map((scan) => scan.id) } },
-      data: { parentScanId: null },
-    });
-    await prisma.scan.deleteMany({
-      where: { targetApplicationId: { in: ids } },
-    });
+    await deleteScansForApplications(prisma, ids);
     await prisma.targetApplication.deleteMany({
       where: { id: { in: ids } },
     });

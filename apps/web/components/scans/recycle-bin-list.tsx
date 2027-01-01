@@ -54,7 +54,7 @@ export function RecycleBinList({
               key={scan.id}
               className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate font-medium" title={url}>
                   {url}
                 </p>

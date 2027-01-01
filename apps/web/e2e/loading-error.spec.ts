@@ -49,4 +49,22 @@ test.describe('skeletons, cached navigation and error retry', () => {
     await page.getByRole('button', { name: 'Retry' }).click();
     await expect(page.getByRole('heading', { name: 'https://example.com/' })).toBeVisible();
   });
+
+  test('retries a failed problems request', async ({ page, api }) => {
+    await api.configure({ failFindings: true });
+    await page.goto('/scans/scan-1');
+    await expect(page.getByRole('heading', { name: 'Unable to load problems' })).toBeVisible();
+    await api.configure({ failFindings: false });
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByText('Missing page heading')).toBeVisible();
+  });
+
+  test('retries a failed recycle-bin request', async ({ page, api }) => {
+    await api.configure({ failRecycleBin: true });
+    await page.goto('/recycle-bin');
+    await expect(page.getByRole('heading', { name: 'Unable to load recycle bin' })).toBeVisible();
+    await api.configure({ failRecycleBin: false });
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByText('https://archived.example.com/')).toBeVisible();
+  });
 });

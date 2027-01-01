@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getEvidenceDir, isInside } from '../database/storage-paths.js';
@@ -26,8 +26,16 @@ export function storeEvidenceFile(
   contents: Buffer,
   contentType: string,
 ): StoredEvidenceFile {
-  const relativePath = `${scanId}/${fileName}`.replaceAll('\\', '/');
-  const absolutePath = resolve(getEvidenceDir(), relativePath);
+  const safeName = basename(fileName.replaceAll('\\', '/'));
+  if (safeName === '' || safeName === '.' || safeName === '..') {
+    throw new Error('Evidence file name is invalid.');
+  }
+  const relativePath = `${scanId}/${safeName}`;
+  const evidenceDir = getEvidenceDir();
+  const absolutePath = resolve(evidenceDir, relativePath);
+  if (!isInside(evidenceDir, absolutePath)) {
+    throw new Error('Evidence path must stay inside the evidence directory.');
+  }
   const redacted = redactContents(contents, contentType);
   mkdirSync(dirname(absolutePath), { recursive: true });
   writeFileSync(absolutePath, redacted);
