@@ -186,6 +186,16 @@ describe('Bug intelligence (e2e)', () => {
 
     const second = await startScan(applicationId, first.id);
     expect(second.status).toBe('completed');
+    expect(second.id).not.toBe(first.id);
+
+    const secondFindings = await listAll<FindingBody>(app, '/findings', { scanId: second.id });
+    expect(secondFindings.every((finding) => finding.scanId === second.id)).toBe(true);
+    expect(secondFindings.every((finding) => finding.comparison !== 'resolved')).toBe(true);
+
+    const firstAfterRerun = await listAll<FindingBody>(app, '/findings', { scanId: first.id });
+    expect(firstAfterRerun).toHaveLength(firstFindings.length);
+    expect(firstAfterRerun.every((finding) => finding.scanId === first.id)).toBe(true);
+    expect(firstAfterRerun.every((finding) => finding.status === 'open')).toBe(true);
 
     const body = await findingsService.compare({ scanId: second.id, baselineScanId: first.id });
     expect(body.resolved.length).toBeGreaterThan(0);

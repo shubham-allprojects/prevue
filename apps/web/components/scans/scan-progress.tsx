@@ -2,7 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { remainingTimeLabel, showsRemainingTime } from '@/lib/scan-remaining-time';
+import {
+  displayFromSeconds,
+  remainingTimeLabel,
+  showsRemainingTime,
+  syncRemainingDisplay,
+  tickRemainingDisplay,
+  type RemainingTimeDisplay,
+} from '@/lib/scan-remaining-time';
 import { scanStageLabel, scanStatusLabel } from '@/lib/scan-status';
 
 function clampPercent(value: number): number {
@@ -28,17 +35,19 @@ function ScanRemainingTime({
   estimatedRemainingSeconds: number | null;
 }) {
   const ticking = status === 'running';
-  const startSeconds =
-    estimatedRemainingSeconds !== null && estimatedRemainingSeconds > 0
-      ? estimatedRemainingSeconds
-      : null;
-  const [seconds, setSeconds] = useState<number | null>(startSeconds);
+  const [display, setDisplay] = useState<RemainingTimeDisplay>(() =>
+    displayFromSeconds(estimatedRemainingSeconds),
+  );
   const [source, setSource] = useState({ estimatedRemainingSeconds, status });
 
-  // A new estimate or status restarts the countdown.
+  // A new estimate may lower the countdown, but it must not increase the visible time.
   if (source.estimatedRemainingSeconds !== estimatedRemainingSeconds || source.status !== status) {
     setSource({ estimatedRemainingSeconds, status });
-    setSeconds(startSeconds);
+    setDisplay((current) =>
+      source.status !== status && status !== 'running' && status !== 'paused'
+        ? displayFromSeconds(estimatedRemainingSeconds)
+        : syncRemainingDisplay(current, estimatedRemainingSeconds),
+    );
   }
 
   useEffect(() => {
@@ -46,22 +55,17 @@ function ScanRemainingTime({
       return;
     }
     const timer = window.setInterval(() => {
-      setSeconds((current) => {
-        if (current === null) {
-          return null;
-        }
-        return current <= 1 ? 1 : current - 1;
-      });
+      setDisplay((current) => tickRemainingDisplay(current, true));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [ticking, estimatedRemainingSeconds]);
+  }, [ticking]);
 
   if (!showsRemainingTime(status)) {
     return null;
   }
 
   return (
-    <p className="mt-2 text-xs text-muted-foreground tabular-nums">{remainingTimeLabel(seconds)}</p>
+    <p className="mt-2 text-xs text-muted-foreground tabular-nums">{remainingTimeLabel(display)}</p>
   );
 }
 

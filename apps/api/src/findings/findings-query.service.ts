@@ -290,6 +290,11 @@ export class FindingsQueryService {
       status: query.status as FindingStatus | undefined,
       module: query.module as FindingModule | undefined,
       comparison: query.comparison as FindingComparison | undefined,
+      // Scan Again used to copy resolved parent findings onto the new scan.
+      // Keep those rows stored, but do not list them as this scan's problems.
+      ...(query.status === undefined && query.comparison === undefined
+        ? { NOT: { comparison: 'resolved' } }
+        : {}),
       scan: {
         ...(scanIds === null && !query.scanId ? { deletedAt: null } : {}),
         ...(query.applicationId ? { targetApplicationId: query.applicationId } : {}),

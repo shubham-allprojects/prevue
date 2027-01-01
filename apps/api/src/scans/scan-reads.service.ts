@@ -413,7 +413,7 @@ export class ScanReadsService {
         ? []
         : await this.prisma.finding.groupBy({
             by: ['scanId'],
-            where: { scanId: { in: [...allIds] } },
+            where: { scanId: { in: [...allIds] }, NOT: { comparison: 'resolved' } },
             _count: { _all: true },
           });
     const countByScanId = new Map(grouped.map((row) => [row.scanId, row._count._all]));

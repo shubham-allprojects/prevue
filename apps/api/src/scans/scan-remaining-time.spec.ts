@@ -54,9 +54,9 @@ describe('scan remaining time estimates', () => {
     expect(remaining).not.toBeNull();
     expect(remaining).toBeGreaterThan(0);
     // 20s elapsed at 40% implies about 30s left from progress, and about 35s from a 55s median.
-    // The estimate then adds the 15s safety buffer.
-    expect(remaining).toBeGreaterThanOrEqual(40);
-    expect(remaining).toBeLessThanOrEqual(55);
+    // The estimate then adds the 120s safety buffer.
+    expect(remaining).toBeGreaterThanOrEqual(145);
+    expect(remaining).toBeLessThanOrEqual(160);
   });
 
   it('prefers completed scans from the same application', () => {
@@ -69,10 +69,10 @@ describe('scan remaining time estimates', () => {
         ],
       }),
     );
-    expect(remaining).toBe(35);
+    expect(remaining).toBe(140);
   });
 
-  it('adds the same 15-second safety buffer to Standard and AI Advanced Scans', () => {
+  it('adds the same 120-second safety buffer to Standard and AI Advanced Scans', () => {
     const standard = estimateRemainingSeconds(
       baseInput({
         progressPercent: 5,
@@ -86,8 +86,8 @@ describe('scan remaining time estimates', () => {
         history: [{ applicationId: 'app-1', mode: 'ai_advanced', durationMs: 40_000 }],
       }),
     );
-    expect(standard).toBe(35);
-    expect(aiAdvanced).toBe(35);
+    expect(standard).toBe(140);
+    expect(aiAdvanced).toBe(140);
   });
 
   it('freezes elapsed time while paused instead of counting pause duration as work', () => {
@@ -132,7 +132,7 @@ describe('scan remaining time estimates', () => {
       }),
     );
     expect(remaining).not.toBeNull();
-    expect(remaining).toBeGreaterThanOrEqual(15);
+    expect(remaining).toBeGreaterThanOrEqual(120);
   });
 
   it('builds history only from completed scans with a real duration', () => {

@@ -20,7 +20,7 @@ export type RemainingTimeEstimateInput = {
 const MIN_PROGRESS_FOR_RATE = 10;
 const MIN_ELAPSED_FOR_RATE_MS = 3_000;
 const MIN_REMAINING_MS = 1_000;
-const SAFETY_BUFFER_MS = 15_000;
+const SAFETY_BUFFER_MS = 120_000;
 const HIGH_VARIANCE_RATIO = 4;
 const MAX_ELAPSED_WITHOUT_RATE = 1.75;
 

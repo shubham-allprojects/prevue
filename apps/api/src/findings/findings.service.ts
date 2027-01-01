@@ -302,38 +302,8 @@ export class FindingsService {
       }
     }
 
-    for (const fingerprint of comparison.resolved) {
-      const previous = parent.find((finding) => finding.fingerprint === fingerprint);
-      if (previous === undefined) {
-        continue;
-      }
-      await this.prisma.finding.update({
-        where: { id: previous.id },
-        data: { status: 'resolved' },
-      });
-      try {
-        await this.prisma.finding.create({
-          data: {
-            scanId,
-            fingerprint,
-            classification: previous.classification,
-            module: previous.module,
-            severity: previous.severity,
-            title: previous.title,
-            status: 'resolved',
-            comparison: 'resolved',
-            rootCause: previous.rootCause,
-            evidenceNotes: previous.evidenceNotes,
-            assumptions: previous.assumptions,
-            reproductionSteps: previous.reproductionSteps,
-          },
-        });
-      } catch (error) {
-        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-          throw error;
-        }
-      }
-    }
+    // Resolved parent findings stay on the parent scan. Comparison reads them later
+    // and must not copy them onto the new scan or rewrite the previous scan.
   }
 
   private async attachEvidence(

@@ -1,7 +1,11 @@
 import type { Locator, Page } from 'playwright';
 import { normalizeAndValidateTargetUrl } from '../applications/target-url.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
-import { describeElement, errorMessage } from './browser-testing.helpers.js';
+import {
+  describeElement,
+  errorMessage,
+  isScanLifecycleControl,
+} from './browser-testing.helpers.js';
 import type {
   CheckResultDraft,
   ElementRecord,
@@ -132,7 +136,7 @@ export class BrowserElementChecks {
       outcome: 'pass',
     });
 
-    if (this.host.isDestructive(element)) {
+    if (this.host.isDestructive(element) || isScanLifecycleControl(element, route.url)) {
       await this.host.record(scanId, page, {
         checkId: 'button.interaction',
         target: element.id,
