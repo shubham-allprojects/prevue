@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { config as loadEnv } from 'dotenv';
 import { PrismaClient } from '../generated/prisma/client.js';
+import { InstanceLock } from '../database/instance-lock.js';
 import {
   ensureStorageDirectories,
   getEvidenceDir,
@@ -14,7 +15,7 @@ loadEnv();
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   readonly evidenceDir: string;
 
-  constructor() {
+  constructor(private readonly instanceLock: InstanceLock) {
     ensureStorageDirectories();
     const adapter = new PrismaBetterSqlite3({
       url: resolveSqliteDatabaseUrl(),
@@ -24,6 +25,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async onModuleInit(): Promise<void> {
+    // Taken before the first query, so a second process never touches the database.
+    this.instanceLock.acquire();
     await this.$connect();
     await this.appIdentity.upsert({
       where: { id: 'prevue' },

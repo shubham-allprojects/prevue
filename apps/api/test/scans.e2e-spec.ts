@@ -264,7 +264,7 @@ describe('Scans (e2e)', () => {
       },
     });
 
-    await scansService.onModuleInit();
+    await scansService.startRecovery();
 
     const recovered = await prisma.scan.findUnique({ where: { id: scan.id } });
     expect(['queued', 'running', 'paused', 'completed']).toContain(recovered?.status);

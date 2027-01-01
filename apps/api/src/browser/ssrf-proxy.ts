@@ -213,6 +213,10 @@ function formatHost(host: string): string {
 }
 
 function trackSocket(sockets: Set<Duplex>, socket: Duplex): void {
+  // A kept-alive socket is handed to many requests, but needs only one close listener.
+  if (sockets.has(socket)) {
+    return;
+  }
   sockets.add(socket);
   socket.on('close', () => sockets.delete(socket));
 }

@@ -4,7 +4,6 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
-  OnModuleInit,
 } from '@nestjs/common';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -29,14 +28,16 @@ export type RecycledScanSummary = ScanSummary & {
 };
 
 @Injectable()
-export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
+export class ScanRetentionService implements OnModuleDestroy {
   private readonly logger = new Logger(ScanRetentionService.name);
   private cleanupTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
   private cleanupChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly prisma: PrismaService) {}
 
-  onModuleInit(): void {
+  // Called once this process owns the data folder and the port.
+  startCleanup(): void {
     const config = readRetentionConfig();
     this.cleanupTimer = setInterval(() => {
       void this.runCleanup().catch((error: unknown) => {
@@ -56,11 +57,14 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
+    this.stopped = true;
     if (this.cleanupTimer !== null) {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;
     }
+    // A cleanup in progress must finish before another process may take over the data folder.
+    await this.cleanupChain;
   }
 
   async listRecycled(
@@ -238,6 +242,9 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async executeCleanup(now: Date): Promise<void> {
+    if (this.stopped) {
+      return;
+    }
     try {
       await this.moveOverflowScansToRecycleBin(now);
       await this.purgeExpiredRecycledScans(now);

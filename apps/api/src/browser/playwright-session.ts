@@ -82,6 +82,8 @@ export class PlaywrightSession {
     this.proxy = await startSsrfProxy(origin, allowedOrigins);
     this.browser = await chromium.launch({
       headless: true,
+      // Playwright's own Ctrl+C handler exits the process before an interrupted scan is saved.
+      handleSIGINT: false,
       args: [
         `--proxy-server=http://127.0.0.1:${this.proxy.port}`,
         '--proxy-bypass-list=<-loopback>',

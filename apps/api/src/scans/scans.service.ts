@@ -2,58 +2,39 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleDestroy,
-  OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ApplicationsService } from '../applications/applications.service.js';
 import {
   normalizeAndValidateTargetUrl,
   TargetUrlValidationError,
 } from '../applications/target-url.js';
-import {
-  DiscoveryCancelledError,
-  DiscoveryTimeoutError,
-} from '../discovery/discovery-crawler.js';
+import { DiscoveryCancelledError } from '../discovery/discovery-crawler.js';
 import { resolveDiscoveryLimits, type DiscoveryLimits } from '../discovery/discovery-limits.js';
+import { InstanceLock } from '../database/instance-lock.js';
 import { DiscoveryService } from '../discovery/discovery.service.js';
-import {
-  BrowserTestingCancelledError,
-  BrowserTestingTimeoutError,
-} from '../browser-testing/browser-testing.errors.js';
+import { BrowserTestingCancelledError } from '../browser-testing/browser-testing.errors.js';
 import { BrowserTestingService } from '../browser-testing/browser-testing.service.js';
-import {
-  ApiTestingCancelledError,
-  ApiTestingTimeoutError,
-} from '../api-testing/api-testing.errors.js';
+import { ApiTestingCancelledError } from '../api-testing/api-testing.errors.js';
 import { ApiTestingService } from '../api-testing/api-testing.service.js';
-import {
-  CrossLayerCancelledError,
-  CrossLayerTimeoutError,
-} from '../cross-layer/cross-layer.errors.js';
+import { CrossLayerCancelledError } from '../cross-layer/cross-layer.errors.js';
 import { CrossLayerService } from '../cross-layer/cross-layer.service.js';
-import {
-  AccessibilityCancelledError,
-  AccessibilityTimeoutError,
-} from '../accessibility/accessibility.errors.js';
+import { AccessibilityCancelledError } from '../accessibility/accessibility.errors.js';
 import { AccessibilityTestingService } from '../accessibility/accessibility.service.js';
-import { FindingsCancelledError, FindingsTimeoutError } from '../findings/findings.errors.js';
+import { FindingsCancelledError } from '../findings/findings.errors.js';
 import { FindingsService } from '../findings/findings.service.js';
-import {
-  PerformanceCancelledError,
-  PerformanceTimeoutError,
-} from '../performance/performance.errors.js';
+import { PerformanceCancelledError } from '../performance/performance.errors.js';
 import { PerformanceTestingService } from '../performance/performance.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import {
-  RegressionCancelledError,
-  RegressionTimeoutError,
-} from '../regression/regression.errors.js';
+import { RegressionCancelledError } from '../regression/regression.errors.js';
 import { RegressionTestingService } from '../regression/regression.service.js';
 import { ReportsService } from '../reports/reports.service.js';
-import { SecurityCancelledError, SecurityTimeoutError } from '../security/security.errors.js';
+import { SecurityCancelledError } from '../security/security.errors.js';
 import { SecurityTestingService } from '../security/security.service.js';
-import { AiScanCancelledError, AiScanTimeoutError, notConfiguredHttpError } from '../ai-scan/ai-scan.errors.js';
+import { AiScanCancelledError, notConfiguredHttpError } from '../ai-scan/ai-scan.errors.js';
 import { AiScanService } from '../ai-scan/ai-scan.service.js';
 import { parseScanMode, type ScanMode } from '../ai-scan/ai-scan.types.js';
 import { isOpenAiConfigured } from '../openai/openai-config.js';
@@ -69,6 +50,7 @@ import { resolvePagination, wantsPagination } from '../common/pagination.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
 import type { ListScansDto } from './dto/list-scans.dto.js';
 import { ScanCancelledSignal, ScanControl } from './scan-control.js';
+import { describeFailure, failureReason } from './scan-failure.js';
 import {
   ACTIVE_SCAN_STATUSES,
   isActiveScanStatus,
@@ -142,10 +124,28 @@ export type ScanDetails = ScanSummary & {
   }>;
 };
 
+const INTERRUPTED_REASON = 'Scan was interrupted because the API process stopped.';
 const PAUSE_WAIT_MS = 60000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 15000;
+const DATABASE_ATTEMPTS = 3;
+const DATABASE_RETRY_MS = 500;
+const UNSAVED_RETRY_MS = 5000;
+
+type ScanOutcome = { status: 'completed' | 'failed' | 'cancelled'; reason: string | null };
+
+type ExecutionOptions = {
+  baseUrl: string;
+  apiBaseUrl: string | null;
+  openApiUrl?: string;
+  mode: ScanMode;
+};
 
 @Injectable()
-export class ScansService implements OnModuleInit, OnModuleDestroy {
+export class ScansService implements OnModuleDestroy {
+  private readonly logger = new Logger(ScansService.name);
+  // Outcomes the database refused to save. They are retried until they succeed.
+  private readonly unsaved = new Map<string, ScanOutcome>();
+  private unsavedTimer: NodeJS.Timeout | null = null;
   private lifecycleLock: Promise<void> = Promise.resolve();
   private shuttingDown = false;
   private execution: Promise<void> | null = null;
@@ -165,24 +165,56 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     private readonly reportsService: ReportsService,
     private readonly scanControl: ScanControl,
     private readonly aiScanService: AiScanService,
+    private readonly instanceLock: InstanceLock,
   ) {}
 
-  async onModuleInit(): Promise<void> {
-    await this.recoverInterruptedScans();
+  // Called once this process owns the data folder and the port. Never throws, so the API stays available.
+  async startRecovery(): Promise<void> {
+    for (let attempt = 1; !this.shuttingDown; attempt += 1) {
+      try {
+        await this.withLifecycleLock(() => this.recoverInterruptedScans());
+        return;
+      } catch (error) {
+        this.logger.error(`Scan recovery attempt ${attempt} failed. ${describeFailure(error)}`);
+        if (attempt >= DATABASE_ATTEMPTS) {
+          this.logger.error('Interrupted scans were left unchanged. Restart Prevue to recover them.');
+          return;
+        }
+        await delay(DATABASE_RETRY_MS * attempt);
+      }
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true;
-    const activeScanId = this.scanControl.activeScanId();
-    if (activeScanId !== null) {
-      await this.releaseResources().catch(() => undefined);
-      await this.execution?.catch(() => undefined);
-      await this.persistInterruptedCheckpoint(
-        'Scan was interrupted because the API process stopped.',
-      );
-    } else {
-      await this.releaseResources().catch(() => undefined);
+    this.scanControl.requestShutdown();
+    if (this.unsavedTimer !== null) {
+      clearTimeout(this.unsavedTimer);
+      this.unsavedTimer = null;
     }
+
+    if (await finishesWithin(this.stopWork(), readShutdownTimeoutMs())) {
+      return;
+    }
+    this.logger.error('A scan did not stop in time. It stays interrupted and resumes at the next start.');
+    this.instanceLock.holdUntilExit();
+    // The worker may still be writing its checkpoint, so only the reason is updated here.
+    await this.prisma.scan
+      .updateMany({
+        where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
+        data: { failureReason: INTERRUPTED_REASON },
+      })
+      .catch((error: unknown) => {
+        this.logger.error(`Could not record the interrupted scan. ${describeFailure(error)}`);
+      });
+  }
+
+  private async stopWork(): Promise<void> {
+    // A scan that is just being created is bound and started before this lock is free.
+    await this.withLifecycleLock(async () => undefined);
+    await this.releaseResources();
+    await this.execution;
+    await this.saveOutstandingOutcomes();
   }
 
   isBrowserOpen(): boolean {
@@ -216,6 +248,8 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       mode === 'ai_advanced' ? await this.findReusableStandardScan(application.id, startUrl) : null;
 
     const scan = await this.withLifecycleLock(async () => {
+      this.assertAcceptingScans();
+      await this.saveOutstandingOutcomes();
       const created = await this.prisma.$transaction(async (tx) => {
         const anyActive = await tx.scan.findFirst({
           where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
@@ -248,17 +282,13 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
           },
         });
       });
-      this.scanControl.bind(created.id);
+      this.startExecution(created.id, startUrl, limits, {
+        baseUrl: startUrl,
+        apiBaseUrl: application.apiBaseUrl,
+        openApiUrl: dto.openApiUrl,
+        mode,
+      });
       return created;
-    });
-
-    this.execution = this.execute(scan.id, startUrl, limits, {
-      baseUrl: startUrl,
-      apiBaseUrl: application.apiBaseUrl,
-      openApiUrl: dto.openApiUrl,
-      mode,
-    }).finally(() => {
-      this.execution = null;
     });
     return this.findOne(scan.id);
   }
@@ -479,10 +509,12 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       await this.releaseResources();
       await this.execution?.catch(() => undefined);
     }
-    await this.cancelLinkedStandardScan(id);
-    await this.finish(id, 'cancelled', 'Scan was cancelled.');
-    if (isActiveExecution) {
-      this.scanControl.release(id);
+    try {
+      await this.recordOutcome(id, { status: 'cancelled', reason: 'Scan was cancelled.' });
+    } finally {
+      if (isActiveExecution) {
+        this.scanControl.release(id);
+      }
     }
     return this.findOne(id);
   }
@@ -506,6 +538,8 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.withLifecycleLock(async () => {
+      this.assertAcceptingScans();
+      await this.saveOutstandingOutcomes();
       const anyActive = await this.prisma.scan.findFirst({
         where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
       });
@@ -522,46 +556,64 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
           configSnapshot: writeCheckpoint(scan.configSnapshot, { retryCount: 0 }),
         },
       });
-      this.scanControl.bind(id);
-    });
-
-    this.execution = this.execute(id, startUrl, limits, {
-      baseUrl: startUrl,
-      apiBaseUrl: application.apiBaseUrl,
-      openApiUrl,
-      mode,
-    }).finally(() => {
-      this.execution = null;
+      this.startExecution(id, startUrl, limits, {
+        baseUrl: startUrl,
+        apiBaseUrl: application.apiBaseUrl,
+        openApiUrl,
+        mode,
+      });
     });
     return this.findOne(id);
+  }
+
+  private assertAcceptingScans(): void {
+    if (this.shuttingDown) {
+      throw new ServiceUnavailableException('Prevue is shutting down.');
+    }
+  }
+
+  // The scan runs in the background, so nothing it throws may escape as an unhandled rejection.
+  private startExecution(
+    scanId: string,
+    startUrl: string,
+    limits: DiscoveryLimits,
+    options: ExecutionOptions,
+  ): void {
+    this.scanControl.bind(scanId);
+    this.execution = this.execute(scanId, startUrl, limits, options)
+      .catch((error: unknown) => {
+        this.logger.error(`Scan ${scanId} ended unexpectedly. ${describeFailure(error)}`);
+      })
+      .finally(() => {
+        this.execution = null;
+      });
   }
 
   private async execute(
     scanId: string,
     startUrl: string,
     limits: DiscoveryLimits,
-    apiOptions: { baseUrl: string; apiBaseUrl: string | null; openApiUrl?: string; mode: ScanMode },
+    apiOptions: ExecutionOptions,
   ): Promise<void> {
-    const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
-    const started = await this.prisma.scan.updateMany({
-      where: { id: scanId, status: 'queued' },
-      data: {
-        status: 'running',
-        currentStage: current?.currentStage === 'queued' || current?.currentStage == null ? 'discovery' : current.currentStage,
-        progressPercent: current?.progressPercent && current.progressPercent > 0 ? current.progressPercent : 5,
-        startedAt: current?.startedAt ?? new Date(),
-        failureReason: null,
-        finishedAt: null,
-      },
-    });
-    if (started.count === 0) {
-      this.scanControl.release(scanId);
-      return;
-    }
-
-    this.discoveryService.resetCancellation();
-
     try {
+      const current = await this.prisma.scan.findUnique({ where: { id: scanId } });
+      const started = await this.prisma.scan.updateMany({
+        where: { id: scanId, status: 'queued' },
+        data: {
+          status: 'running',
+          currentStage:
+            current?.currentStage === 'queued' || current?.currentStage == null ? 'discovery' : current.currentStage,
+          progressPercent: current?.progressPercent && current.progressPercent > 0 ? current.progressPercent : 5,
+          startedAt: current?.startedAt ?? new Date(),
+          failureReason: null,
+          finishedAt: null,
+        },
+      });
+      if (started.count === 0) {
+        return;
+      }
+
+      this.discoveryService.resetCancellation();
       await this.runWithAutomaticRetry(scanId, async () => {
         if (apiOptions.mode === 'standard') {
           await this.runStandardPipeline(scanId, startUrl, limits, apiOptions, scanId, 99);
@@ -608,33 +660,16 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
         await this.finish(scanId, 'completed', null);
       });
     } catch (error) {
-      if (this.shuttingDown) {
-        await this.persistInterruptedCheckpoint(
-          'Scan was interrupted because the API process stopped.',
-        );
+      if (this.scanControl.isInterrupted()) {
+        await this.persistInterruptedCheckpoint(INTERRUPTED_REASON);
         return;
       }
       if (this.isCancellationError(error)) {
-        await this.cancelLinkedStandardScan(scanId);
-        await this.finish(scanId, 'cancelled', this.cancellationReason(error));
+        await this.saveOutcome(scanId, { status: 'cancelled', reason: this.cancellationReason(error) });
         return;
       }
-      const reason =
-        error instanceof DiscoveryTimeoutError ||
-        error instanceof BrowserTestingTimeoutError ||
-        error instanceof AccessibilityTimeoutError ||
-        error instanceof PerformanceTimeoutError ||
-        error instanceof ApiTestingTimeoutError ||
-        error instanceof CrossLayerTimeoutError ||
-        error instanceof FindingsTimeoutError ||
-        error instanceof RegressionTimeoutError ||
-        error instanceof SecurityTimeoutError ||
-        error instanceof AiScanTimeoutError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : 'Scan execution failed.';
-      await this.finish(scanId, 'failed', reason);
+      this.logger.error(`Scan ${scanId} failed. ${describeFailure(error)}`);
+      await this.saveOutcome(scanId, { status: 'failed', reason: failureReason(error, 'Scan execution failed.') });
     } finally {
       await this.releaseResources();
       this.scanControl.release(scanId);
@@ -663,7 +698,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
           lastCheckpoint: scan?.currentStage ?? checkpoint.lastCheckpoint,
         });
         await this.releaseResources();
-        await delay(retryDelayMs(checkpoint.retryCount, classified.retryAfterMs));
+        await this.scanControl.wait(retryDelayMs(checkpoint.retryCount, classified.retryAfterMs));
         if (this.scanControl.isCancelled()) {
           throw error;
         }
@@ -740,10 +775,71 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
         finishedAt: new Date(),
       },
     });
-    await this.reportsService.generateAndStore(scanId).catch(() => undefined);
+    await this.reportsService.generateAndStore(scanId).catch((error: unknown) => {
+      this.logger.error(`The report for scan ${scanId} could not be stored. ${describeFailure(error)}`);
+    });
+  }
+
+  // Ends a scan together with the Standard Scan it started, so neither is left active.
+  private async recordOutcome(scanId: string, outcome: ScanOutcome): Promise<void> {
+    if (outcome.status !== 'completed') {
+      await this.finishLinkedStandardScan(scanId, outcome.status, outcome.reason);
+    }
+    await this.finish(scanId, outcome.status, outcome.reason);
+  }
+
+  // Saves the outcome despite short database problems. If it still fails, it is saved later.
+  private async saveOutcome(scanId: string, outcome: ScanOutcome): Promise<void> {
+    for (let attempt = 1; attempt <= DATABASE_ATTEMPTS; attempt += 1) {
+      try {
+        await this.recordOutcome(scanId, outcome);
+        return;
+      } catch (error) {
+        this.logger.error(
+          `Could not save scan ${scanId} as ${outcome.status}, attempt ${attempt}. ${describeFailure(error)}`,
+        );
+        await this.scanControl.wait(DATABASE_RETRY_MS * attempt);
+      }
+    }
+    this.unsaved.set(scanId, outcome);
+    this.scheduleOutstandingOutcomes();
+  }
+
+  private scheduleOutstandingOutcomes(): void {
+    if (this.shuttingDown || this.unsavedTimer !== null) {
+      return;
+    }
+    this.unsavedTimer = setTimeout(() => {
+      this.unsavedTimer = null;
+      void this.saveOutstandingOutcomes();
+    }, UNSAVED_RETRY_MS);
+    this.unsavedTimer.unref();
+  }
+
+  // Never throws. Anything that still cannot be saved is tried again later, or recovered at the next start.
+  private async saveOutstandingOutcomes(): Promise<void> {
+    for (const [scanId, outcome] of this.unsaved) {
+      if (this.scanControl.activeScanId() === scanId) {
+        continue;
+      }
+      try {
+        await this.recordOutcome(scanId, outcome);
+        this.unsaved.delete(scanId);
+        this.logger.log(`Saved scan ${scanId} as ${outcome.status} after an earlier database error.`);
+      } catch (error) {
+        this.logger.error(`Scan ${scanId} still cannot be saved. ${describeFailure(error)}`);
+      }
+    }
+    if (this.unsaved.size > 0) {
+      this.scheduleOutstandingOutcomes();
+    }
   }
 
   private async recoverInterruptedScans(): Promise<void> {
+    // A scan this process already runs is not an interrupted one.
+    if (this.shuttingDown || this.scanControl.activeScanId() !== null) {
+      return;
+    }
     const interrupted = await this.prisma.scan.findMany({
       where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
       orderBy: { createdAt: 'desc' },
@@ -797,21 +893,21 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
         openApiUrl = undefined;
       }
 
-      this.scanControl.bind(primary.id);
-      this.execution = this.execute(primary.id, startUrl, limits, {
+      if (this.shuttingDown) {
+        return;
+      }
+      this.startExecution(primary.id, startUrl, limits, {
         baseUrl: startUrl,
         apiBaseUrl: application.apiBaseUrl,
         openApiUrl,
         mode,
-      }).finally(() => {
-        this.execution = null;
       });
     } catch (error) {
-      await this.finish(
-        primary.id,
-        'failed',
-        error instanceof Error ? error.message : 'Scan recovery failed after the API restarted.',
-      );
+      this.logger.error(`Scan ${primary.id} could not be recovered. ${describeFailure(error)}`);
+      await this.saveOutcome(primary.id, {
+        status: 'failed',
+        reason: failureReason(error, 'Scan recovery failed after the API restarted.'),
+      });
     }
   }
 
@@ -850,6 +946,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
   private async waitForStatus(id: string, statuses: string[]): Promise<ScanDetails> {
     const deadline = Date.now() + PAUSE_WAIT_MS;
     while (Date.now() < deadline) {
+      this.assertAcceptingScans();
       const scan = await this.findOne(id);
       if (statuses.includes(scan.status)) {
         return scan;
@@ -1107,6 +1204,8 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async markStageComplete(scanId: string, stage: string): Promise<void> {
+    // A stage that was stopped early must run again after a restart.
+    this.scanControl.throwIfCancelled();
     const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
     if (scan === null) {
       return;
@@ -1135,14 +1234,18 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  private async cancelLinkedStandardScan(scanId: string): Promise<void> {
+  private async finishLinkedStandardScan(
+    scanId: string,
+    status: 'failed' | 'cancelled',
+    reason: string | null,
+  ): Promise<void> {
     const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
     if (scan?.standardScanId == null) {
       return;
     }
     const standard = await this.prisma.scan.findUnique({ where: { id: scan.standardScanId } });
     if (standard !== null && isActiveScanStatus(standard.status)) {
-      await this.finish(standard.id, 'cancelled', 'Scan was cancelled.');
+      await this.finish(standard.id, status, reason);
     }
   }
 
@@ -1176,30 +1279,31 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const nested = await this.prisma.scan.create({
-      data: {
-        targetApplicationId: aiScan.targetApplicationId,
-        status: 'running',
-        currentStage: 'discovery',
-        progressPercent: 5,
-        startedAt: new Date(),
-        configSnapshot: JSON.stringify({
-          kind: 'scan',
-          mode: 'standard',
-          stage: 'discovery',
-          openApiUrl: apiOptions.openApiUrl,
-          apiBaseUrl: apiOptions.apiBaseUrl,
-          baseUrl: startUrl,
-          completedStages: [],
-          lastCheckpoint: null,
-          retryCount: 0,
-          ...limits,
-        }),
-      },
-    });
-    await this.prisma.scan.update({
-      where: { id: aiScanId },
-      data: { standardScanId: nested.id },
+    // Created and linked together, so a database error cannot leave an active scan that nothing owns.
+    const nested = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.scan.create({
+        data: {
+          targetApplicationId: aiScan.targetApplicationId,
+          status: 'running',
+          currentStage: 'discovery',
+          progressPercent: 5,
+          startedAt: new Date(),
+          configSnapshot: JSON.stringify({
+            kind: 'scan',
+            mode: 'standard',
+            stage: 'discovery',
+            openApiUrl: apiOptions.openApiUrl,
+            apiBaseUrl: apiOptions.apiBaseUrl,
+            baseUrl: startUrl,
+            completedStages: [],
+            lastCheckpoint: null,
+            retryCount: 0,
+            ...limits,
+          }),
+        },
+      });
+      await tx.scan.update({ where: { id: aiScanId }, data: { standardScanId: created.id } });
+      return created;
     });
     await this.persistCheckpoint(aiScanId, { standardScanId: nested.id, reusedStandardScan: false });
 
@@ -1207,15 +1311,16 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       await this.runStandardPipeline(nested.id, startUrl, limits, { ...apiOptions, mode: 'standard' }, aiScanId, 85);
       await this.finish(nested.id, 'completed', null);
     } catch (error) {
-      if (this.isCancellationError(error)) {
-        await this.finish(nested.id, 'cancelled', this.cancellationReason(error));
-        throw error;
+      // An interrupted Standard Scan stays active, so the restart continues it.
+      if (!this.scanControl.isInterrupted()) {
+        const outcome: ScanOutcome = this.isCancellationError(error)
+          ? { status: 'cancelled', reason: this.cancellationReason(error) }
+          : { status: 'failed', reason: failureReason(error, 'Standard Scan failed.') };
+        // If this fails, the AI scan's own outcome ends the linked Standard Scan as well.
+        await this.finish(nested.id, outcome.status, outcome.reason).catch((finishError: unknown) => {
+          this.logger.error(`Could not save scan ${nested.id}. ${describeFailure(finishError)}`);
+        });
       }
-      await this.finish(
-        nested.id,
-        'failed',
-        error instanceof Error ? error.message : 'Standard Scan failed.',
-      );
       throw error;
     }
     return nested.id;
@@ -1393,6 +1498,23 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return resolveDiscoveryLimits();
     }
+  }
+}
+
+function readShutdownTimeoutMs(): number {
+  const parsed = Number(process.env.SCAN_SHUTDOWN_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SHUTDOWN_TIMEOUT_MS;
+}
+
+async function finishesWithin(work: Promise<void>, timeoutMs: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+  try {
+    return await Promise.race([work.then(() => true), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

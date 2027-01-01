@@ -116,6 +116,29 @@ describe('startSsrfProxy', () => {
     });
   });
 
+  it('does not add listeners each time an upstream connection is reused', async () => {
+    const origin = `http://127.0.0.1:${fixturePort}`;
+    const warnings: Error[] = [];
+    const onWarning = (warning: Error): void => void warnings.push(warning);
+    process.on('warning', onWarning);
+    const connections = new Set<unknown>();
+    const onConnection = (socket: unknown): void => void connections.add(socket);
+    fixture.on('connection', onConnection);
+    const proxy = await startSsrfProxy(origin);
+    try {
+      for (let count = 0; count < 15; count += 1) {
+        expect((await proxyGet(proxy, `${origin}/`)).status).toBe(200);
+      }
+      await delay(50);
+      expect(connections.size).toBeLessThan(15);
+      expect(warnings).toEqual([]);
+    } finally {
+      await proxy.close();
+      process.off('warning', onWarning);
+      fixture.off('connection', onConnection);
+    }
+  });
+
   it('blocks a public hostname that resolves to loopback at connect time', async () => {
     const proxy = await startSsrfProxy(`http://localtest.me:${fixturePort}`);
     try {

@@ -57,6 +57,51 @@ describe('ScanControl', () => {
     await expect(control.checkpoint('scan-1')).rejects.toBeInstanceOf(ScanCancelledSignal);
   });
 
+  it('wakes a paused checkpoint on shutdown and leaves the scan paused', async () => {
+    const updates: string[] = [];
+    const prisma = {
+      scan: {
+        updateMany: async ({ data }: { data: { status: string } }) => {
+          updates.push(data.status);
+          return { count: 1 };
+        },
+      },
+    };
+    const control = new ScanControl(prisma as never);
+    control.bind('scan-1');
+    control.requestPause('scan-1');
+    const checkpoint = control.checkpoint('scan-1');
+    await delay(20);
+    control.requestShutdown();
+    await expect(checkpoint).rejects.toBeInstanceOf(ScanCancelledSignal);
+    expect(updates).toEqual(['paused']);
+    expect(control.isInterrupted()).toBe(true);
+
+    control.release('scan-1');
+    control.bind('scan-2');
+    await expect(control.checkpoint('scan-2')).rejects.toBeInstanceOf(ScanCancelledSignal);
+  });
+
+  it('keeps a cancellation requested before shutdown', () => {
+    const control = new ScanControl({} as never);
+    control.bind('scan-1');
+    control.requestCancel('scan-1');
+    control.requestShutdown();
+    expect(control.isCancelled()).toBe(true);
+    expect(control.isInterrupted()).toBe(false);
+  });
+
+  it('ends a retry delay early on shutdown', async () => {
+    const control = new ScanControl({} as never);
+    control.bind('scan-1');
+    const startedAt = Date.now();
+    const waiting = control.wait(10_000);
+    control.requestShutdown();
+    await waiting;
+    await control.wait(10_000);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+  });
+
   it('wakes a paused checkpoint when the scan is cancelled', async () => {
     const prisma = {
       scan: {

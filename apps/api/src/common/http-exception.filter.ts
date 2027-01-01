@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { describeFailure } from '../scans/scan-failure.js';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -26,9 +27,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    this.logger.error(
-      exception instanceof Error ? exception.message : 'Unhandled API error',
-    );
+    this.logger.error(describeFailure(exception));
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
       message: 'The request could not be completed.',

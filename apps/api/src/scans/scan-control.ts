@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 export class ScanCancelledSignal extends Error {
@@ -13,6 +14,9 @@ export class ScanControl {
   private scanId: string | null = null;
   private pauseRequested = false;
   private cancelled = false;
+  private cancelledByUser = false;
+  private stopping = false;
+  private stopSignal = new AbortController();
   private pausedAccumulatedMs = 0;
   private pauseStartedAt: number | null = null;
   private waiters: Array<() => void> = [];
@@ -22,7 +26,10 @@ export class ScanControl {
   bind(scanId: string): void {
     this.scanId = scanId;
     this.pauseRequested = false;
-    this.cancelled = false;
+    // A scan bound while the API is stopping must not start any work.
+    this.cancelled = this.stopping;
+    this.cancelledByUser = false;
+    this.stopSignal = new AbortController();
     this.pausedAccumulatedMs = 0;
     this.pauseStartedAt = null;
     this.waiters = [];
@@ -34,7 +41,7 @@ export class ScanControl {
     }
     this.scanId = null;
     this.pauseRequested = false;
-    this.cancelled = false;
+    this.cancelled = this.stopping;
     this.pauseStartedAt = null;
     this.flushWaiters();
   }
@@ -70,8 +77,32 @@ export class ScanControl {
     if (this.scanId !== null && this.scanId !== scanId) {
       return;
     }
+    this.cancelledByUser = true;
+    this.stopWork();
+  }
+
+  // Stops the scan at its next checkpoint. A paused scan wakes up but keeps its paused status.
+  requestShutdown(): void {
+    this.stopping = true;
+    this.stopWork();
+  }
+
+  // True when the API is stopping, which leaves the scan resumable instead of cancelled.
+  isInterrupted(): boolean {
+    return this.stopping && !this.cancelledByUser;
+  }
+
+  // Waits, but returns early when the scan is cancelled or the API stops.
+  async wait(ms: number): Promise<void> {
+    if (!this.cancelled) {
+      await sleep(ms, undefined, { signal: this.stopSignal.signal }).catch(() => undefined);
+    }
+  }
+
+  private stopWork(): void {
     this.cancelled = true;
     this.pauseRequested = false;
+    this.stopSignal.abort();
     this.flushWaiters();
   }
 
