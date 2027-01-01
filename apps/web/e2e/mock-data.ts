@@ -61,6 +61,7 @@ export function recycledFixture(id: string, applicationUrl: string): MockRecycle
 
 export function scanFixture(overrides: Partial<MockScan> & Pick<MockScan, 'id'>): MockScan {
   const now = '2026-12-31T10:00:00.000Z';
+  const startedAt = '2026-12-31T09:55:00.000Z';
   return {
     applicationId: 'app-1',
     applicationUrl: 'https://example.com/',
@@ -69,7 +70,7 @@ export function scanFixture(overrides: Partial<MockScan> & Pick<MockScan, 'id'>)
     currentStage: 'completed',
     progressPercent: 100,
     failureReason: null,
-    startedAt: now,
+    startedAt,
     finishedAt: now,
     createdAt: now,
     updatedAt: now,

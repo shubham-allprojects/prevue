@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import type { PaginatedScans } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { prefetchScanWorkspace } from '@/lib/scan-cache';
+import { completedScanDurationLabel } from '@/lib/scan-duration';
 import { problemCountLabel, scanStatusLabel, scanStatusVariant } from '@/lib/scan-status';
 import { useIsClient } from '@/lib/use-is-client';
 
@@ -18,6 +19,7 @@ export function ScanHistoryList({ scans }: { scans: PaginatedScans['items'] }) {
       {scans.map((scan) => {
         const url = scan.applicationUrl ?? 'Scanned application';
         const problemCount = scan.problemCount ?? 0;
+        const duration = completedScanDurationLabel(scan);
         return (
           <li key={scan.id}>
             <Link
@@ -37,6 +39,7 @@ export function ScanHistoryList({ scans }: { scans: PaginatedScans['items'] }) {
                     ? formatDateTime(scan.finishedAt ?? scan.startedAt ?? scan.createdAt)
                     : '—'}
                   {` · ${problemCountLabel(problemCount)}`}
+                  {duration ? ` · ${duration}` : ''}
                 </p>
               </div>
               <div className="flex items-center gap-2">

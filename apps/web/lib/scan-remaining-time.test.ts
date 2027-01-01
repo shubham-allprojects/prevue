@@ -23,3 +23,13 @@ test('keeps remaining time unavailable when no estimate exists', () => {
   expect(remainingTimeLabel(null)).toBe('Remaining time unavailable for this scan.');
   expect(syncRemainingDisplay({ mode: 'unavailable' }, null)).toEqual({ mode: 'unavailable' });
 });
+
+test('adopts the first estimate after remaining time was unavailable', () => {
+  expect(syncRemainingDisplay({ mode: 'unavailable' }, 180)).toEqual({
+    mode: 'countdown',
+    seconds: 180,
+  });
+  expect(remainingTimeLabel({ mode: 'countdown', seconds: 180 })).toBe(
+    'Estimated time remaining: 03:00',
+  );
+});

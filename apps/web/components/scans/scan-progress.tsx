@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { completedScanDurationLabel } from '@/lib/scan-duration';
 import {
   displayFromSeconds,
   remainingTimeLabel,
   showsRemainingTime,
   syncRemainingDisplay,
   tickRemainingDisplay,
-  type RemainingTimeDisplay,
 } from '@/lib/scan-remaining-time';
 import { scanStageLabel, scanStatusLabel } from '@/lib/scan-status';
 
@@ -35,19 +35,25 @@ function ScanRemainingTime({
   estimatedRemainingSeconds: number | null;
 }) {
   const ticking = status === 'running';
-  const [display, setDisplay] = useState<RemainingTimeDisplay>(() =>
-    displayFromSeconds(estimatedRemainingSeconds),
-  );
-  const [source, setSource] = useState({ estimatedRemainingSeconds, status });
+  const [view, setView] = useState(() => ({
+    display: displayFromSeconds(estimatedRemainingSeconds),
+    estimatedRemainingSeconds,
+    status,
+  }));
 
   // A new estimate may lower the countdown, but it must not increase the visible time.
-  if (source.estimatedRemainingSeconds !== estimatedRemainingSeconds || source.status !== status) {
-    setSource({ estimatedRemainingSeconds, status });
-    setDisplay((current) =>
-      source.status !== status && status !== 'running' && status !== 'paused'
+  // Keep the estimate source and the visible display in one update so a later estimate
+  // cannot leave the first visit stuck on "unavailable".
+  if (view.estimatedRemainingSeconds !== estimatedRemainingSeconds || view.status !== status) {
+    const nextDisplay =
+      view.status !== status && status !== 'running' && status !== 'paused'
         ? displayFromSeconds(estimatedRemainingSeconds)
-        : syncRemainingDisplay(current, estimatedRemainingSeconds),
-    );
+        : syncRemainingDisplay(view.display, estimatedRemainingSeconds);
+    setView({
+      display: nextDisplay,
+      estimatedRemainingSeconds,
+      status,
+    });
   }
 
   useEffect(() => {
@@ -55,7 +61,10 @@ function ScanRemainingTime({
       return;
     }
     const timer = window.setInterval(() => {
-      setDisplay((current) => tickRemainingDisplay(current, true));
+      setView((current) => ({
+        ...current,
+        display: tickRemainingDisplay(current.display, true),
+      }));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [ticking]);
@@ -65,7 +74,9 @@ function ScanRemainingTime({
   }
 
   return (
-    <p className="mt-2 text-xs text-muted-foreground tabular-nums">{remainingTimeLabel(display)}</p>
+    <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+      {remainingTimeLabel(view.display)}
+    </p>
   );
 }
 
@@ -74,12 +85,18 @@ export function ScanProgress({
   currentStage,
   progressPercent,
   estimatedRemainingSeconds = null,
+  startedAt = null,
+  finishedAt = null,
+  createdAt = null,
   aiUsage,
 }: {
   status: string;
   currentStage: string | null;
   progressPercent: number;
   estimatedRemainingSeconds?: number | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  createdAt?: string | null;
   aiUsage?: {
     pagesExplored: number;
     testsExecuted: number;
@@ -92,6 +109,12 @@ export function ScanProgress({
   const running = status === 'running' || status === 'queued';
   const active = running || status === 'paused';
   const label = active ? scanStageLabel(currentStage, status) : scanStatusLabel(status);
+  const completedDuration = completedScanDurationLabel({
+    status,
+    startedAt,
+    finishedAt,
+    createdAt,
+  });
 
   return (
     <article
@@ -142,6 +165,11 @@ export function ScanProgress({
         status={status}
         estimatedRemainingSeconds={estimatedRemainingSeconds ?? null}
       />
+      {completedDuration ? (
+        <p className="mt-2 text-xs text-muted-foreground tabular-nums">
+          Scan took {completedDuration}
+        </p>
+      ) : null}
       {aiUsage ? (
         <div className="mt-3 space-y-1 text-xs text-muted-foreground">
           {aiUsage.currentActivity ? <p>{aiUsage.currentActivity}</p> : null}

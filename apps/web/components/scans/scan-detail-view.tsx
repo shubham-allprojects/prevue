@@ -163,6 +163,9 @@ export function ScanDetailView() {
             currentStage={scan.currentStage}
             progressPercent={scan.progressPercent}
             estimatedRemainingSeconds={scan.estimatedRemainingSeconds ?? null}
+            startedAt={scan.startedAt}
+            finishedAt={scan.finishedAt}
+            createdAt={scan.createdAt}
             aiUsage={scan.mode === 'ai_advanced' ? scan.aiUsage : null}
           />
 
