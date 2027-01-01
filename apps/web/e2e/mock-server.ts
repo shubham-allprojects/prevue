@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { MOCK_API_ORIGIN, MockPrevueApi } from './mock-api.ts';
 
 const api = new MockPrevueApi();
-const port = Number(new URL(MOCK_API_ORIGIN).port);
+const port = Number(process.env.MOCK_API_PORT ?? new URL(MOCK_API_ORIGIN).port);
 
 const server = createServer((request, response) => {
   const chunks: Buffer[] = [];

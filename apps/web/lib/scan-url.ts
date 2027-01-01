@@ -32,11 +32,29 @@ export function normalizeScanUrl(value: string): { url: string } | { error: stri
   }
 }
 
+/** Returns a URL that is safe to use as a link, or null when it is not a valid HTTP or HTTPS URL. */
+export function safeHttpUrl(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim())) {
+    return null;
+  }
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function isUsableHostname(hostname: string): boolean {
   if (hostname === '' || hostname.includes('%')) {
     return false;
   }
-  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1') {
+  if (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname === '::1'
+  ) {
     return true;
   }
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {

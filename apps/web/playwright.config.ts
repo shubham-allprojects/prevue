@@ -6,6 +6,8 @@ const baseURL = `http://localhost:${webPort}`;
 
 export default defineConfig({
   testDir: './e2e',
+  // Measured against the production build. See playwright.vitals.config.ts.
+  testIgnore: 'vitals/**',
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
@@ -18,10 +20,23 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
+  // One project for each engine in the supported browsers. See README.md. Edge uses Chromium.
+  // Mobile projects run the main journeys only. Desktop projects run the full suite.
   projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
     {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      name: 'mobile-chrome',
+      use: { ...devices['Pixel 5'] },
+      testMatch:
+        /(?:page-load|scan-history|scan-selection|findings-filters|finding-drawer|export-report|recycle-bin|responsive-keyboard|url-validation)\.spec\.ts/,
+    },
+    {
+      name: 'mobile-safari',
+      use: { ...devices['iPhone 12'] },
+      testMatch:
+        /(?:page-load|scan-history|scan-selection|findings-filters|finding-drawer|export-report|recycle-bin|responsive-keyboard|url-validation)\.spec\.ts/,
     },
   ],
   webServer: [
@@ -39,6 +54,7 @@ export default defineConfig({
       env: {
         ...(process.env as Record<string, string>),
         NEXT_PUBLIC_API_URL: mockApiOrigin,
+        PREVUE_E2E: '1',
       },
     },
   ],

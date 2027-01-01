@@ -1,5 +1,4 @@
 const SCANS_LIST_HREF_KEY = 'prevue.scansListHref';
-const RECYCLE_BIN_HREF_KEY = 'prevue.recycleBinHref';
 
 function readStoredHref(key: string, fallback: string, allowed: (href: string) => boolean): string {
   if (typeof window === 'undefined') {
@@ -38,20 +37,8 @@ export function rememberScansListHref(href: string) {
   writeStoredHref(SCANS_LIST_HREF_KEY, href);
 }
 
-export function rememberRecycleBinHref(href: string) {
-  writeStoredHref(RECYCLE_BIN_HREF_KEY, href);
-}
-
 export function readScansListHref(): string {
   return readStoredHref(SCANS_LIST_HREF_KEY, '/', (href) => href === '/' || href.startsWith('/?'));
-}
-
-export function readRecycleBinHref(): string {
-  return readStoredHref(
-    RECYCLE_BIN_HREF_KEY,
-    '/recycle-bin',
-    (href) => href === '/recycle-bin' || href.startsWith('/recycle-bin?'),
-  );
 }
 
 export function readPageParam(value: string | null): number {

@@ -20,10 +20,12 @@ export type ScanSummary = {
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  restoredAt?: string | null;
   mode?: 'standard' | 'ai_advanced';
   standardScanId?: string | null;
   reusedStandardScan?: boolean;
   retryable?: boolean;
+  estimatedRemainingSeconds?: number | null;
   aiUsage?: {
     model: string;
     inputTokens: number;
@@ -56,34 +58,14 @@ export type RecycledScanSummary = ScanSummary & {
   restorable?: boolean;
 };
 
-export type ScanDetails = ScanSummary & {
-  limits?: {
-    maxPages: number;
-    maxDepth: number;
-    navigationTimeoutMs: number;
-    executionTimeoutMs: number;
-  };
-  routes: Array<{
-    id: string;
-    url: string;
-    httpStatus: number | null;
-    title: string | null;
-    discoverySource: string;
-  }>;
-  elements?: Array<{
-    id: string;
-    routeId: string | null;
-    role: string | null;
-    name: string | null;
-    selectorHint: string | null;
-    isInteractive: boolean;
-  }>;
-  testResults: Array<{
-    id: string;
-    checkId: string;
-    target: string;
-    outcome: string;
-  }>;
+// The version changes whenever the set of recycled scans changes, even if the total does not.
+export type RecycleBinCount = { total: number; version: string };
+
+export type RecycleBinPage = PaginatedResult<RecycledScanSummary> & { version: string };
+
+export type Owner = {
+  name: string;
+  label: string;
 };
 
 export type FindingEvidence = {

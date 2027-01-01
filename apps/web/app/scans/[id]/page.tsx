@@ -1,16 +1,15 @@
-'use client';
-
 import { Suspense } from 'react';
-import { useParams } from 'next/navigation';
 import { ScanDetailSkeleton } from '@/components/loading/scan-detail-skeleton';
-import { ScanDetailView } from '@/components/resources/scan-detail-view';
+import { PrefetchedQueries } from '@/components/providers/prefetched-queries';
+import { ScanDetailView } from '@/components/scans/scan-detail-view';
+import { prefetchScanPage } from '@/lib/server-prefetch';
 
-export default function ScanDetailPage() {
-  const params = useParams<{ id: string }>();
-  const scanId = typeof params.id === 'string' ? params.id : '';
+export default function ScanDetailPage({ params, searchParams }: PageProps<'/scans/[id]'>) {
   return (
-    <Suspense fallback={<ScanDetailSkeleton scanId={scanId} />}>
-      <ScanDetailView scanId={scanId} />
+    <Suspense fallback={<ScanDetailSkeleton />}>
+      <PrefetchedQueries state={prefetchScanPage(params, searchParams)}>
+        <ScanDetailView />
+      </PrefetchedQueries>
     </Suspense>
   );
 }

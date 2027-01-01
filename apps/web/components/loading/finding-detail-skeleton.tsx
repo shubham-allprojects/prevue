@@ -2,10 +2,17 @@ import { FindingEvidenceSkeleton } from '@/components/loading/finding-evidence-s
 import { Skeleton } from '@/components/ui/skeleton';
 import type { KnownFindingLayout } from '@/lib/skeleton-cache';
 
-export function FindingDetailSkeleton({
-  evidenceCount,
-  hasSuggestedFix,
-}: KnownFindingLayout) {
+function EvidenceAreaSkeleton({ evidenceCount }: { evidenceCount?: number }) {
+  if (evidenceCount === undefined) {
+    return <Skeleton className="h-24 w-full rounded-xl" aria-hidden="true" />;
+  }
+  if (evidenceCount === 0) {
+    return <Skeleton className="h-24 w-full rounded-lg" aria-hidden="true" />;
+  }
+  return <FindingEvidenceSkeleton itemCount={evidenceCount} />;
+}
+
+export function FindingDetailSkeleton({ evidenceCount, hasSuggestedFix }: KnownFindingLayout) {
   return (
     <div className="space-y-4" aria-busy="true">
       <p className="sr-only">Loading problem details</p>
@@ -66,13 +73,7 @@ export function FindingDetailSkeleton({
           <Skeleton className="h-4 w-24" />
           <Skeleton className="h-7 w-28 rounded-lg" />
         </div>
-        {evidenceCount === 0 ? (
-          <Skeleton className="h-24 w-full rounded-lg" aria-hidden="true" />
-        ) : evidenceCount !== undefined ? (
-          <FindingEvidenceSkeleton itemCount={evidenceCount} />
-        ) : (
-          <Skeleton className="h-24 w-full rounded-xl" aria-hidden="true" />
-        )}
+        <EvidenceAreaSkeleton evidenceCount={evidenceCount} />
       </section>
     </div>
   );

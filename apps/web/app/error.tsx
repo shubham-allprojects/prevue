@@ -23,12 +23,7 @@ export default function RouteError({
 
   return (
     <MainContent>
-      <PageNav
-        items={[
-          { label: 'Scans', href: '/' },
-          { label: 'Error' },
-        ]}
-      />
+      <PageNav items={[{ label: 'Scans', href: '/' }, { label: 'Error' }]} />
       <ErrorState
         title="Unable to load this page"
         description="Prevue could not load this page. Try again."

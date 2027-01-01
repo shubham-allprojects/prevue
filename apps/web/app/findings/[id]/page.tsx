@@ -1,103 +1,28 @@
-'use client';
-
-import { Suspense, useEffect, useLayoutEffect } from 'react';
-import { notFound, useParams, useRouter } from 'next/navigation';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FindingRedirectSkeleton } from '@/components/loading/finding-redirect-skeleton';
-import { MainContent } from '@/components/layout/main-content';
-import { PageNav } from '@/components/layout/page-nav';
-import { ScanDetailView } from '@/components/resources/scan-detail-view';
-import { Button } from '@/components/ui/button';
-import { ErrorState } from '@/components/ui/error-state';
-import { ApiError, apiGet } from '@/lib/api';
-import type { Finding } from '@/lib/api-types';
+import { notFound, redirect } from 'next/navigation';
+import { FindingLoadError } from '@/components/findings/finding-load-error';
+import { ApiError, apiGet, errorMessage } from '@/lib/api';
+import { isFinding } from '@/lib/api-guards';
 import { findingScanDetailsHref } from '@/lib/finding-query';
-import { findingQueryKey, SETTLED_QUERY_STALE_MS } from '@/lib/query-keys';
-import {
-  prefetchFinding,
-  prefetchFindingReviewPanel,
-  prefetchScanWorkspace,
-  readCachedFindingScanId,
-} from '@/lib/scan-cache';
 
-export default function FindingDetailPage() {
-  return (
-    <Suspense fallback={<FindingRedirectSkeleton />}>
-      <FindingDetailPageContent />
-    </Suspense>
-  );
-}
+// The answer is a redirect or a 404, so nothing can be shown before the API replies.
+export const instant = false;
 
-function FindingDetailPageContent() {
-  const params = useParams<{ id: string }>();
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const id = typeof params.id === 'string' ? params.id : '';
-  const cachedScanId = id ? readCachedFindingScanId(queryClient, id) : undefined;
+// A finding opens on top of its scan, so this address sends the visitor there.
+export default async function FindingDetailPage({
+  params,
+  searchParams,
+}: PageProps<'/findings/[id]'>) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
 
-  const findingQuery = useQuery({
-    queryKey: findingQueryKey(id),
-    queryFn: ({ signal }) => apiGet<Finding>(`/findings/${id}`, { signal }),
-    enabled: Boolean(id),
-    staleTime: SETTLED_QUERY_STALE_MS,
-  });
-  const scanId = findingQuery.data?.scanId ?? cachedScanId;
-
-  useEffect(() => {
-    void prefetchFindingReviewPanel();
-    if (id) {
-      void prefetchFinding(queryClient, id);
+  let scanId: string;
+  try {
+    scanId = (await apiGet(`/findings/${id}`, isFinding)).scanId;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      notFound();
     }
-  }, [id, queryClient]);
-
-  useLayoutEffect(() => {
-    if (!id || !scanId || findingQuery.isError) {
-      return;
-    }
-
-    const href = findingScanDetailsHref(
-      scanId,
-      id,
-      typeof window === 'undefined' ? '' : window.location.search,
-    );
-    prefetchScanWorkspace(queryClient, scanId);
-    void prefetchFinding(queryClient, id);
-    void prefetchFindingReviewPanel();
-    router.prefetch(href);
-    router.replace(href);
-  }, [findingQuery.isError, id, queryClient, router, scanId]);
-
-  if (findingQuery.error instanceof ApiError && findingQuery.error.status === 404) {
-    notFound();
+    return <FindingLoadError message={errorMessage(error)} />;
   }
 
-  if (findingQuery.isError) {
-    return (
-      <MainContent className="max-w-4xl">
-        <PageNav
-          items={[
-            { label: 'Scans', href: '/' },
-            { label: 'Finding details' },
-          ]}
-        />
-        <ErrorState
-          title="Unable to load problem"
-          description={
-            findingQuery.error instanceof Error ? findingQuery.error.message : 'The API request failed.'
-          }
-          action={
-            <Button type="button" variant="outline" onClick={() => void findingQuery.refetch()}>
-              Retry
-            </Button>
-          }
-        />
-      </MainContent>
-    );
-  }
-
-  if (scanId) {
-    return <ScanDetailView scanId={scanId} initialFindingId={id} />;
-  }
-
-  return <FindingRedirectSkeleton />;
+  redirect(findingScanDetailsHref(scanId, id, query));
 }

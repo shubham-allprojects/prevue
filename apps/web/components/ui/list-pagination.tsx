@@ -3,20 +3,15 @@
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-export const LIST_PAGE_SIZE = 10;
-
-export function paginate<T>(items: T[], page: number, pageSize = LIST_PAGE_SIZE) {
-  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
-  const currentPage = Math.min(Math.max(1, page), pageCount);
-  const start = (currentPage - 1) * pageSize;
-  const rows = items.slice(start, start + pageSize);
-  return {
-    pageCount,
-    currentPage,
-    rows,
-    rangeStart: items.length === 0 ? 0 : start + 1,
-    rangeEnd: start + rows.length,
-  };
+// The first and last page, the current page and its neighbours. A null marks skipped pages.
+function visiblePages(page: number, pageCount: number): Array<number | null> {
+  const pages = [...new Set([1, page - 1, page, page + 1, pageCount])]
+    .filter((item) => item >= 1 && item <= pageCount)
+    .sort((a, b) => a - b);
+  return pages.flatMap((item, index) => {
+    const previous = pages[index - 1];
+    return previous !== undefined && item - previous > 1 ? [null, item] : [item];
+  });
 }
 
 export function ListPagination({
@@ -27,6 +22,7 @@ export function ListPagination({
   total,
   noun,
   summary,
+  showPageNumbers = false,
   onPageChange,
 }: {
   page: number;
@@ -36,6 +32,7 @@ export function ListPagination({
   total: number;
   noun: string;
   summary?: string;
+  showPageNumbers?: boolean;
   onPageChange: (page: number) => void;
 }) {
   if (total === 0) {
@@ -47,9 +44,7 @@ export function ListPagination({
 
   return (
     <div className="flex flex-col gap-3 border-t border-border px-4 py-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-      <p>
-        {summary ?? `Showing ${rangeStart}-${rangeEnd} of ${total} ${noun}`}
-      </p>
+      <p>{summary ?? `Showing ${rangeStart}-${rangeEnd} of ${total} ${noun}`}</p>
       <div className="flex items-center justify-between gap-2 sm:justify-end">
         <Button
           type="button"
@@ -62,7 +57,37 @@ export function ListPagination({
           <ChevronLeftIcon />
           Previous
         </Button>
-        <p className="min-w-20 text-center text-foreground" aria-live="polite">
+        {showPageNumbers ? (
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            {visiblePages(page, pageCount).map((item, index) =>
+              item === null ? (
+                <span key={`gap-${index}`} aria-hidden="true">
+                  …
+                </span>
+              ) : (
+                <Button
+                  key={item}
+                  type="button"
+                  variant={item === page ? 'secondary' : 'ghost'}
+                  size="sm"
+                  aria-label={`Page ${item}`}
+                  aria-current={item === page ? 'page' : undefined}
+                  onClick={() => {
+                    if (item !== page) {
+                      onPageChange(item);
+                    }
+                  }}
+                >
+                  {item}
+                </Button>
+              ),
+            )}
+          </div>
+        ) : null}
+        <p
+          className={showPageNumbers ? 'sr-only' : 'min-w-20 text-center text-foreground'}
+          aria-live="polite"
+        >
           Page {page} of {pageCount}
         </p>
         <Button

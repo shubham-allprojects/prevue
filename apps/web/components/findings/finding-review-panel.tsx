@@ -1,11 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import dynamic from 'next/dynamic';
-import { usePathname, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { FindingDetails } from '@/components/findings/finding-details';
+import { FindingEvidenceSection } from '@/components/findings/finding-evidence-section';
 import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
 import {
@@ -16,38 +15,11 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { FindingDetailSkeleton } from '@/components/loading/finding-detail-skeleton';
-import { FindingEvidenceSkeleton } from '@/components/loading/finding-evidence-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
-import { apiGet } from '@/lib/api';
-import { findingQueryKey, SETTLED_QUERY_STALE_MS } from '@/lib/query-keys';
+import { errorMessage } from '@/lib/api';
+import { findingQuery as findingQueryOptions } from '@/lib/queries';
 import { readKnownFindingLayout } from '@/lib/skeleton-cache';
-import type { Finding } from '@/lib/api-types';
-import {
-  displayFindingText,
-  displayFindingTitle,
-  findingSeverityLabel,
-  findingSeverityVariant,
-} from '@/lib/finding-display';
-
-function FindingEvidenceTabSkeleton() {
-  const queryClient = useQueryClient();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const findingId =
-    searchParams.get('finding') ?? pathname.match(/^\/findings\/([^/]+)$/)?.[1] ?? null;
-  const layout = readKnownFindingLayout(queryClient, findingId);
-  if (layout.evidenceCount === 0) {
-    return <Skeleton className="h-24 w-full rounded-lg" aria-hidden="true" />;
-  }
-  return <FindingEvidenceSkeleton itemCount={layout.evidenceCount} />;
-}
-
-const FindingEvidenceTab = dynamic(
-  () => import('@/components/findings/finding-evidence-tab').then((module) => module.FindingEvidenceTab),
-  {
-    loading: () => <FindingEvidenceTabSkeleton />,
-  },
-);
+import { displayFindingTitle } from '@/lib/finding-display';
 
 export function FindingReviewPanel({
   findingId,
@@ -63,10 +35,8 @@ export function FindingReviewPanel({
   const [showEvidence, setShowEvidence] = useState(true);
   const queryClient = useQueryClient();
   const findingQuery = useQuery({
-    queryKey: findingQueryKey(findingId ?? ''),
-    queryFn: ({ signal }) => apiGet<Finding>(`/findings/${findingId}`, { signal }),
+    ...findingQueryOptions(findingId ?? ''),
     enabled: open && Boolean(findingId),
-    staleTime: SETTLED_QUERY_STALE_MS,
   });
   const finding = findingQuery.data;
   const title = finding ? displayFindingTitle(finding) : 'Problem';
@@ -116,11 +86,7 @@ export function FindingReviewPanel({
           {findingQuery.isError && !finding ? (
             <ErrorState
               title="Unable to load problem"
-              description={
-                findingQuery.error instanceof Error
-                  ? findingQuery.error.message
-                  : 'The API request failed.'
-              }
+              description={errorMessage(findingQuery.error)}
               action={
                 <Button type="button" variant="outline" onClick={() => void findingQuery.refetch()}>
                   Retry
@@ -131,11 +97,7 @@ export function FindingReviewPanel({
           {findingQuery.isError && finding ? (
             <ErrorState
               title="Unable to update problem"
-              description={
-                findingQuery.error instanceof Error
-                  ? findingQuery.error.message
-                  : 'The API request failed.'
-              }
+              description={errorMessage(findingQuery.error)}
               action={
                 <Button type="button" variant="outline" onClick={() => void findingQuery.refetch()}>
                   Retry
@@ -146,106 +108,12 @@ export function FindingReviewPanel({
 
           {finding ? (
             <>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={findingSeverityVariant(finding.severity)}>
-                  {findingSeverityLabel(finding.severity)}
-                </Badge>
-                <Badge variant="outline">
-                  {finding.source === 'ai' || finding.module === 'ai'
-                    ? 'AI Discovered'
-                    : 'Standard Detection'}
-                </Badge>
-              </div>
-
-              {finding.affectedUrl ? (
-                <p className="text-sm text-muted-foreground">
-                  Affected URL:{' '}
-                  <a
-                    href={finding.affectedUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="break-all text-foreground hover:underline"
-                  >
-                    {finding.affectedUrl}
-                  </a>
-                </p>
-              ) : null}
-
-              <section className="space-y-2">
-                <h3 className="text-sm font-medium">What happened</h3>
-                <p className="text-sm text-muted-foreground">
-                  {displayFindingText(finding.description, finding) || title}
-                </p>
-              </section>
-
-              <section className="space-y-2">
-                <h3 className="text-sm font-medium">Steps to reproduce</h3>
-                {(finding.reproductionSteps ?? []).length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No reproduction steps were recorded for this problem.
-                  </p>
-                ) : (
-                  <ol className="space-y-2">
-                    {(finding.reproductionSteps ?? []).map((step, index) => (
-                      <li key={`${index}-${step}`} className="flex gap-2 text-sm">
-                        <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">
-                          {index + 1}
-                        </span>
-                        <span>{displayFindingText(step, finding) || step}</span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
-
-              <section className="grid gap-3 sm:grid-cols-2">
-                <article className="rounded-xl border border-border p-3">
-                  <h3 className="text-sm font-medium">Expected behaviour</h3>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {displayFindingText(finding.expectedBehavior, finding) ||
-                      'Expected behaviour was not recorded.'}
-                  </p>
-                </article>
-                <article className="rounded-xl border border-border p-3">
-                  <h3 className="text-sm font-medium">Actual behaviour</h3>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {displayFindingText(finding.actualBehavior, finding) ||
-                      'Actual behaviour was not recorded.'}
-                  </p>
-                </article>
-              </section>
-
-              {finding.suggestedFix ? (
-                <section className="space-y-2">
-                  <h3 className="text-sm font-medium">Suggested fix</h3>
-                  <p className="text-sm text-muted-foreground">
-                    {displayFindingText(finding.suggestedFix, finding)}
-                  </p>
-                </section>
-              ) : null}
-
-              <section className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="text-sm font-medium">
-                    Evidence ({finding.evidence?.length ?? 0})
-                  </h3>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setShowEvidence((value) => !value)}
-                  >
-                    {showEvidence ? 'Hide evidence' : 'Show evidence'}
-                  </Button>
-                </div>
-                {showEvidence ? (
-                  <FindingEvidenceTab
-                    findingId={finding.id}
-                    evidence={finding.evidence ?? []}
-                    notes={finding.evidenceNotes ?? []}
-                  />
-                ) : null}
-              </section>
+              <FindingDetails finding={finding} />
+              <FindingEvidenceSection
+                finding={finding}
+                showEvidence={showEvidence}
+                onToggleEvidence={() => setShowEvidence((value) => !value)}
+              />
             </>
           ) : null}
         </div>

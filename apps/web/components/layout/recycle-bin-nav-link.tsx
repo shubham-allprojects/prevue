@@ -1,18 +1,21 @@
 'use client';
 
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Trash2Icon } from 'lucide-react';
-import { apiGet } from '@/lib/api';
-import type { PaginatedResult, RecycledScanSummary } from '@/lib/api-types';
-import { recycleBinListQueryKey } from '@/lib/query-keys';
+import { recycleBinCountQuery } from '@/lib/queries';
+
+const RECYCLE_BIN_PAGE_POLL_MS = 5_000;
+// Changes made in Prevue refresh the count directly. This only picks up expired scans and other tabs.
+const OTHER_PAGES_POLL_MS = 60_000;
 
 export function RecycleBinNavLink() {
+  // The only Recycle Bin poll. The header is on every page, and the Recycle Bin page follows this result.
+  const pathname = usePathname();
   const recycleBinQuery = useQuery({
-    queryKey: recycleBinListQueryKey(1),
-    queryFn: ({ signal }) =>
-      apiGet<PaginatedResult<RecycledScanSummary>>('/scans/recycle-bin?page=1&limit=10', { signal }),
-    refetchInterval: 5000,
+    ...recycleBinCountQuery(),
+    refetchInterval: pathname === '/recycle-bin' ? RECYCLE_BIN_PAGE_POLL_MS : OTHER_PAGES_POLL_MS,
     select: (data) => data.total,
   });
   const count = recycleBinQuery.data ?? 0;
@@ -27,8 +30,8 @@ export function RecycleBinNavLink() {
     >
       <Trash2Icon className="size-4" />
       {count > 0 ? (
-        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[0.65rem] font-medium text-primary-foreground">
-          {count > 99 ? '99+' : count}
+        <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-2xs font-medium text-primary-foreground">
+          {count}
         </span>
       ) : null}
     </Link>

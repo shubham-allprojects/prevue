@@ -32,7 +32,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             />
             <span className="min-w-0">
               <span className="block truncate text-sm font-semibold tracking-tight">Prevue</span>
-              <span className="block truncate text-[0.7rem] text-muted-foreground">
+              <span className="block truncate text-caption text-muted-foreground">
                 Scan an application
               </span>
             </span>
@@ -46,7 +46,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <main id="main-content" className="flex min-h-0 flex-1 flex-col overflow-x-hidden" tabIndex={-1}>
+      <main
+        id="main-content"
+        className="flex min-h-0 flex-1 flex-col overflow-x-hidden"
+        tabIndex={-1}
+      >
         {children}
       </main>
     </div>

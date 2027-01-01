@@ -1,24 +1,15 @@
+import { alertDialogWidthClassName } from '@/components/ui/alert-dialog-width';
 import { Skeleton } from '@/components/ui/skeleton';
 
-export function DialogSkeleton({
-  label,
-  wide = false,
-}: {
-  label: string;
-  wide?: boolean;
-}) {
+export function DialogSkeleton({ label, wide = false }: { label: string; wide?: boolean }) {
   return (
     <div className="fixed inset-0 z-50" aria-busy="true">
       <p className="sr-only" aria-live="polite">
         {label}
       </p>
-      <div className="absolute inset-0 bg-black/20" aria-hidden="true" />
+      <div className="absolute inset-0 bg-overlay" aria-hidden="true" />
       <div
-        className={
-          wide
-            ? 'absolute top-1/2 left-1/2 w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-4 shadow-md'
-            : 'absolute top-1/2 left-1/2 w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-4 shadow-md'
-        }
+        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-4 shadow-md ${wide ? alertDialogWidthClassName.md : alertDialogWidthClassName.sm}`}
         aria-hidden="true"
       >
         <Skeleton className="h-5 w-48" />

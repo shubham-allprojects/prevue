@@ -4,12 +4,14 @@
 #   powershell -ExecutionPolicy Bypass -File .\scripts\start-prevue.ps1
 #
 # Optional switches:
+#   -Dev          Run the web app in development mode with hot reload
 #   -Foreground   Keep both services in this window (same as pnpm dev)
 #   -NoBrowser    Skip opening http://localhost:3100
 #   -SkipInstall  Skip pnpm install, Prisma, and Playwright setup
 
 [CmdletBinding()]
 param(
+    [switch]$Dev,
     [switch]$Foreground,
     [switch]$NoBrowser,
     [switch]$SkipInstall
@@ -179,10 +181,11 @@ function Test-PlaywrightChromium {
 function Start-PrevueWindow {
     param(
         [string]$Title,
-        [string]$Filter
+        [string]$Filter,
+        [string]$RunScript = 'dev'
     )
     $pnpmQuoted = '"' + $script:PnpmCmd + '"'
-    $command = "title $Title && cd /d `"$RepoRoot`" && $pnpmQuoted --filter $Filter run dev"
+    $command = "title $Title && cd /d `"$RepoRoot`" && $pnpmQuoted --filter $Filter run $RunScript"
     return Start-Process -FilePath 'cmd.exe' -ArgumentList @('/k', $command) -WorkingDirectory $RepoRoot -PassThru
 }
 
@@ -285,7 +288,13 @@ else {
 }
 
 if (-not $webAlreadyUp) {
-    $webProcess = Start-PrevueWindow -Title 'Prevue Web' -Filter '@prevue/web'
+    $webScript = 'dev'
+    if (-not $Dev) {
+        Write-Host '    Building the web app...'
+        Invoke-Pnpm -Arguments @('--filter', '@prevue/web', 'run', 'build')
+        $webScript = 'start'
+    }
+    $webProcess = Start-PrevueWindow -Title 'Prevue Web' -Filter '@prevue/web' -RunScript $webScript
     Write-Ok "Web window started (PID $($webProcess.Id))."
 }
 else {

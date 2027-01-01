@@ -1,8 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { Finding, PaginatedResult, PaginatedScans, RecycledScanSummary } from '@/lib/api-types';
+import { isPaginatedScans } from '@/lib/api-guards';
+import type { Finding, PaginatedResult } from '@/lib/api-types';
+import { LIST_PAGE_SIZE } from '@/lib/list-page-size';
 import { layoutFromTotal, type ListSkeletonLayout } from '@/lib/list-skeleton-layout';
 import {
   findingQueryKey,
+  recycleBinCountQueryKey,
   recycleBinListQueryKey,
   scanFindingsQueryKey,
   scansListQueryKey,
@@ -21,22 +24,16 @@ function paginatedTotal(value: unknown): number | undefined {
   return undefined;
 }
 
-function isPaginatedScans(value: unknown): value is PaginatedScans {
-  return Boolean(
-    value &&
-      typeof value === 'object' &&
-      'hasActiveScan' in value &&
-      Array.isArray((value as PaginatedScans).items),
-  );
-}
-
-export function readCachedScansListLayout(queryClient: QueryClient, page: number): ListSkeletonLayout {
+export function readCachedScansListLayout(
+  queryClient: QueryClient,
+  page: number,
+): ListSkeletonLayout {
   const exact = paginatedTotal(queryClient.getQueryData(scansListQueryKey(page)));
   if (exact !== undefined) {
     return layoutFromTotal(exact, page);
   }
 
-  const lists = queryClient.getQueriesData<PaginatedScans>({ queryKey: ['scans'] });
+  const lists = queryClient.getQueriesData({ queryKey: ['scans'] });
   for (const [key, data] of lists) {
     if (key[1] === 'recycle-bin' || !isPaginatedScans(data)) {
       continue;
@@ -47,16 +44,15 @@ export function readCachedScansListLayout(queryClient: QueryClient, page: number
   return {};
 }
 
-export function readCachedRecycleBinLayout(queryClient: QueryClient, page: number): ListSkeletonLayout {
-  const exact = paginatedTotal(queryClient.getQueryData(recycleBinListQueryKey(page)));
-  if (exact !== undefined) {
-    return layoutFromTotal(exact, page);
-  }
-
-  const firstPage = queryClient.getQueryData<PaginatedResult<RecycledScanSummary>>(
-    recycleBinListQueryKey(1),
-  );
-  return layoutFromTotal(firstPage?.total, page);
+export function readCachedRecycleBinLayout(
+  queryClient: QueryClient,
+  page: number,
+): ListSkeletonLayout {
+  const total =
+    paginatedTotal(queryClient.getQueryData(recycleBinListQueryKey(page))) ??
+    paginatedTotal(queryClient.getQueryData(recycleBinCountQueryKey));
+  const layout = layoutFromTotal(total, page);
+  return total === undefined ? layout : { ...layout, showPagination: total > LIST_PAGE_SIZE };
 }
 
 export function readCachedFindingsLayout(
@@ -75,7 +71,7 @@ export function readCachedFindingsLayout(
       q: options.q,
       severity: options.severity,
       page: options.page,
-      limit: 10,
+      limit: LIST_PAGE_SIZE,
     }),
   );
   const cachedTotal = paginatedTotal(cached);
@@ -103,7 +99,10 @@ export function readCachedFindingsLayout(
       continue;
     }
     const cachedFilters = filters as { q?: string; severity?: string };
-    if ((cachedFilters.q ?? '') === (options.q ?? '') && (cachedFilters.severity ?? '') === (options.severity ?? '')) {
+    if (
+      (cachedFilters.q ?? '') === (options.q ?? '') &&
+      (cachedFilters.severity ?? '') === (options.severity ?? '')
+    ) {
       return layoutFromTotal(total, options.page);
     }
   }
@@ -111,7 +110,10 @@ export function readCachedFindingsLayout(
   return {};
 }
 
-export function readCachedScanProblemCount(queryClient: QueryClient, scanId: string): number | undefined {
+export function readCachedScanProblemCount(
+  queryClient: QueryClient,
+  scanId: string,
+): number | undefined {
   return readCachedScanSummary(queryClient, scanId)?.problemCount;
 }
 

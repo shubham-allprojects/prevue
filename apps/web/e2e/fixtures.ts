@@ -6,7 +6,23 @@ type MockApiController = {
   createdScanMode: () => Promise<'standard' | 'ai_advanced' | null>;
 };
 
+async function waitForHydration(page: import('@playwright/test').Page): Promise<void> {
+  await page.locator('html[data-hydrated="true"]').waitFor();
+}
+
 export const test = base.extend<{ api: MockApiController }>({
+  page: async ({ page }, run) => {
+    const goto = page.goto.bind(page);
+    page.goto = async (url, options) => {
+      const response = await goto(url, options);
+      // A commit-only navigation is used to catch the loading skeleton before hydration.
+      if (options?.waitUntil !== 'commit') {
+        await waitForHydration(page);
+      }
+      return response;
+    };
+    await run(page);
+  },
   api: [
     async ({ request }, run) => {
       await request.post(`${MOCK_API_ORIGIN}/__mock/reset`);
@@ -33,4 +49,5 @@ export async function openCompletedScan(page: import('@playwright/test').Page): 
   await page.goto('/');
   await page.getByRole('link', { name: /https:\/\/example.com\// }).click();
   await expect(page.getByRole('heading', { name: 'https://example.com/' })).toBeVisible();
+  await waitForHydration(page);
 }

@@ -2,12 +2,15 @@ import { House } from 'lucide-react';
 import Link from 'next/link';
 import { GoBackButton } from '@/components/not-found/go-back-button';
 import { NotFoundIllustration } from '@/components/not-found/not-found-illustration';
+import { Badge } from '@/components/ui/badge';
+import { buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
-const primaryActionClass =
-  'inline-flex h-11 min-w-40 items-center justify-center gap-2 rounded-lg bg-[#ff7a18] px-5 text-sm font-medium text-[#1a1208] shadow-[0_10px_28px_rgba(255,122,24,0.28)] outline-none transition-colors hover:bg-[#ff8c38] focus-visible:ring-3 focus-visible:ring-[#ff7a18]/55 [&_svg]:size-4';
+const actionClass = 'h-11 min-w-40 gap-2 px-5';
 
-const secondaryActionClass =
-  'inline-flex h-11 min-w-40 items-center justify-center gap-2 rounded-lg border border-foreground/20 bg-surface px-5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4';
+// The accent is too light for text on a light background, so the light theme uses a darker mix of it.
+const accentTextClass =
+  'text-[color-mix(in_oklab,var(--warning),var(--foreground)_45%)] dark:text-warning';
 
 export function NotFoundView() {
   return (
@@ -17,7 +20,7 @@ export function NotFoundView() {
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,122,24,0.08),transparent_52%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,var(--warning),transparent_52%)] opacity-[0.08]"
       />
       <div
         aria-hidden="true"
@@ -25,19 +28,22 @@ export function NotFoundView() {
       />
 
       <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center gap-8 px-[var(--page-padding)] py-8 sm:gap-10 lg:flex-row lg:items-center lg:gap-14 lg:py-12">
-        <div className="not-found-float w-full max-w-[24rem] text-foreground sm:max-w-[28rem] lg:max-w-[32rem]">
-          <NotFoundIllustration className="h-auto w-full drop-shadow-[0_24px_40px_rgba(0,0,0,0.28)]" />
+        <div className="not-found-float w-full max-w-sm text-foreground sm:max-w-md lg:max-w-lg">
+          <NotFoundIllustration className="h-auto w-full drop-shadow-[var(--elevation-md)]" />
         </div>
 
         <div className="flex w-full max-w-xl flex-col items-center text-center lg:items-start lg:text-left">
-          <p className="inline-flex h-7 items-center rounded-full border border-[#ff7a18]/55 bg-[#ff7a18]/10 px-3 text-xs font-medium tracking-wide text-[#ff7a18]">
+          <Badge
+            variant="warning"
+            className={cn('h-7 border-warning/55 px-3 tracking-wide', accentTextClass)}
+          >
             Page Not Found
-          </p>
+          </Badge>
           <h1
             id="not-found-heading"
             className="mt-4 text-3xl font-semibold tracking-tight text-balance sm:text-4xl lg:text-5xl lg:leading-tight"
           >
-            <span className="text-[#ff7a18]">404</span>
+            <span className={accentTextClass}>404</span>
             {' - '}
             Page Not Found
           </h1>
@@ -46,18 +52,25 @@ export function NotFoundView() {
             available.
           </p>
           <div className="mt-8 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
-            <Link href="/" className={primaryActionClass}>
+            <Link
+              href="/"
+              className={cn(
+                buttonVariants({ size: 'lg' }),
+                actionClass,
+                'bg-warning text-warning-foreground shadow-md hover:bg-warning/85',
+              )}
+            >
               <House aria-hidden="true" />
               Go to Home
             </Link>
-            <GoBackButton className={secondaryActionClass} />
+            <GoBackButton className={actionClass} />
           </div>
         </div>
       </div>
 
       <svg
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-28 w-full text-[#ff7a18] sm:h-36"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-28 w-full text-warning sm:h-36"
         viewBox="0 0 1440 180"
         preserveAspectRatio="none"
       >

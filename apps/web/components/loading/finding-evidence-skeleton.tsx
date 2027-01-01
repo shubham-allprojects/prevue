@@ -6,7 +6,10 @@ export function FindingEvidenceSkeleton({ itemCount }: { itemCount?: number }) {
   return (
     <div className="grid min-w-0 gap-3" aria-busy="true">
       <p className="sr-only">Loading evidence</p>
-      <article className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs" aria-hidden="true">
+      <article
+        className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs"
+        aria-hidden="true"
+      >
         <div className="flex gap-3 overflow-hidden px-4 py-3">
           {Array.from({ length: thumbs }, (_, index) => (
             <div key={index} className="w-40 shrink-0 rounded-lg border border-border p-2">
@@ -16,8 +19,8 @@ export function FindingEvidenceSkeleton({ itemCount }: { itemCount?: number }) {
             </div>
           ))}
         </div>
-        <div className="relative min-h-[22rem] border-t border-border bg-background">
-          <div className="flex min-h-[22rem] items-center justify-center px-14 py-12">
+        <div className="relative min-h-88 border-t border-border bg-background">
+          <div className="flex min-h-88 items-center justify-center px-14 py-12">
             <Skeleton className="h-48 w-full max-w-md rounded-lg" />
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">

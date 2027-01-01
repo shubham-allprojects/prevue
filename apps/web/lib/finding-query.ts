@@ -62,11 +62,19 @@ function findingQueryHref(findingId: string | null) {
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
-export function findingScanDetailsHref(scanId: string, findingId: string, search = '') {
-  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+export function findingScanDetailsHref(
+  scanId: string,
+  findingId: string,
+  query: Record<string, string | string[] | undefined>,
+) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    for (const item of [value ?? []].flat()) {
+      params.append(key, item);
+    }
+  }
   params.set('finding', findingId);
-  const query = params.toString();
-  return query ? `/scans/${scanId}?${query}` : `/scans/${scanId}`;
+  return `/scans/${scanId}?${params.toString()}`;
 }
 
 export function currentScanDetailsHref(scanId: string) {

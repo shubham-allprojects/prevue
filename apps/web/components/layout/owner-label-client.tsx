@@ -2,19 +2,11 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
-import { apiGet } from '@/lib/api';
-
-type OwnerResponse = {
-  name: string;
-  label: string;
-};
+import { ownerQuery } from '@/lib/queries';
 
 export function OwnerLabelClient() {
   const query = useQuery({
-    queryKey: ['owner'],
-    queryFn: ({ signal }) => apiGet<OwnerResponse>('/owner', { signal }),
-    staleTime: Infinity,
-    retry: 3,
+    ...ownerQuery(),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
@@ -24,13 +16,13 @@ export function OwnerLabelClient() {
   }
 
   if (query.isError) {
-    return <span className="inline-block min-w-[8.5rem]" />;
+    return <span className="inline-block min-w-34" />;
   }
 
   return (
-    <span aria-busy="true" className="inline-flex min-w-[8.5rem] items-center">
+    <span aria-busy="true" className="inline-flex min-w-34 items-center">
       <span className="sr-only">Loading owner</span>
-      <Skeleton className="h-4 w-[8.5rem]" aria-hidden="true" />
+      <Skeleton className="h-4 w-34" aria-hidden="true" />
     </span>
   );
 }

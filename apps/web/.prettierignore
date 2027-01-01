@@ -1,0 +1,7 @@
+# Generated files
+.next
+next-env.d.ts
+lib/cn-tables.ts
+test-results
+playwright-report
+e2e/**/*-snapshots

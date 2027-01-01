@@ -48,6 +48,8 @@ pnpm dev:api
 
 Both only accept connections from this computer.
 
+The web app reads `apps/web/.env`. `NEXT_PUBLIC_API_URL` is the API origin, default `http://localhost:3101`. It is not a secret. See `apps/web/README.md`.
+
 ## Backup and restore
 
 Prevue keeps its database and evidence in `data`. Back them up together when no scan is queued or running:
@@ -78,3 +80,8 @@ pnpm typecheck
 pnpm lint
 pnpm format:check
 ```
+
+GitHub Actions runs the web checks in `.github/workflows/web.yml` on every push and pull request:
+lint, formatting, types, unit tests, the production build, the bundle limit, browser tests,
+accessibility, and Core Web Vitals. The same commands are listed in `apps/web/README.md`.
+The workflow skips visual screenshot checks, because the saved images were taken on Windows.

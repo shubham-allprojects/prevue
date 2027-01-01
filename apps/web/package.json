@@ -8,10 +8,24 @@
     "start": "next start --port 3100 --hostname localhost",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "playwright test",
-    "test:e2e": "playwright test",
-    "format": "prettier --write ."
+    "test": "vitest run",
+    "test:e2e": "playwright test --project=chromium",
+    "test:e2e:all": "playwright test",
+    "test:e2e:mobile": "playwright test --project=mobile-chrome --project=mobile-safari",
+    "test:a11y": "playwright test --project=chromium accessibility",
+    "test:visual": "playwright test --project=chromium visual",
+    "test:vitals": "playwright test --config=playwright.vitals.config.ts",
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check:bundle:save": "node scripts/check-bundle.mjs --save",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
+  "browserslist": [
+    "chrome >= 116",
+    "edge >= 116",
+    "firefox >= 128",
+    "safari >= 17.4"
+  ],
   "dependencies": {
     "@base-ui/react": "^1.10.0",
     "@tanstack/react-query": "^5.109.0",
@@ -27,14 +41,20 @@
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "axe-core": "^4.14.1",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "eslint-config-prettier": "^10.1.8",
+    "jsdom": "^31.3.0",
     "prettier": "^3.6.2",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

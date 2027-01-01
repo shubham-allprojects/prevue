@@ -3,15 +3,18 @@ import { expect, test } from './fixtures';
 test.describe('skeletons, cached navigation and error retry', () => {
   test('shows page-specific skeletons while scan history is loading', async ({ page, api }) => {
     await api.configure({ delayMs: 800 });
-    await page.goto('/');
-    await expect(page.getByText('Loading previous scans')).toBeVisible();
+    // The page finishes loading only when its data has arrived, so this looks before then.
+    await page.goto('/', { waitUntil: 'commit' });
+    await expect(
+      page.getByText('Loading previous scans').filter({ visible: true }).first(),
+    ).toBeVisible();
     await expect(page.getByRole('link', { name: /https:\/\/example.com\// })).toBeVisible();
   });
 
   test('shows a scan-detail skeleton while scan status is loading', async ({ page, api }) => {
     await api.configure({ delayMs: 800 });
-    await page.goto('/scans/scan-1');
-    await expect(page.getByText('Loading scan')).toBeVisible();
+    await page.goto('/scans/scan-1', { waitUntil: 'commit' });
+    await expect(page.getByText('Loading scan').filter({ visible: true }).first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'https://example.com/' })).toBeVisible();
   });
 
@@ -30,7 +33,9 @@ test.describe('skeletons, cached navigation and error retry', () => {
   test('retries a failed previous-scans request', async ({ page, api }) => {
     await api.configure({ failScansList: true });
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Unable to load previous scans' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Unable to load previous scans' }),
+    ).toBeVisible();
     await api.configure({ failScansList: false });
     await page.getByRole('button', { name: 'Retry' }).click();
     await expect(page.getByRole('link', { name: /https:\/\/example.com\// })).toBeVisible();

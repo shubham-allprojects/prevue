@@ -1,12 +1,18 @@
+import { LIST_PAGE_SIZE } from '@/lib/list-page-size';
+
 export const SETTLED_QUERY_STALE_MS = 5 * 60_000;
+
+export const ownerQueryKey = ['owner'] as const;
 
 export function scansListQueryKey(page: number) {
   return ['scans', { page }] as const;
 }
 
-export function recycleBinListQueryKey(page: number, limit = 10) {
+export function recycleBinListQueryKey(page: number, limit = LIST_PAGE_SIZE) {
   return ['scans', 'recycle-bin', { page, limit }] as const;
 }
+
+export const recycleBinCountQueryKey = ['scans', 'recycle-bin', 'count'] as const;
 
 export function scanStatusQueryKey(scanId: string) {
   return ['scan', scanId] as const;
@@ -21,8 +27,13 @@ export type ScanFindingsListFilters = {
   limit?: number;
 };
 
-export function scanFindingsQueryKey(scanId: string, filters?: Omit<ScanFindingsListFilters, 'scanId'>) {
-  return filters ? (['findings', { scanId, ...filters }] as const) : (['findings', { scanId }] as const);
+export function scanFindingsQueryKey(
+  scanId: string,
+  filters?: Omit<ScanFindingsListFilters, 'scanId'>,
+) {
+  return filters
+    ? (['findings', { scanId, ...filters }] as const)
+    : (['findings', { scanId }] as const);
 }
 
 export function scanFindingFilterOptionsQueryKey(scanId: string) {
@@ -41,7 +52,10 @@ export function scanFindingsInvalidatePredicate(scanId: string) {
     }
     const scope = key[1] === 'filter-options' ? key[2] : key[1];
     return Boolean(
-      scope && typeof scope === 'object' && 'scanId' in scope && (scope as { scanId?: string }).scanId === scanId,
+      scope &&
+      typeof scope === 'object' &&
+      'scanId' in scope &&
+      (scope as { scanId?: string }).scanId === scanId,
     );
   };
 }
@@ -56,8 +70,8 @@ export async function invalidateScanWorkspace(
   scanId?: string,
 ) {
   await Promise.all([
+    // Recycle Bin keys also start with 'scans'.
     queryClient.invalidateQueries({ queryKey: ['scans'] }),
-    queryClient.invalidateQueries({ queryKey: ['scans', 'recycle-bin'] }),
     queryClient.invalidateQueries({ queryKey: ['applications'] }),
     scanId
       ? queryClient.invalidateQueries({ predicate: scanFindingsInvalidatePredicate(scanId) })

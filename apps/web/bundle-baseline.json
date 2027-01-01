@@ -1,0 +1,9 @@
+{
+  "sharedKb": 130.8,
+  "routes": {
+    "/": 186,
+    "/findings/[id]": 174.8,
+    "/recycle-bin": 183.6,
+    "/scans/[id]": 194.9
+  }
+}

@@ -1,6 +1,8 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { remainingTimeLabel, showsRemainingTime } from '@/lib/scan-remaining-time';
 import { scanStageLabel, scanStatusLabel } from '@/lib/scan-status';
 
 function clampPercent(value: number): number {
@@ -18,15 +20,62 @@ function progressTone(status: string): string {
   return 'bg-info';
 }
 
+function ScanRemainingTime({
+  status,
+  estimatedRemainingSeconds,
+}: {
+  status: string;
+  estimatedRemainingSeconds: number | null;
+}) {
+  const ticking = status === 'running';
+  const startSeconds =
+    estimatedRemainingSeconds !== null && estimatedRemainingSeconds > 0
+      ? estimatedRemainingSeconds
+      : null;
+  const [seconds, setSeconds] = useState<number | null>(startSeconds);
+  const [source, setSource] = useState({ estimatedRemainingSeconds, status });
+
+  // A new estimate or status restarts the countdown.
+  if (source.estimatedRemainingSeconds !== estimatedRemainingSeconds || source.status !== status) {
+    setSource({ estimatedRemainingSeconds, status });
+    setSeconds(startSeconds);
+  }
+
+  useEffect(() => {
+    if (!ticking) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSeconds((current) => {
+        if (current === null) {
+          return null;
+        }
+        return current <= 1 ? 1 : current - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [ticking, estimatedRemainingSeconds]);
+
+  if (!showsRemainingTime(status)) {
+    return null;
+  }
+
+  return (
+    <p className="mt-2 text-xs text-muted-foreground tabular-nums">{remainingTimeLabel(seconds)}</p>
+  );
+}
+
 export function ScanProgress({
   status,
   currentStage,
   progressPercent,
+  estimatedRemainingSeconds = null,
   aiUsage,
 }: {
   status: string;
   currentStage: string | null;
   progressPercent: number;
+  estimatedRemainingSeconds?: number | null;
   aiUsage?: {
     pagesExplored: number;
     testsExecuted: number;
@@ -52,7 +101,9 @@ export function ScanProgress({
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-medium">{label}</p>
-          {active ? <p className="text-xs text-muted-foreground">{scanStatusLabel(status)}</p> : null}
+          {active ? (
+            <p className="text-xs text-muted-foreground">{scanStatusLabel(status)}</p>
+          ) : null}
         </div>
         <p className="text-sm font-medium tabular-nums" aria-live="polite">
           {percent}%
@@ -75,6 +126,10 @@ export function ScanProgress({
           style={{ width: `${percent}%` }}
         />
       </div>
+      <ScanRemainingTime
+        status={status}
+        estimatedRemainingSeconds={estimatedRemainingSeconds ?? null}
+      />
       {aiUsage ? (
         <div className="mt-3 space-y-1 text-xs text-muted-foreground">
           {aiUsage.currentActivity ? <p>{aiUsage.currentActivity}</p> : null}

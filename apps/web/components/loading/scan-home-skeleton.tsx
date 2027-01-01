@@ -85,10 +85,7 @@ export function ScanHomeSkeleton() {
   );
 }
 
-function ScanHistoryListSkeletonLayout({
-  rowCount,
-  showPagination,
-}: ListSkeletonLayout) {
+function ScanHistoryListSkeletonLayout({ rowCount, showPagination }: ListSkeletonLayout) {
   const rows = visibleSkeletonRows({ rowCount, showPagination });
 
   if (rowCount === 0) {
@@ -101,7 +98,10 @@ function ScanHistoryListSkeletonLayout({
   }
 
   return (
-    <article className="overflow-hidden rounded-xl border border-border bg-surface" aria-busy="true">
+    <article
+      className="overflow-hidden rounded-xl border border-border bg-surface"
+      aria-busy="true"
+    >
       <p className="sr-only">Loading previous scans</p>
       <div className="divide-y divide-border" aria-hidden="true">
         <ScanHistoryRows rowCount={rows} />
@@ -121,10 +121,7 @@ function ScanHistoryListSkeletonFromCache() {
   );
 }
 
-export function ScanHistoryListSkeleton({
-  rowCount,
-  showPagination,
-}: ListSkeletonLayout) {
+export function ScanHistoryListSkeleton({ rowCount, showPagination }: ListSkeletonLayout) {
   if (rowCount !== undefined || showPagination !== undefined) {
     return <ScanHistoryListSkeletonLayout rowCount={rowCount} showPagination={showPagination} />;
   }

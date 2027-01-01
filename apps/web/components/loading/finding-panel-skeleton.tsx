@@ -20,7 +20,7 @@ function FindingPanelSkeletonView({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 bg-black/10" aria-hidden="true" />
+      <div className="fixed inset-0 z-50 bg-overlay-subtle" aria-hidden="true" />
       <div
         className="fixed inset-y-0 right-0 z-50 flex w-full max-w-full flex-col overflow-hidden border-l border-border bg-popover text-sm shadow-lg sm:max-w-3xl"
         aria-busy="true"
@@ -67,7 +67,10 @@ function FindingPanelSkeletonFromRoute({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const resolvedFindingId =
-    findingId ?? searchParams.get('finding') ?? pathname.match(/^\/findings\/([^/]+)$/)?.[1] ?? null;
+    findingId ??
+    searchParams.get('finding') ??
+    pathname.match(/^\/findings\/([^/]+)$/)?.[1] ??
+    null;
 
   return <FindingPanelSkeletonView scanId={scanId} findingId={resolvedFindingId} />;
 }

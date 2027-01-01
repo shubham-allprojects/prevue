@@ -23,15 +23,12 @@ function RecycleBinRowSkeleton() {
   );
 }
 
-function RecycleBinListSkeletonLayout({
-  rowCount,
-  showPagination,
-}: ListSkeletonLayout) {
+function RecycleBinListSkeletonLayout({ rowCount, showPagination }: ListSkeletonLayout) {
   const rows = visibleSkeletonRows({ rowCount, showPagination });
 
   if (rowCount === 0) {
     return (
-      <div aria-busy="true" aria-label="Loading recycle bin">
+      <div aria-busy="true">
         <p className="sr-only">Loading recycle bin</p>
         <Skeleton className="h-24 w-full rounded-lg" aria-hidden="true" />
       </div>
@@ -64,10 +61,7 @@ function RecycleBinListSkeletonFromCache() {
   );
 }
 
-export function RecycleBinListSkeleton({
-  rowCount,
-  showPagination,
-}: ListSkeletonLayout) {
+export function RecycleBinListSkeleton({ rowCount, showPagination }: ListSkeletonLayout) {
   if (rowCount !== undefined || showPagination !== undefined) {
     return <RecycleBinListSkeletonLayout rowCount={rowCount} showPagination={showPagination} />;
   }

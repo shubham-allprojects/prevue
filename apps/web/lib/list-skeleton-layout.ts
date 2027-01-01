@@ -1,4 +1,4 @@
-import { LIST_PAGE_SIZE } from '@/components/ui/list-pagination';
+import { LIST_PAGE_SIZE } from '@/lib/list-page-size';
 
 export type ListSkeletonLayout = {
   rowCount?: number;

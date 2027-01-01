@@ -134,16 +134,8 @@ export function scanPageNavItems(options: {
     ];
   }
 
-  return [
-    { label: 'Scans', href: scansHref },
-    { label: 'Scan details' },
-  ];
+  return [{ label: 'Scans', href: scansHref }, { label: 'Scan details' }];
 }
-
-export const recycleBinNavItems: PageNavItem[] = [
-  { label: 'Scans', href: '/' },
-  { label: 'Recycle Bin' },
-];
 
 function useResolvedNavItems(items: PageNavItem[]): PageNavItem[] {
   const pathname = usePathname();

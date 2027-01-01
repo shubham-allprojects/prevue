@@ -2,15 +2,16 @@
 
 import { ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 
 export function GoBackButton({ className }: { className?: string }) {
   const router = useRouter();
 
   return (
-    <button
-      type="button"
-      className={cn(className)}
+    <Button
+      variant="outline"
+      size="lg"
+      className={className}
       onClick={() => {
         if (window.history.length > 1) {
           router.back();
@@ -22,6 +23,6 @@ export function GoBackButton({ className }: { className?: string }) {
     >
       <ArrowLeft aria-hidden="true" />
       Go Back
-    </button>
+    </Button>
   );
 }

@@ -6,9 +6,16 @@ type EmptyStateProps = {
   description?: string;
   action?: ReactNode;
   className?: string;
+  heading?: 'h2' | 'h4';
 };
 
-export function EmptyState({ title, description, action, className }: EmptyStateProps) {
+export function EmptyState({
+  title,
+  description,
+  action,
+  className,
+  heading: Heading = 'h2',
+}: EmptyStateProps) {
   return (
     <div
       className={cn(
@@ -16,7 +23,7 @@ export function EmptyState({ title, description, action, className }: EmptyState
         className,
       )}
     >
-      <h2 className="text-sm font-medium text-foreground">{title}</h2>
+      <Heading className="text-sm font-medium text-foreground">{title}</Heading>
       {description ? (
         <p className="max-w-prose text-sm text-muted-foreground">{description}</p>
       ) : null}

@@ -19,13 +19,16 @@ export function QueryProvider({ children }: { children: ReactNode }) {
     () =>
       new QueryClient({
         defaultOptions: {
+          // The API runs on this computer, so requests must not wait for an internet connection.
           queries: {
+            networkMode: 'always',
             staleTime: 30_000,
             retry: shouldRetryQuery,
             refetchOnWindowFocus: false,
             refetchOnReconnect: true,
           },
           mutations: {
+            networkMode: 'always',
             retry: false,
           },
         },
