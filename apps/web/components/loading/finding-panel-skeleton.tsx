@@ -1,5 +1,6 @@
 'use client';
 
+import { Suspense } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { PageBreadcrumbs } from '@/components/layout/page-nav';
@@ -7,7 +8,7 @@ import { FindingDetailSkeleton } from '@/components/loading/finding-detail-skele
 import { Skeleton } from '@/components/ui/skeleton';
 import { readKnownFindingLayout } from '@/lib/skeleton-cache';
 
-export function FindingPanelSkeleton({
+function FindingPanelSkeletonView({
   scanId,
   findingId,
 }: {
@@ -15,11 +16,7 @@ export function FindingPanelSkeleton({
   findingId?: string | null;
 }) {
   const queryClient = useQueryClient();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const resolvedFindingId =
-    findingId ?? searchParams.get('finding') ?? pathname.match(/^\/findings\/([^/]+)$/)?.[1] ?? null;
-  const layout = readKnownFindingLayout(queryClient, resolvedFindingId);
+  const layout = readKnownFindingLayout(queryClient, findingId ?? null);
 
   return (
     <>
@@ -57,5 +54,34 @@ export function FindingPanelSkeleton({
         </div>
       </div>
     </>
+  );
+}
+
+function FindingPanelSkeletonFromRoute({
+  scanId,
+  findingId,
+}: {
+  scanId?: string;
+  findingId?: string | null;
+}) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const resolvedFindingId =
+    findingId ?? searchParams.get('finding') ?? pathname.match(/^\/findings\/([^/]+)$/)?.[1] ?? null;
+
+  return <FindingPanelSkeletonView scanId={scanId} findingId={resolvedFindingId} />;
+}
+
+export function FindingPanelSkeleton({
+  scanId,
+  findingId,
+}: {
+  scanId?: string;
+  findingId?: string | null;
+}) {
+  return (
+    <Suspense fallback={<FindingPanelSkeletonView scanId={scanId} findingId={findingId} />}>
+      <FindingPanelSkeletonFromRoute scanId={scanId} findingId={findingId} />
+    </Suspense>
   );
 }

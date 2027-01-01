@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorState } from '@/components/ui/error-state';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast-manager';
-import { ApiError, apiGet, apiSend } from '@/lib/api';
+import { ApiError, apiGet, apiSend, lifecycleSendTimeoutMs } from '@/lib/api';
 import type { Finding, ScanDetails, ScanSummary } from '@/lib/api-types';
 import { displayScanUrl } from '@/lib/finding-display';
 import {
@@ -208,7 +208,7 @@ export function ScanDetailView({
 
   const pauseMutation = useMutation({
     mutationFn: (action: 'pause' | 'resume') =>
-      apiSend<ScanDetails>(`/scans/${scanId}/${action}`, 'POST'),
+      apiSend<ScanDetails>(`/scans/${scanId}/${action}`, 'POST', undefined, lifecycleSendTimeoutMs()),
     onSuccess: async (nextScan, action) => {
       queryClient.setQueryData(['scan', scanId], {
         ...nextScan,
@@ -270,7 +270,8 @@ export function ScanDetailView({
   });
 
   const cancelMutation = useMutation({
-    mutationFn: () => apiSend<ScanDetails>(`/scans/${scanId}/cancel`, 'POST'),
+    mutationFn: () =>
+      apiSend<ScanDetails>(`/scans/${scanId}/cancel`, 'POST', undefined, lifecycleSendTimeoutMs()),
     onSuccess: async (nextScan) => {
       queryClient.setQueryData(['scan', scanId], {
         ...nextScan,

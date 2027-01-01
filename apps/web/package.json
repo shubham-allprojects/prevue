@@ -8,6 +8,8 @@
     "start": "next start --port 3100 --hostname localhost",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
+    "test": "playwright test",
+    "test:e2e": "playwright test",
     "format": "prettier --write ."
   },
   "dependencies": {
@@ -23,6 +25,7 @@
     "tw-animate-css": "^1.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^24",
     "@types/react": "^19",

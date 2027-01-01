@@ -1,6 +1,6 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { Suspense, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { MainContent } from '@/components/layout/main-content';
@@ -92,30 +92,15 @@ export function ScanFindingsListSkeleton({
   );
 }
 
-export function ScanDetailBodySkeleton({
-  scanId,
+function ScanDetailBodySkeletonLayout({
+  findingsLayout,
+  filtersActive,
   problemCount,
 }: {
-  scanId?: string;
+  findingsLayout: ListSkeletonLayout;
+  filtersActive: boolean;
   problemCount?: number;
-} = {}) {
-  const queryClient = useQueryClient();
-  const searchParams = useSearchParams();
-  const page = readPageParam(searchParams.get('page'));
-  const filtersActive = Boolean(searchParams.get('q')?.trim() || searchParams.get('severity'));
-  const resolvedProblemCount =
-    problemCount ?? (scanId ? readCachedScanProblemCount(queryClient, scanId) : undefined);
-  const findingsLayout = scanId
-    ? readCachedFindingsLayout(queryClient, {
-        scanId,
-        page,
-        q: searchParams.get('q')?.trim() || undefined,
-        severity: searchParams.get('severity') ?? undefined,
-        problemCount: resolvedProblemCount,
-        filtersActive,
-      })
-    : {};
-
+}) {
   return (
     <div className="min-w-0 space-y-5" aria-busy="true">
       <p className="sr-only" aria-live="polite">
@@ -150,11 +135,77 @@ export function ScanDetailBodySkeleton({
             rowCount={findingsLayout.rowCount}
             showPagination={findingsLayout.showPagination}
             filtersActive={filtersActive}
-            problemCount={resolvedProblemCount}
+            problemCount={problemCount}
           />
         </section>
       </div>
     </div>
+  );
+}
+
+function ScanDetailBodySkeletonFromSearch({
+  scanId,
+  problemCount,
+}: {
+  scanId?: string;
+  problemCount?: number;
+}) {
+  const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const page = readPageParam(searchParams.get('page'));
+  const filtersActive = Boolean(searchParams.get('q')?.trim() || searchParams.get('severity'));
+  const resolvedProblemCount =
+    problemCount ?? (scanId ? readCachedScanProblemCount(queryClient, scanId) : undefined);
+  const findingsLayout = scanId
+    ? readCachedFindingsLayout(queryClient, {
+        scanId,
+        page,
+        q: searchParams.get('q')?.trim() || undefined,
+        severity: searchParams.get('severity') ?? undefined,
+        problemCount: resolvedProblemCount,
+        filtersActive,
+      })
+    : {};
+
+  return (
+    <ScanDetailBodySkeletonLayout
+      findingsLayout={findingsLayout}
+      filtersActive={filtersActive}
+      problemCount={resolvedProblemCount}
+    />
+  );
+}
+
+export function ScanDetailBodySkeleton({
+  scanId,
+  problemCount,
+}: {
+  scanId?: string;
+  problemCount?: number;
+} = {}) {
+  const queryClient = useQueryClient();
+  const resolvedProblemCount =
+    problemCount ?? (scanId ? readCachedScanProblemCount(queryClient, scanId) : undefined);
+  const findingsLayout = scanId
+    ? readCachedFindingsLayout(queryClient, {
+        scanId,
+        page: 1,
+        problemCount: resolvedProblemCount,
+      })
+    : {};
+
+  return (
+    <Suspense
+      fallback={
+        <ScanDetailBodySkeletonLayout
+          findingsLayout={findingsLayout}
+          filtersActive={false}
+          problemCount={resolvedProblemCount}
+        />
+      }
+    >
+      <ScanDetailBodySkeletonFromSearch scanId={scanId} problemCount={problemCount} />
+    </Suspense>
   );
 }
 
@@ -176,7 +227,7 @@ export function ScanDetailSkeletonView({
   );
 }
 
-export function ScanDetailSkeleton({
+function ScanDetailSkeletonFromRoute({
   scanId,
   findingOpen: findingOpenProp,
 }: {
@@ -199,5 +250,19 @@ export function ScanDetailSkeleton({
       findingOpen={findingOpen}
       findingId={findingId ?? searchParams.get('finding')}
     />
+  );
+}
+
+export function ScanDetailSkeleton({
+  scanId,
+  findingOpen,
+}: {
+  scanId?: string;
+  findingOpen?: boolean;
+}) {
+  return (
+    <Suspense fallback={<ScanDetailSkeletonView scanId={scanId} findingOpen={findingOpen} />}>
+      <ScanDetailSkeletonFromRoute scanId={scanId} findingOpen={findingOpen} />
+    </Suspense>
   );
 }

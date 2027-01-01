@@ -7,7 +7,16 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   prettier,
-  globalIgnores(['.next/**', 'out/**', 'build/**', 'next-env.d.ts', 'lib/cn-tables.ts']),
+  globalIgnores([
+    '.next/**',
+    'out/**',
+    'build/**',
+    'next-env.d.ts',
+    'lib/cn-tables.ts',
+    'test-results/**',
+    'playwright-report/**',
+    'blob-report/**',
+  ]),
 ]);
 
 export default eslintConfig;

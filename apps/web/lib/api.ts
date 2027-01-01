@@ -10,6 +10,7 @@ export class ApiError extends Error {
 
 const GET_TIMEOUT_MS = 20_000;
 const SEND_TIMEOUT_MS = 30_000;
+const LIFECYCLE_SEND_TIMEOUT_MS = 70_000;
 
 type ApiRequestOptions = {
   signal?: AbortSignal;
@@ -49,6 +50,10 @@ async function parseError(response: Response): Promise<string> {
   }
 
   return `Request failed with status ${response.status}.`;
+}
+
+export function lifecycleSendTimeoutMs(): number {
+  return LIFECYCLE_SEND_TIMEOUT_MS;
 }
 
 function networkError(error: unknown): ApiError {
@@ -124,6 +129,7 @@ export async function apiSend<T>(
   path: string,
   method: 'POST' | 'PATCH',
   body?: unknown,
+  timeoutMs = SEND_TIMEOUT_MS,
 ): Promise<T> {
   try {
     const response = await fetch(`${getApiBaseUrl()}${path}`, {
@@ -133,7 +139,7 @@ export async function apiSend<T>(
         'Content-Type': 'application/json',
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!response.ok) {

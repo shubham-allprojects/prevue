@@ -1,0 +1,47 @@
+import { expect, test } from './fixtures';
+
+test.describe('skeletons, cached navigation and error retry', () => {
+  test('shows page-specific skeletons while scan history is loading', async ({ page, api }) => {
+    await api.configure({ delayMs: 800 });
+    await page.goto('/');
+    await expect(page.getByText('Loading previous scans')).toBeVisible();
+    await expect(page.getByRole('link', { name: /https:\/\/example.com\// })).toBeVisible();
+  });
+
+  test('shows a scan-detail skeleton while scan status is loading', async ({ page, api }) => {
+    await api.configure({ delayMs: 800 });
+    await page.goto('/scans/scan-1');
+    await expect(page.getByText('Loading scan')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'https://example.com/' })).toBeVisible();
+  });
+
+  test('reuses cached scan history when navigating back', async ({ page, api }) => {
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: /https:\/\/example.com\// })).toBeVisible();
+    await page.getByRole('link', { name: /https:\/\/example.com\// }).click();
+    await expect(page.getByRole('heading', { name: 'https://example.com/' })).toBeVisible();
+    await api.configure({ delayMs: 1500 });
+    await page.getByRole('link', { name: 'Back to Scans' }).click();
+    await expect(page.getByRole('link', { name: /https:\/\/example.com\// })).toBeVisible({
+      timeout: 1000,
+    });
+  });
+
+  test('retries a failed previous-scans request', async ({ page, api }) => {
+    await api.configure({ failScansList: true });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Unable to load previous scans' })).toBeVisible();
+    await api.configure({ failScansList: false });
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByRole('link', { name: /https:\/\/example.com\// })).toBeVisible();
+  });
+
+  test('retries a failed scan-detail request', async ({ page, api }) => {
+    await api.configure({ failScanStatus: true });
+    await page.goto('/scans/scan-1');
+    await expect(page.getByRole('heading', { name: 'Unable to load scan' })).toBeVisible();
+    await api.configure({ failScanStatus: false });
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByRole('heading', { name: 'https://example.com/' })).toBeVisible();
+  });
+});
