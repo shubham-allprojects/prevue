@@ -22,6 +22,14 @@ pnpm install
 
 ## Run
 
+On Windows, from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-prevue.ps1
+```
+
+That command prepares the local database, starts the API and web app, and opens the UI.
+
 From the repository root:
 
 ```bash
