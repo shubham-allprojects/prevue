@@ -54,6 +54,7 @@ export function NotFoundView() {
           <div className="mt-8 flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
             <Link
               href="/"
+              tabIndex={0}
               className={cn(
                 buttonVariants({ size: 'lg' }),
                 actionClass,

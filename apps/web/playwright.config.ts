@@ -30,13 +30,13 @@ export default defineConfig({
       name: 'mobile-chrome',
       use: { ...devices['Pixel 5'] },
       testMatch:
-        /(?:page-load|scan-history|scan-selection|findings-filters|finding-drawer|export-report|recycle-bin|responsive-keyboard|url-validation)\.spec\.ts/,
+        /(?:page-load|scan-history|scan-selection|findings-filters|finding-drawer|export-report|recycle-bin|responsive-keyboard|keyboard-journeys|url-validation)\.spec\.ts/,
     },
     {
       name: 'mobile-safari',
       use: { ...devices['iPhone 12'] },
       testMatch:
-        /(?:page-load|scan-history|scan-selection|findings-filters|finding-drawer|export-report|recycle-bin|responsive-keyboard|url-validation)\.spec\.ts/,
+        /(?:page-load|scan-history|scan-selection|findings-filters|finding-drawer|export-report|recycle-bin|responsive-keyboard|keyboard-journeys|url-validation)\.spec\.ts/,
     },
   ],
   webServer: [

@@ -1,4 +1,5 @@
 export const WEB_VITALS_STORAGE_KEY = 'prevue-web-vitals';
+export const WEB_VITALS_SUMMARY_KEY = 'prevue-web-vitals-p75';
 export const WEB_VITALS_LIMITS = { lcpMs: 2500, cls: 0.1, inpMs: 200 };
 
 const MAX_SAMPLES = 200;
@@ -50,6 +51,21 @@ function isSample(value: unknown): value is VitalSample {
   );
 }
 
+function isSummary(value: unknown): value is VitalSummary {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const summary = value as Record<string, unknown>;
+  return (
+    typeof summary.path === 'string' &&
+    (summary.device === 'mobile' || summary.device === 'desktop') &&
+    typeof summary.visits === 'number' &&
+    (summary.lcpMs === null || typeof summary.lcpMs === 'number') &&
+    (summary.cls === null || typeof summary.cls === 'number') &&
+    (summary.inpMs === null || typeof summary.inpMs === 'number')
+  );
+}
+
 export function readVitalSamples(
   storage: Pick<Storage, 'getItem'> = window.localStorage,
 ): VitalSample[] {
@@ -65,18 +81,40 @@ export function readVitalSamples(
   }
 }
 
+export function readVitalSummary(
+  storage: Pick<Storage, 'getItem'> = window.localStorage,
+): VitalSummary[] {
+  try {
+    const raw = storage.getItem(WEB_VITALS_SUMMARY_KEY);
+    if (!raw) {
+      return [];
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isSummary) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function saveVitalSample(
   sample: VitalSample,
   storage: Pick<Storage, 'getItem' | 'setItem'> = window.localStorage,
 ): void {
-  const samples = readVitalSamples(storage);
-  const last = samples.at(-1);
-  if (last?.at === sample.at && last.path === sample.path && last.device === sample.device) {
-    samples[samples.length - 1] = sample;
-  } else {
-    samples.push(sample);
+  try {
+    const samples = readVitalSamples(storage);
+    const last = samples.at(-1);
+    if (last?.at === sample.at && last.path === sample.path && last.device === sample.device) {
+      samples[samples.length - 1] = sample;
+    } else {
+      samples.push(sample);
+    }
+    const kept = samples.slice(-MAX_SAMPLES);
+    storage.setItem(WEB_VITALS_STORAGE_KEY, JSON.stringify(kept));
+    // Keep the 75th percentile of those visits, grouped by page and by mobile or desktop.
+    storage.setItem(WEB_VITALS_SUMMARY_KEY, JSON.stringify(summarizeVitalSamples(kept)));
+  } catch {
+    // Ignore quota or privacy-mode storage failures. The visit itself still works.
   }
-  storage.setItem(WEB_VITALS_STORAGE_KEY, JSON.stringify(samples.slice(-MAX_SAMPLES)));
 }
 
 export function summarizeVitalSamples(samples: VitalSample[]): VitalSummary[] {

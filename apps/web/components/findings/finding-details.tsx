@@ -30,6 +30,7 @@ export function FindingDetails({ finding }: { finding: Finding }) {
           {affectedHref ? (
             <a
               href={affectedHref}
+              tabIndex={0}
               target="_blank"
               rel="noreferrer"
               className="break-all text-foreground hover:underline"

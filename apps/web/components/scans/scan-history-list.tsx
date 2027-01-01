@@ -22,6 +22,7 @@ export function ScanHistoryList({ scans }: { scans: PaginatedScans['items'] }) {
           <li key={scan.id}>
             <Link
               href={`/scans/${scan.id}`}
+              tabIndex={0}
               prefetch
               onPointerEnter={() => prefetchScanWorkspace(queryClient, scan.id, scan.status)}
               onFocus={() => prefetchScanWorkspace(queryClient, scan.id, scan.status)}

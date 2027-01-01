@@ -28,7 +28,7 @@ test('confirms a restore and refreshes the list and count once', async () => {
   await screen.findByText('2 recycled scans');
   requests.length = 0;
 
-  fireEvent.click(screen.getAllByRole('button', { name: 'Restore' })[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: /^Restore / })[0]);
   await screen.findByText('1 recycled scan');
   await waitFor(() => expect(screen.queryByText('Restoring…')).toBeNull());
 

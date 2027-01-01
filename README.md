@@ -83,5 +83,6 @@ pnpm format:check
 
 GitHub Actions runs the web checks in `.github/workflows/web.yml` on every push and pull request:
 lint, formatting, types, unit tests, the production build, the bundle limit, browser tests,
-accessibility, and Core Web Vitals. The same commands are listed in `apps/web/README.md`.
+keyboard journeys, accessibility, Core Web Vitals, long tasks and memory. The same commands are
+listed in `apps/web/README.md`.
 The workflow skips visual screenshot checks, because the saved images were taken on Windows.

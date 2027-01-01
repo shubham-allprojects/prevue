@@ -23,6 +23,7 @@ export function RecycleBinNavLink() {
   return (
     <Link
       href="/recycle-bin"
+      tabIndex={0}
       prefetch
       title="Recycle Bin"
       aria-label={count > 0 ? `Recycle Bin, ${count} recycled scans` : 'Recycle Bin'}

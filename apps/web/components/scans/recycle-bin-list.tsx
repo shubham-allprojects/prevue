@@ -76,6 +76,11 @@ export function RecycleBinList({
                   type="button"
                   variant="outline"
                   disabled={restorePending}
+                  aria-label={
+                    datesReady
+                      ? `Restore ${url}, removed ${formatDateTime(scan.deletedAt)}`
+                      : `Restore ${url}`
+                  }
                   onClick={() => onRestore(scan.id)}
                 >
                   {restorePending && restoringScanId === scan.id ? <Spinner /> : null}

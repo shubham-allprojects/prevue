@@ -37,7 +37,13 @@ export function PageBackLink({
   className?: string;
 }) {
   return (
-    <Link href={href} prefetch className={cn(navLinkClassName, className)} aria-label={label}>
+    <Link
+      href={href}
+      tabIndex={0}
+      prefetch
+      className={cn(navLinkClassName, className)}
+      aria-label={label}
+    >
       <ArrowLeftIcon aria-hidden="true" className="size-4 shrink-0" />
       <span>{label}</span>
     </Link>
@@ -69,6 +75,7 @@ export function PageBreadcrumbs({
               {clickable && item.href ? (
                 <Link
                   href={item.href}
+                  tabIndex={0}
                   prefetch
                   onClick={item.onClick}
                   className="truncate rounded-sm text-foreground/80 underline decoration-foreground/25 underline-offset-4 outline-none transition-colors hover:text-foreground hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50"

@@ -70,20 +70,24 @@ intentional layout change, update them with `pnpm exec playwright test --project
 ### Accessibility checks
 
 `e2e/accessibility.spec.ts` checks the main pages, the URL error, the filters, the export menu, the
-finding panel and the AI scan confirmation. Automated checks find only some accessibility problems,
-so keyboard and screen reader use still need a manual check.
+finding panel and the AI scan confirmation. `e2e/keyboard-journeys.spec.ts` walks the home page,
+scan, filters, finding panel, export menu, recycle bin and theme controls with the keyboard.
+Automated checks find only some accessibility problems. Screen reader names are also checked from
+the accessibility tree of those same journeys.
 
 ### Core Web Vitals
 
 Prevue records LCP, CLS and INP from real visits in this browser and keeps the last 200 visits in
-`localStorage` under `prevue-web-vitals`. The 75th percentile is grouped by page and by mobile or
-desktop. Nothing is sent off this computer.
+`localStorage` under `prevue-web-vitals`. After each visit it writes the 75th percentile of those
+visits, grouped by page and by mobile or desktop, to `prevue-web-vitals-p75`. Nothing is sent off
+this computer.
 
 `pnpm test:vitals` opens the production build with the mock API. For each page it repeats the visit
 five times and prints the 75th percentile of LCP, CLS, INP and first-load scripts. It does that on
 desktop, on a phone viewport, and on a phone with 4x CPU slowdown and Slow 4G. Desktop and phone
 runs fail above Google's "good" limits: LCP 2.5 s, CLS 0.1 and INP 200 ms. The slowed run is
-measured and printed. INP is the slowest interaction in each visit.
+measured and printed. INP is the slowest interaction in each visit. The same command also records
+long tasks and checks that heap size does not keep growing across the main journeys.
 
 Stop Prevue first. The mock API needs port 3101, and the command stops with an error if the port is
 in use.
