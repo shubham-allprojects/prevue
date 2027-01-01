@@ -3,6 +3,7 @@ import type { Finding } from '@/lib/api-types';
 const INTERNAL_ID = /\b[a-z0-9]{20,}\b/gi;
 const CHECK_ID = /\b[a-z][a-z0-9]*(?:\.[a-z0-9_-]+)+\b/gi;
 const HYPHEN_RULE = /\b[a-z]+(?:-[a-z0-9]+)+\b/gi;
+const URL_IN_TEXT = /https?:\/\/[^\s]+/gi;
 
 function humanizeCheckId(checkId: string): string {
   const last = checkId.split('.').pop() ?? checkId;
@@ -13,33 +14,44 @@ function humanizeCheckId(checkId: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function displayFindingTitle(finding: Pick<Finding, 'title' | 'affectedUrl'>): string {
-  let title = finding.title.trim();
-
-  INTERNAL_ID.lastIndex = 0;
-  if (finding.affectedUrl) {
-    title = title.replace(INTERNAL_ID, finding.affectedUrl);
-  } else {
-    title = title.replace(INTERNAL_ID, 'this page');
-  }
-
-  CHECK_ID.lastIndex = 0;
-  title = title.replace(CHECK_ID, (checkId) =>
-    checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,
+// Keep recorded URLs intact. Replacing ids or hyphenated path parts inside them invents addresses.
+function replaceOutsideUrls(text: string, replace: (value: string) => string): string {
+  const urls: string[] = [];
+  const masked = text.replace(URL_IN_TEXT, (url) => {
+    urls.push(url);
+    return `\u0000URL${urls.length - 1}\u0000`;
+  });
+  return replace(masked).replace(
+    /\u0000URL(\d+)\u0000/g,
+    (_, index: string) => urls[Number(index)] ?? '',
   );
-  HYPHEN_RULE.lastIndex = 0;
-  title = title.replace(HYPHEN_RULE, (rule) => humanizeCheckId(rule));
-  title = title
-    .replace(/\bfailed for\b/gi, 'on')
-    .replace(/\bfailed on\b/gi, 'on')
-    .replace(/\bAutomated accessibility rule\b/gi, 'Accessibility:')
-    .replace(/\breported a potential issue for\b/gi, 'may have a problem on')
-    .replace(/\bwas not tested for\b/gi, 'was not tested on')
-    .replace(/\s+\./g, '.')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+}
 
-  return title;
+export function displayFindingTitle(finding: Pick<Finding, 'title' | 'affectedUrl'>): string {
+  return replaceOutsideUrls(finding.title.trim(), (title) => {
+    INTERNAL_ID.lastIndex = 0;
+    if (finding.affectedUrl) {
+      title = title.replace(INTERNAL_ID, finding.affectedUrl);
+    } else {
+      title = title.replace(INTERNAL_ID, 'this page');
+    }
+
+    CHECK_ID.lastIndex = 0;
+    title = title.replace(CHECK_ID, (checkId) =>
+      checkId.includes('_') || checkId.split('.').length > 2 ? humanizeCheckId(checkId) : checkId,
+    );
+    HYPHEN_RULE.lastIndex = 0;
+    title = title.replace(HYPHEN_RULE, (rule) => humanizeCheckId(rule));
+    return title
+      .replace(/\bfailed for\b/gi, 'on')
+      .replace(/\bfailed on\b/gi, 'on')
+      .replace(/\bAutomated accessibility rule\b/gi, 'Accessibility:')
+      .replace(/\breported a potential issue for\b/gi, 'may have a problem on')
+      .replace(/\bwas not tested for\b/gi, 'was not tested on')
+      .replace(/\s+\./g, '.')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  });
 }
 
 export function displayFindingText(

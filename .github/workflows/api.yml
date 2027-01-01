@@ -30,7 +30,7 @@ jobs:
       - run: pnpm exec prettier --check "apps/api/src/**/*.ts" "apps/api/test/**/*.ts"
         working-directory: .
       - run: pnpm typecheck
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test
       - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e

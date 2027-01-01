@@ -1,6 +1,9 @@
 import { config as loadEnv } from 'dotenv';
 import { defineConfig } from 'prisma/config';
-import { ensureStorageDirectories, resolveSqliteDatabaseUrl } from './src/database/storage-paths.ts';
+import {
+  ensureStorageDirectories,
+  resolveSqliteDatabaseUrl,
+} from './src/database/storage-paths.ts';
 
 loadEnv();
 ensureStorageDirectories();

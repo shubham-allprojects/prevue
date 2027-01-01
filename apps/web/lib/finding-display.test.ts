@@ -1,0 +1,40 @@
+import { expect, test } from 'vitest';
+import { displayFindingText, displayFindingTitle } from '@/lib/finding-display';
+
+const scanId = 'cmydc4pd4000084r65eggllcr';
+const affectedUrl = `http://localhost:3100/scans/${scanId}`;
+
+test('keeps a recorded URL when the title already contains the scan id', () => {
+  expect(
+    displayFindingTitle({
+      title: `console.error failed for ${affectedUrl}.`,
+      affectedUrl,
+    }),
+  ).toBe(`console.error on ${affectedUrl}.`);
+});
+
+test('keeps hyphenated path parts inside a recorded URL', () => {
+  expect(
+    displayFindingTitle({
+      title: 'console.error failed for http://localhost:3100/scans/fake-bin-01.',
+      affectedUrl: 'http://localhost:3100/scans/fake-bin-01',
+    }),
+  ).toBe('console.error on http://localhost:3100/scans/fake-bin-01.');
+});
+
+test('still replaces a bare internal id with the affected URL', () => {
+  expect(
+    displayFindingTitle({
+      title: `console.error failed for ${scanId}.`,
+      affectedUrl,
+    }),
+  ).toBe(`console.error on ${affectedUrl}.`);
+});
+
+test('does not rewrite URLs inside finding details', () => {
+  expect(
+    displayFindingText(`Open ${affectedUrl}`, {
+      affectedUrl,
+    }),
+  ).toBe(`Open ${affectedUrl}`);
+});
