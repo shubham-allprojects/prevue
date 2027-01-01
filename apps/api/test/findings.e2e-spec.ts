@@ -9,6 +9,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
+import { FindingsService } from '../src/findings/findings.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ScansService } from '../src/scans/scans.service.js';
 
@@ -52,6 +53,7 @@ describe('Bug intelligence (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let scansService: ScansService;
+  let findingsService: FindingsService;
   let server: Server;
   let origin: string;
   const createdApplicationIds: string[] = [];
@@ -71,6 +73,7 @@ describe('Bug intelligence (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
     scansService = app.get(ScansService);
+    findingsService = app.get(FindingsService);
   });
 
   afterEach(async () => {
@@ -162,7 +165,7 @@ describe('Bug intelligence (e2e)', () => {
     expect((detail.body as FindingBody).id).toBe(findings[0].id);
   });
 
-  it('tracks lifecycle status and compares repeated scans', async () => {
+  it('compares repeated scans after the target changes', async () => {
     const applicationId = await createApplication(`${origin}/broken`);
     const first = await startScan(applicationId);
     expect(first.status).toBe('completed');
@@ -173,48 +176,26 @@ describe('Bug intelligence (e2e)', () => {
     expect(firstFindings.length).toBeGreaterThan(0);
     expect(firstFindings.every((finding) => finding.comparison === 'introduced')).toBe(true);
 
-    const resolved = await request(app.getHttpServer())
-      .patch(`/findings/${firstFindings[0].id}`)
-      .send({ status: 'resolved' })
-      .expect(200);
-    expect((resolved.body as FindingBody).status).toBe('resolved');
-
-    const reopened = await request(app.getHttpServer())
-      .patch(`/findings/${firstFindings[0].id}`)
-      .send({ status: 'reopened' })
-      .expect(200);
-    expect((reopened.body as FindingBody).status).toBe('reopened');
-
-    await request(app.getHttpServer())
-      .patch(`/applications/${applicationId}`)
-      .send({ baseUrl: `${origin}/working` })
-      .expect(200);
+    await prisma.targetApplication.update({
+      where: { id: applicationId },
+      data: { baseUrl: `${origin}/working` },
+    });
 
     const second = await startScan(applicationId, first.id);
     expect(second.status).toBe('completed');
 
-    const comparison = await request(app.getHttpServer())
-      .get('/findings/compare')
-      .query({ scanId: second.id, baselineScanId: first.id })
-      .expect(200);
-    const body = comparison.body as {
-      persistent: FindingBody[];
-      resolved: FindingBody[];
-      introduced: FindingBody[];
-      reopened: FindingBody[];
-    };
+    const body = await findingsService.compare({ scanId: second.id, baselineScanId: first.id });
     expect(body.resolved.length).toBeGreaterThan(0);
 
-    await request(app.getHttpServer())
-      .patch(`/applications/${applicationId}`)
-      .send({ baseUrl: `${origin}/broken` })
-      .expect(200);
+    await prisma.targetApplication.update({
+      where: { id: applicationId },
+      data: { baseUrl: `${origin}/broken` },
+    });
     const third = await startScan(applicationId, second.id);
-    const reopenedComparison = await request(app.getHttpServer())
-      .get('/findings/compare')
-      .query({ scanId: third.id, baselineScanId: first.id })
-      .expect(200);
-    const reopenedBody = reopenedComparison.body as { persistent: FindingBody[]; reopened: FindingBody[] };
+    const reopenedBody = await findingsService.compare({
+      scanId: third.id,
+      baselineScanId: first.id,
+    });
     expect(reopenedBody.persistent.length + reopenedBody.reopened.length).toBeGreaterThan(0);
   });
 

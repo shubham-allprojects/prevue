@@ -12,7 +12,6 @@ import { securityHeadersMiddleware } from './common/security-headers.js';
 import { CrossLayerModule } from './cross-layer/cross-layer.module.js';
 import { DiscoveryModule } from './discovery/discovery.module.js';
 import { FindingsModule } from './findings/findings.module.js';
-import { OpenAiAnalysisModule } from './openai/openai.module.js';
 import { PerformanceTestingModule } from './performance/performance.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RegressionModule } from './regression/regression.module.js';
@@ -33,7 +32,6 @@ import { SecurityTestingModule } from './security/security.module.js';
     ApiTestingModule,
     CrossLayerModule,
     FindingsModule,
-    OpenAiAnalysisModule,
     RegressionModule,
     ReportsModule,
     SecurityTestingModule,

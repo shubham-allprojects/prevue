@@ -82,7 +82,7 @@ describe('Discovery (e2e)', () => {
   it('discovers same-origin routes and interactive elements', async () => {
     const applicationId = await createApplication(origin);
     const started = await request(app.getHttpServer())
-      .post('/discovery')
+      .post('/scans')
       .send({ applicationId, maxPages: 10, maxDepth: 2 })
       .expect(201);
 
@@ -146,7 +146,7 @@ describe('Discovery (e2e)', () => {
   it('cancels an in-progress discovery and closes the browser', async () => {
     const applicationId = await createApplication(`${origin}/slow`);
     const started = await request(app.getHttpServer())
-      .post('/discovery')
+      .post('/scans')
       .send({ applicationId, navigationTimeoutMs: 15000, executionTimeoutMs: 20000 })
       .expect(201);
 
@@ -154,7 +154,7 @@ describe('Discovery (e2e)', () => {
     await waitForStatus(scanId, ['running', 'queued']);
 
     const cancelled = await request(app.getHttpServer())
-      .post(`/discovery/${scanId}/cancel`)
+      .post(`/scans/${scanId}/cancel`)
       .expect(201);
 
     expect((cancelled.body as DiscoveryBody).status).toBe('cancelled');
@@ -179,7 +179,7 @@ describe('Discovery (e2e)', () => {
     overrides: Record<string, number> = {},
   ): Promise<DiscoveryBody> {
     const started = await request(app.getHttpServer())
-      .post('/discovery')
+      .post('/scans')
       .send({ applicationId, ...overrides })
       .expect(201);
     return waitForDiscovery((started.body as DiscoveryBody).id);
@@ -188,7 +188,7 @@ describe('Discovery (e2e)', () => {
   async function waitForDiscovery(id: string): Promise<DiscoveryBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/discovery/${id}`).expect(200);
+      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
       const body = response.body as DiscoveryBody;
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
@@ -201,7 +201,7 @@ describe('Discovery (e2e)', () => {
   async function waitForStatus(id: string, statuses: string[]): Promise<void> {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/discovery/${id}`).expect(200);
+      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
       if (statuses.includes((response.body as DiscoveryBody).status)) {
         return;
       }

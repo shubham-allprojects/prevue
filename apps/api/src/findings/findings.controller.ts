@@ -1,9 +1,7 @@
-import { Body, Controller, Get, Param, Patch, Query, StreamableFile } from '@nestjs/common';
+import { Controller, Get, Param, Query, StreamableFile } from '@nestjs/common';
 import { createReadStream } from 'node:fs';
-import { CompareFindingsDto } from './dto/compare-findings.dto.js';
 import { FindingFilterOptionsDto } from './dto/finding-filter-options.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
-import { UpdateFindingDto } from './dto/update-finding.dto.js';
 import type { PaginatedResult } from '../common/pagination.js';
 import {
   FindingsService,
@@ -30,18 +28,6 @@ export class FindingsController {
     return this.findingsService.filterOptions(query.scanId);
   }
 
-  @Get('compare')
-  compare(@Query() query: CompareFindingsDto): Promise<{
-    scanId: string;
-    baselineScanId: string;
-    introduced: FindingResponse[];
-    persistent: FindingResponse[];
-    resolved: FindingResponse[];
-    reopened: FindingResponse[];
-  }> {
-    return this.findingsService.compare(query);
-  }
-
   @Get(':id/evidence/:evidenceId/file')
   async getEvidenceFile(
     @Param('id') id: string,
@@ -61,10 +47,5 @@ export class FindingsController {
   @Get(':id')
   findOne(@Param('id') id: string): Promise<FindingResponse> {
     return this.findingsService.findOne(id);
-  }
-
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateFindingDto): Promise<FindingResponse> {
-    return this.findingsService.update(id, dto);
   }
 }

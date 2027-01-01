@@ -184,27 +184,12 @@ model Finding {
   updatedAt          DateTime            @updatedAt
   scan               Scan                @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   evidence           Evidence[]
-  analysis           FindingAnalysis?
 
   @@unique([scanId, fingerprint])
   @@index([scanId, severity])
   @@index([scanId, status])
   @@index([scanId, title])
   @@index([fingerprint])
-}
-
-model FindingAnalysis {
-  id            String   @id @default(cuid())
-  findingId     String   @unique
-  model         String
-  inputHash     String
-  explanation   String
-  probableCause String
-  suggestedFix  String
-  improvements  String
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  finding       Finding  @relation(fields: [findingId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 }
 
 model AiScanUsage {

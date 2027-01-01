@@ -1,4 +1,4 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { AccessibilityTestingModule } from '../accessibility/accessibility.module.js';
 import { ApiTestingModule } from '../api-testing/api-testing.module.js';
 import { AiScanModule } from '../ai-scan/ai-scan.module.js';
@@ -31,7 +31,7 @@ import { ScansService } from './scans.service.js';
     ScanRetentionModule,
     SecurityTestingModule,
     AiScanModule,
-    forwardRef(() => DiscoveryModule),
+    DiscoveryModule,
   ],
   controllers: [ScansController],
   providers: [ScansService],

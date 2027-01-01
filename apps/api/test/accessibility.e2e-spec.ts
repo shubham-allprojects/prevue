@@ -9,6 +9,7 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
+import { FindingsService } from '../src/findings/findings.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ScansService } from '../src/scans/scans.service.js';
 
@@ -32,6 +33,7 @@ describe('Accessibility testing (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let scansService: ScansService;
+  let findingsService: FindingsService;
   let server: Server;
   let origin: string;
   const createdApplicationIds: string[] = [];
@@ -51,6 +53,7 @@ describe('Accessibility testing (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
     scansService = app.get(ScansService);
+    findingsService = app.get(FindingsService);
   });
 
   afterEach(async () => {
@@ -161,11 +164,7 @@ describe('Accessibility testing (e2e)', () => {
         .query({ scanId: first.id, module: 'accessibility' })
         .expect(200)
     ).body as FindingBody[];
-    const comparison = await request(app.getHttpServer())
-      .get('/findings/compare')
-      .query({ scanId: second.id, baselineScanId: first.id })
-      .expect(200);
-    const body = comparison.body as { persistent: FindingBody[] };
+    const body = await findingsService.compare({ scanId: second.id, baselineScanId: first.id });
     expect(firstFindings.length).toBeGreaterThan(0);
     expect(body.persistent.some((finding) => finding.module === 'accessibility')).toBe(true);
   });

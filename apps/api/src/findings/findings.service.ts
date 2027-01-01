@@ -19,7 +19,6 @@ import { scanTimedOut } from '../scans/scan-progress.js';
 import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
 import { ListFindingsDto } from './dto/list-findings.dto.js';
-import { UpdateFindingDto } from './dto/update-finding.dto.js';
 import {
   FINDING_MODULE_ORDER,
   FINDING_SEVERITY_ORDER,
@@ -267,22 +266,6 @@ export class FindingsService {
     }
     const [response] = await this.toResponses([finding]);
     return response;
-  }
-
-  async update(id: string, dto: UpdateFindingDto): Promise<FindingResponse> {
-    const current = await this.prisma.finding.findUnique({
-      where: { id },
-      include: { scan: true },
-    });
-    if (current === null || current.scan.deletedAt !== null) {
-      throw new NotFoundException(`Finding ${id} was not found.`);
-    }
-    this.assertStatusTransition(current.status, dto.status);
-    await this.prisma.finding.update({
-      where: { id },
-      data: { status: dto.status },
-    });
-    return this.findOne(id);
   }
 
   async getEvidenceFile(
@@ -795,22 +778,6 @@ export class FindingsService {
       default:
         return { createdAt: sortOrder };
     }
-  }
-
-  private assertStatusTransition(current: FindingStatus, next: FindingStatus): void {
-    if (current === next) {
-      return;
-    }
-    if (current === 'open' && next === 'resolved') {
-      return;
-    }
-    if (current === 'reopened' && next === 'resolved') {
-      return;
-    }
-    if (current === 'resolved' && next === 'reopened') {
-      return;
-    }
-    throw new BadRequestException(`Finding status cannot change from ${current} to ${next}.`);
   }
 
   private async toResponses(

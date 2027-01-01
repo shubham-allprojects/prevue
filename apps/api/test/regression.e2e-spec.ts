@@ -10,6 +10,7 @@ import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { RegressionTestingService } from '../src/regression/regression.service.js';
 import { ScansService } from '../src/scans/scans.service.js';
 
 type ScanBody = {
@@ -63,6 +64,7 @@ describe('Regression testing (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let scansService: ScansService;
+  let regressionService: RegressionTestingService;
   let server: Server;
   let origin: string;
   const createdApplicationIds: string[] = [];
@@ -82,6 +84,7 @@ describe('Regression testing (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
     scansService = app.get(ScansService);
+    regressionService = app.get(RegressionTestingService);
   });
 
   afterEach(async () => {
@@ -134,9 +137,7 @@ describe('Regression testing (e2e)', () => {
       true,
     );
 
-    const firstSummary = (
-      await request(app.getHttpServer()).get('/regressions/summary').query({ scanId: first.id }).expect(200)
-    ).body as RegressionBody;
+    const firstSummary = await regressionService.getSummary({ scanId: first.id });
     expect(firstSummary.baselineScanId).toBeNull();
     expect(firstSummary.introduced.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
       true,
@@ -144,9 +145,7 @@ describe('Regression testing (e2e)', () => {
 
     const second = await startScan(applicationId, first.id);
     expect(second.status).toBe('completed');
-    const persistentSummary = (
-      await request(app.getHttpServer()).get('/regressions/summary').query({ scanId: second.id }).expect(200)
-    ).body as RegressionBody;
+    const persistentSummary = await regressionService.getSummary({ scanId: second.id });
     expect(persistentSummary.baselineScanId).toBe(first.id);
     expect(persistentSummary.persistent.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
       true,
@@ -161,20 +160,16 @@ describe('Regression testing (e2e)', () => {
     fixture.mode = 'clean';
     const third = await startScan(applicationId, second.id);
     expect(third.status).toBe('completed');
-    const resolvedSummary = (
-      await request(app.getHttpServer()).get('/regressions/summary').query({ scanId: third.id }).expect(200)
-    ).body as RegressionBody;
+    const resolvedSummary = await regressionService.getSummary({ scanId: third.id });
     expect(resolvedSummary.resolved.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(true);
 
     fixture.mode = 'working';
     const fourth = await startScan(applicationId, third.id);
     expect(fourth.status).toBe('completed');
-    const reopenedSummary = (
-      await request(app.getHttpServer())
-        .get('/regressions/summary')
-        .query({ scanId: fourth.id, baselineScanId: second.id })
-        .expect(200)
-    ).body as RegressionBody;
+    const reopenedSummary = await regressionService.getSummary({
+      scanId: fourth.id,
+      baselineScanId: second.id,
+    });
     expect(reopenedSummary.reopened.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
       true,
     );
@@ -196,19 +191,19 @@ describe('Regression testing (e2e)', () => {
     fixture.mode = 'expanded';
     const second = await startScan(applicationId, first.id);
     expect(second.status).toBe('completed');
-    const changed = (
-      await request(app.getHttpServer()).get('/regressions/summary').query({ scanId: second.id }).expect(200)
-    ).body as RegressionBody;
+    const changed = await regressionService.getSummary({ scanId: second.id });
     expect(changed.routes.added.some((url) => url.includes('/new'))).toBe(true);
     expect(changed.elements.added.length).toBeGreaterThan(0);
-    expect(changed.expectedChanges.some((item) => item.kind === 'route' && item.change === 'added')).toBe(true);
+    expect(
+      changed.expectedChanges.some(
+        (item) => 'kind' in item && item.kind === 'route' && item.change === 'added',
+      ),
+    ).toBe(true);
 
     fixture.mode = 'regressed';
     const third = await startScan(applicationId, second.id);
     expect(third.status).toBe('completed');
-    const broken = (
-      await request(app.getHttpServer()).get('/regressions/summary').query({ scanId: third.id }).expect(200)
-    ).body as RegressionBody;
+    const broken = await regressionService.getSummary({ scanId: third.id });
     expect(
       broken.newlyBroken.some(
         (item) => item.classification === 'regression' && item.category === 'navigation',
