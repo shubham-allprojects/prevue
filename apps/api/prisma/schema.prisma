@@ -94,6 +94,7 @@ model Scan {
   finishedAt           DateTime?
   deletedAt            DateTime?
   purgeAfter           DateTime?
+  restoredAt           DateTime?
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
   targetApplication    TargetApplication @relation(fields: [targetApplicationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
@@ -117,6 +118,7 @@ model Scan {
   @@index([createdAt])
   @@index([purgeAfter])
   @@index([deletedAt, createdAt])
+  @@index([restoredAt])
 }
 
 model DiscoveredRoute {

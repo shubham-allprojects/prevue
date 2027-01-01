@@ -20,6 +20,22 @@ export class TargetUrlValidationError extends Error {
 // The hostname could not be looked up, which is a network failure and not a policy decision.
 export class TargetUrlResolutionError extends TargetUrlValidationError {}
 
+export function normalizeComparableTargetUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return normalizeUrl(parsed);
+  } catch {
+    return null;
+  }
+}
+
 export async function normalizeAndValidateTargetUrl(value: string): Promise<string> {
   const trimmed = value.trim();
   if (trimmed.length === 0) {

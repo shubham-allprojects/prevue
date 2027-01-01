@@ -227,6 +227,14 @@ function actualBehaviorFrom(
   classification: string,
   evidence: EvidencePayload[],
 ): string {
+  const observations = evidence
+    .filter((item) => item.type === 'correlation')
+    .map((item) => item.payload?.observation)
+    .filter((value): value is string => typeof value === 'string');
+  if (observations.length > 0) {
+    return observations.join(' ');
+  }
+
   const facts: string[] = [];
 
   for (const item of evidence) {

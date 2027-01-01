@@ -187,4 +187,55 @@ describe('cross-layer correlation', () => {
     expect(isPersistAction(interaction())).toBe(true);
     expect(hasSuccessIndicator('Saved successfully')).toBe(true);
   });
+
+  const getUsers = {
+    method: 'GET',
+    url: 'http://127.0.0.1/api/users',
+    status: 200,
+    durationMs: 5,
+    contentType: 'application/json',
+    resourceType: 'fetch',
+    pageUrl: 'http://127.0.0.1/app',
+    body: '[{"name":"Asha Verma"}]',
+  };
+  const postSave = { ...getUsers, method: 'POST', url: 'http://127.0.0.1/api/save', body: '{"id":1}' };
+  const unchanged = { beforeText: 'idle', afterText: 'idle', uiUnchanged: true };
+
+  it.each([
+    ['page-load requests', { elementName: 'Menu', requests: [] }, [getUsers]],
+    ['a theme change', { elementName: 'Toggle dark theme', requests: [getUsers] }, []],
+    ['a button that does not ask for data', { elementName: 'Menu', requests: [getUsers] }, []],
+    ['a refresh that returns the same data', { elementName: 'Refresh', requests: [getUsers] }, []],
+    ['data that is already shown', { elementName: 'Load users', afterText: 'Asha Verma', beforeText: 'Asha Verma', requests: [getUsers] }, []],
+    ['a page change without new text', { elementName: 'Save', uiUnchanged: false, requests: [postSave] }, []],
+    ['a save button that sent nothing', { elementName: 'Save', requests: [] }, [getUsers]],
+  ])('does not report %s', (_name, overrides, network) => {
+    const result = correlate(input({ interactions: [interaction({ ...unchanged, ...overrides })], network }));
+    expect(result.findings).toEqual([]);
+    expect(result.checks.filter((check) => ['fail', 'potential_issue'].includes(check.outcome))).toEqual([]);
+  });
+
+  it.each([
+    ['a save without any confirmation', 'Save', postSave, 'POST http://127.0.0.1/api/save returned HTTP 200'],
+    ['loaded data that is never shown', 'Load users', getUsers, 'Asha Verma'],
+  ])('reports %s', (_name, elementName, request, text) => {
+    const result = correlate(input({ interactions: [interaction({ ...unchanged, elementName, requests: [request] })] }));
+    expect(result.findings.map((finding) => finding.checkId)).toEqual(['flow.api_success_ui_unchanged']);
+    expect(result.findings[0]?.payload.observation).toContain(text);
+    expect(result.findings[0]?.steps).toContain(`Click "${elementName}"`);
+  });
+
+  it('reads success only from text that the action added', () => {
+    const failed = { ...postSave, status: 500 };
+    const result = correlate(
+      input({
+        interactions: [
+          interaction({ beforeText: 'Saved items', afterText: 'Saved items\nCould not be saved', requests: [failed] }),
+        ],
+      }),
+    );
+    const checkIds = result.findings.map((finding) => finding.checkId);
+    expect(checkIds).toContain('flow.persistence_failed');
+    expect(checkIds).not.toContain('flow.ui_success_api_failed');
+  });
 });

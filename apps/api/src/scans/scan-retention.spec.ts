@@ -1,6 +1,8 @@
 import {
+  compareScansByHistoryDesc,
   readRetentionConfig,
   recyclePurgeAfter,
+  scanHistoryAt,
   selectScansToRecycle,
   type RetentionScan,
 } from './scan-retention.js';
@@ -10,11 +12,13 @@ function scan(
   status: string,
   createdAt: string,
   deletedAt: string | null = null,
+  restoredAt: string | null = null,
 ): RetentionScan {
   return {
     id,
     status,
     createdAt: new Date(createdAt),
+    restoredAt: restoredAt === null ? null : new Date(restoredAt),
     deletedAt: deletedAt === null ? null : new Date(deletedAt),
   };
 }
@@ -40,6 +44,22 @@ describe('scan retention policy', () => {
     ];
 
     expect(selectScansToRecycle(scans, 1)).toEqual(['done']);
+  });
+
+  it('promotes a restored scan without treating it as the oldest overflow candidate', () => {
+    const scans = [
+      scan('restored', 'completed', '2025-01-01T00:00:00.000Z', null, '2026-01-05T00:00:00.000Z'),
+      scan('old', 'completed', '2026-01-01T00:00:00.000Z'),
+      scan('new', 'failed', '2026-01-02T00:00:00.000Z'),
+    ];
+
+    expect(selectScansToRecycle(scans, 2)).toEqual(['old']);
+    expect([...scans].sort(compareScansByHistoryDesc).map((item) => item.id)).toEqual([
+      'restored',
+      'new',
+      'old',
+    ]);
+    expect(scanHistoryAt(scans[0]!).toISOString()).toBe('2026-01-05T00:00:00.000Z');
   });
 
   it('does not recycle anything when history is within the limit', () => {

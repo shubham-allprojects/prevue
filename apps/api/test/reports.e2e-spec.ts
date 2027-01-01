@@ -108,7 +108,7 @@ describe('Scan reporting (e2e)', () => {
     });
   });
 
-  it('builds a consolidated report for a successful scan and exports JSON and HTML', async () => {
+  it('builds a consolidated report for a successful scan and exports JSON, HTML and PDF', async () => {
     const scan = await runScan(`${origin}/app`);
     expect(scan.status).toBe('completed');
 
@@ -133,13 +133,29 @@ describe('Scan reporting (e2e)', () => {
 
     const jsonExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.json`).expect(200);
     expect(jsonExport.headers['content-disposition']).toContain('attachment');
-    expect(JSON.parse(jsonExport.text) as ReportBody).toMatchObject({ scanId: scan.id, verdict: report.verdict });
+    const exported = JSON.parse(jsonExport.text) as ReportBody;
+    expect(exported).toMatchObject({ scanId: scan.id, scanStatus: 'completed', verdict: report.verdict });
+    expect(exported.findings.length).toBeGreaterThan(0);
+    for (const finding of exported.findings) {
+      expect(finding).toMatchObject({
+        title: expect.any(String) as string,
+        severity: expect.any(String) as string,
+        reproductionSteps: expect.any(Array) as string[],
+        evidence: expect.any(Array) as unknown[],
+      });
+      expect(finding).toHaveProperty('affectedUrl');
+    }
 
     const htmlExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.html`).expect(200);
     expect(htmlExport.headers['content-disposition']).toContain('attachment');
     expect(htmlExport.text).toContain('Prevue fix report');
     expect(htmlExport.text).toContain('Expected behaviour');
     expect(htmlExport.text).toContain('Problems found');
+
+    const pdfExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.pdf`).expect(200);
+    expect(pdfExport.headers['content-type']).toContain('application/pdf');
+    expect(pdfExport.headers['content-disposition']).toContain('attachment');
+    expect((pdfExport.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
 
     const stored = await prisma.report.findUnique({ where: { scanId: scan.id } });
     expect(stored).not.toBeNull();

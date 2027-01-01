@@ -1,8 +1,12 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import type { PaginatedResult } from '../common/pagination.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
 import { GetScanDto, ListScansDto } from './dto/list-scans.dto.js';
-import { ScanRetentionService, type RecycledScanSummary } from './scan-retention.service.js';
+import {
+  ScanRetentionService,
+  type RecycleBinCount,
+  type RecycleBinPage,
+  type RecycledScanSummary,
+} from './scan-retention.service.js';
 import { ScansService, type PaginatedScans, ScanDetails, ScanSummary } from './scans.service.js';
 
 @Controller('scans')
@@ -25,8 +29,13 @@ export class ScansController {
   @Get('recycle-bin')
   listRecycled(
     @Query() query: ListScansDto,
-  ): Promise<RecycledScanSummary[] | PaginatedResult<RecycledScanSummary>> {
+  ): Promise<RecycledScanSummary[] | RecycleBinPage> {
     return this.scanRetentionService.listRecycled(query);
+  }
+
+  @Get('recycle-bin/count')
+  countRecycled(): Promise<RecycleBinCount> {
+    return this.scanRetentionService.countRecycled();
   }
 
   @Get(':id')

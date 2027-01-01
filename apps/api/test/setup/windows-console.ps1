@@ -31,7 +31,8 @@ $copies = @(
   $process.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError(), 1024)
 )
 
-$request = [Console]::In.ReadLineAsync()
+# [Console]::In.ReadLineAsync() blocks, which would hide a process that exits on its own.
+$request = (New-Object IO.StreamReader ([Console]::OpenStandardInput())).ReadLineAsync()
 while (-not $process.WaitForExit(50)) {
   if ($null -ne $request -and $request.IsCompleted) {
     $request = $null

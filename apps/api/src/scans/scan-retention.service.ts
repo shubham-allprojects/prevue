@@ -5,6 +5,7 @@ import {
   NotFoundException,
   OnModuleDestroy,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
@@ -26,6 +27,34 @@ export type RecycledScanSummary = ScanSummary & {
   purgeAfter: Date;
   restorable: boolean;
 };
+
+export type RecycleBinCount = { total: number; version: string };
+
+export type RecycleBinPage = PaginatedResult<RecycledScanSummary> & { version: string };
+
+// The count and every page use the same filter, so they always describe the same records.
+const RECYCLED_WHERE = { deletedAt: { not: null }, purgeAfter: { not: null } };
+// Scans moved together share one removal time. The extra keys keep their order fixed across pages.
+const RECYCLED_ORDER = [
+  { deletedAt: 'desc' as const },
+  { createdAt: 'desc' as const },
+  { id: 'desc' as const },
+];
+
+const RECYCLED_KEYS = {
+  where: RECYCLED_WHERE,
+  orderBy: { id: 'asc' as const },
+  select: { id: true, deletedAt: true },
+};
+
+// The version changes whenever the set of recycled scans changes, even if the total does not.
+function describeRecycled(scans: Array<{ id: string; deletedAt: Date | null }>): RecycleBinCount {
+  const hash = createHash('sha256');
+  for (const scan of scans) {
+    hash.update(`${scan.id}:${scan.deletedAt?.getTime()}\n`);
+  }
+  return { total: scans.length, version: hash.digest('hex').slice(0, 16) };
+}
 
 @Injectable()
 export class ScanRetentionService implements OnModuleDestroy {
@@ -67,10 +96,13 @@ export class ScanRetentionService implements OnModuleDestroy {
     await this.cleanupChain;
   }
 
+  async countRecycled(): Promise<RecycleBinCount> {
+    return describeRecycled(await this.prisma.scan.findMany(RECYCLED_KEYS));
+  }
+
   async listRecycled(
     query: ListScansDto = {},
-  ): Promise<RecycledScanSummary[] | PaginatedResult<RecycledScanSummary>> {
-    const where = { deletedAt: { not: null }, purgeAfter: { not: null } };
+  ): Promise<RecycledScanSummary[] | RecycleBinPage> {
     const select = {
       id: true,
       targetApplicationId: true,
@@ -128,8 +160,8 @@ export class ScanRetentionService implements OnModuleDestroy {
 
     if (!wantsPagination(query)) {
       const scans = await this.prisma.scan.findMany({
-        where,
-        orderBy: { deletedAt: 'desc' },
+        where: RECYCLED_WHERE,
+        orderBy: RECYCLED_ORDER,
         select,
       });
       const problemCounts = await this.countProblemsForScans(scans);
@@ -137,11 +169,11 @@ export class ScanRetentionService implements OnModuleDestroy {
     }
 
     const { page, limit, skip } = resolvePagination(query);
-    const [total, scans] = await Promise.all([
-      this.prisma.scan.count({ where }),
+    const [recycled, scans] = await this.prisma.$transaction([
+      this.prisma.scan.findMany(RECYCLED_KEYS),
       this.prisma.scan.findMany({
-        where,
-        orderBy: { deletedAt: 'desc' },
+        where: RECYCLED_WHERE,
+        orderBy: RECYCLED_ORDER,
         skip,
         take: limit,
         select,
@@ -152,7 +184,7 @@ export class ScanRetentionService implements OnModuleDestroy {
       items: scans.map((scan) => toSummary(scan, problemCounts.get(scan.id) ?? 0)),
       page,
       limit,
-      total,
+      ...describeRecycled(recycled),
     };
   }
 
@@ -202,20 +234,24 @@ export class ScanRetentionService implements OnModuleDestroy {
       throw new ConflictException('This recycled scan has expired and can no longer be restored.');
     }
 
+    const restoredAt = new Date();
     const restored = await this.prisma.scan.updateMany({
       where: {
         id,
         deletedAt: { not: null },
-        OR: [{ purgeAfter: null }, { purgeAfter: { gt: new Date() } }],
+        OR: [{ purgeAfter: null }, { purgeAfter: { gt: restoredAt } }],
       },
       data: {
         deletedAt: null,
         purgeAfter: null,
+        restoredAt,
       },
     });
     if (restored.count === 0) {
       throw new ConflictException('This recycled scan could not be restored.');
     }
+
+    await this.enforceVisibleHistoryLimit(restoredAt);
 
     const current = await this.prisma.scan.findUnique({ where: { id } });
     if (current === null) {
@@ -232,6 +268,7 @@ export class ScanRetentionService implements OnModuleDestroy {
       finishedAt: current.finishedAt,
       createdAt: current.createdAt,
       updatedAt: current.updatedAt,
+      restoredAt: current.restoredAt,
     };
   }
 
@@ -257,11 +294,17 @@ export class ScanRetentionService implements OnModuleDestroy {
     }
   }
 
+  private async enforceVisibleHistoryLimit(now: Date): Promise<void> {
+    const run = this.cleanupChain.then(() => this.moveOverflowScansToRecycleBin(now));
+    this.cleanupChain = run.catch(() => undefined);
+    await run;
+  }
+
   private async moveOverflowScansToRecycleBin(now: Date): Promise<void> {
     const config = readRetentionConfig();
     const visible = await this.prisma.scan.findMany({
       where: { deletedAt: null },
-      select: { id: true, status: true, createdAt: true, deletedAt: true },
+      select: { id: true, status: true, createdAt: true, restoredAt: true, deletedAt: true },
     });
     const recycleIds = selectScansToRecycle(visible, config.retainLimit);
     if (recycleIds.length === 0) {

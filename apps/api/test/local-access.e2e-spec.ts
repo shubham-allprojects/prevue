@@ -44,6 +44,23 @@ describe('Local access (e2e)', () => {
     }
   });
 
+  it('sends security headers on successful, refused and missing routes', async () => {
+    const server = app.getHttpServer();
+    const responses = [
+      await request(server).get('/health').expect(200),
+      await request(server).get('/health').set('Origin', 'https://attacker.example').expect(403),
+      await request(server).get('/not-a-route').expect(404),
+    ];
+    for (const { headers } of responses) {
+      expect(headers['content-security-policy']).toContain("default-src 'none'");
+      expect(headers['content-security-policy']).toContain("frame-ancestors 'none'");
+      expect(headers['x-frame-options']).toBe('DENY');
+      expect(headers['x-content-type-options']).toBe('nosniff');
+      expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+      expect(headers['permissions-policy']).toContain('camera=()');
+    }
+  });
+
   it('stops a foreign website from changing data', async () => {
     const prisma = app.get(PrismaService);
     const before = await prisma.targetApplication.count();

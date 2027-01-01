@@ -3,6 +3,7 @@ import {
   isFreshCompletedStandardScan,
   readCheckpoint,
   readStandardScanFreshnessMs,
+  selectReusableStandardScan,
   withCompletedPage,
   writeCheckpoint,
 } from './scan-orchestration.js';
@@ -51,6 +52,121 @@ describe('Standard Scan reuse policy', () => {
         finishedAt: new Date(Date.now() - readStandardScanFreshnessMs() - 1000),
       }),
     ).toBe(false);
+  });
+});
+
+describe('Standard Scan reuse selection', () => {
+  const startUrl = 'https://example.com';
+  const now = Date.parse('2026-06-02T12:00:00.000Z');
+
+  function candidate(
+    id: string,
+    finishedAt: string,
+    overrides: Partial<{
+      status: string;
+      deletedAt: Date | null;
+      finishedAt: Date | null;
+      failureReason: string | null;
+      configSnapshot: string;
+    }> = {},
+  ) {
+    return {
+      id,
+      status: 'completed',
+      deletedAt: null,
+      finishedAt: new Date(finishedAt),
+      failureReason: null,
+      configSnapshot: JSON.stringify({ mode: 'standard', baseUrl: startUrl }),
+      ...overrides,
+    };
+  }
+
+  it('selects the most recently completed Standard Scan when several are eligible', () => {
+    const older = candidate('older', '2026-06-02T08:00:00.000Z');
+    const newest = candidate('newest', '2026-06-02T11:30:00.000Z');
+    const middle = candidate('middle', '2026-06-02T10:00:00.000Z');
+
+    expect(selectReusableStandardScan([older, newest, middle], startUrl, now)?.id).toBe('newest');
+    expect(selectReusableStandardScan([newest, older, middle], startUrl, now)?.id).toBe('newest');
+    expect(selectReusableStandardScan([middle, older, newest], startUrl, now)?.id).toBe('newest');
+  });
+
+  it('orders eligible scans by completion timestamp rather than input order', () => {
+    const createdFirstButFinishedLater = candidate('later-finish', '2026-06-02T11:00:00.000Z');
+    const createdLaterButFinishedEarlier = candidate('earlier-finish', '2026-06-02T09:00:00.000Z');
+
+    expect(
+      selectReusableStandardScan(
+        [createdLaterButFinishedEarlier, createdFirstButFinishedLater],
+        startUrl,
+        now,
+      )?.id,
+    ).toBe('later-finish');
+  });
+
+  it('matches equivalent normalized URLs before choosing the newest scan', () => {
+    const olderExact = candidate('older-exact', '2026-06-02T08:00:00.000Z');
+    const newestEquivalent = candidate('newest-equivalent', '2026-06-02T11:00:00.000Z', {
+      configSnapshot: JSON.stringify({ mode: 'standard', baseUrl: 'https://example.com/' }),
+    });
+    const otherUrl = candidate('other-url', '2026-06-02T11:45:00.000Z', {
+      configSnapshot: JSON.stringify({ mode: 'standard', baseUrl: 'https://example.com/app' }),
+    });
+
+    expect(
+      selectReusableStandardScan(
+        [olderExact, newestEquivalent, otherUrl],
+        'https://example.com',
+        now,
+      )?.id,
+    ).toBe('newest-equivalent');
+  });
+
+  it('skips ineligible scans and returns null when none remain', () => {
+    const eligible = candidate('eligible', '2026-06-02T09:00:00.000Z');
+    const newerFailed = candidate('failed', '2026-06-02T11:50:00.000Z', { status: 'failed' });
+    const newerCancelled = candidate('cancelled', '2026-06-02T11:40:00.000Z', {
+      status: 'cancelled',
+    });
+    const running = candidate('running', '2026-06-02T11:30:00.000Z', {
+      status: 'running',
+      finishedAt: null,
+    });
+    const paused = candidate('paused', '2026-06-02T11:20:00.000Z', {
+      status: 'paused',
+      finishedAt: null,
+    });
+    const incomplete = candidate('incomplete', '2026-06-02T11:10:00.000Z', { finishedAt: null });
+    const deleted = candidate('deleted', '2026-06-02T11:05:00.000Z', { deletedAt: new Date(now) });
+    const expired = candidate('expired', '2026-06-01T11:00:00.000Z');
+    const aiAdvanced = candidate('ai', '2026-06-02T11:55:00.000Z', {
+      configSnapshot: JSON.stringify({ mode: 'ai_advanced', baseUrl: startUrl }),
+    });
+
+    expect(
+      selectReusableStandardScan(
+        [
+          newerFailed,
+          newerCancelled,
+          running,
+          paused,
+          incomplete,
+          deleted,
+          expired,
+          aiAdvanced,
+          eligible,
+        ],
+        startUrl,
+        now,
+      )?.id,
+    ).toBe('eligible');
+    expect(
+      selectReusableStandardScan(
+        [newerFailed, newerCancelled, running, paused, incomplete, deleted, expired, aiAdvanced],
+        startUrl,
+        now,
+      ),
+    ).toBeNull();
   });
 });
 

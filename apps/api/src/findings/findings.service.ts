@@ -14,6 +14,7 @@ import {
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ScanControl } from '../scans/scan-control.js';
+import { redactSecrets } from '../security/redact.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
 import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
 import { CompareFindingsDto } from './dto/compare-findings.dto.js';
@@ -397,6 +398,14 @@ export class FindingsService {
       if (evidence.length === 0) {
         continue;
       }
+      // A browser failure is reported only with a record of what was actually seen.
+      if (
+        result.outcome !== 'untested' &&
+        moduleForCheck(result.checkId) === 'browser' &&
+        !evidence.some((item) => this.hasObservation(item))
+      ) {
+        continue;
+      }
 
       const classification = classifyOutcome(result.outcome);
       try {
@@ -444,7 +453,12 @@ export class FindingsService {
         finding.id,
         matched.map((item) => item.id),
       );
-      const evidence = await this.prisma.evidence.findMany({ where: { findingId: finding.id } });
+      const attached = await this.prisma.evidence.findMany({ where: { findingId: finding.id } });
+      // The recorded observation explains a finding best, so it comes first.
+      const evidence = [
+        ...attached.filter((item) => this.hasObservation(item)),
+        ...attached.filter((item) => !this.hasObservation(item)),
+      ];
       const facts = evidence.map((item) => this.toFact(item));
       const rootCause = buildRootCause({
         checkId,
@@ -549,8 +563,18 @@ export class FindingsService {
     checkId: string,
     target: string,
     context?: FindingReadContext,
-  ): Promise<Array<{ id: string }>> {
-    const evidence = context?.evidenceByScan.get(scanId) ?? (await this.prisma.evidence.findMany({ where: { scanId } }));
+  ): Promise<Array<{ id: string; type: string; relativePath: string }>> {
+    const stored = context?.evidenceByScan.get(scanId) ?? (await this.prisma.evidence.findMany({ where: { scanId } }));
+    // File names are shortened, so an observation is also checked against the finding it was recorded for.
+    const evidence = stored.filter((item) => {
+      const payload = item.type === 'correlation' ? this.readJson(item.relativePath, context) : null;
+      return (
+        payload === null ||
+        typeof payload.checkId !== 'string' ||
+        typeof payload.target !== 'string' ||
+        (payload.checkId === checkId && payload.target === redactSecrets(target))
+      );
+    });
     const matchedIds = new Set(
       evidence.filter((item) => evidenceMatchesFinding(item.relativePath, checkId, target)).map((item) => item.id),
     );
@@ -581,7 +605,7 @@ export class FindingsService {
       if (checkId === 'network.request_failed' && item.type === 'network' && payload.failed === true && payloadRoute === routeUrl) {
         matchedIds.add(item.id);
       }
-      if (checkId.startsWith('flow.') && payloadRoute === routeUrl) {
+      if (checkId.startsWith('flow.') && relatedPaths.size === 0 && payloadRoute === routeUrl) {
         matchedIds.add(item.id);
       }
     }
@@ -675,6 +699,9 @@ export class FindingsService {
         summary: `Screenshot stored at ${item.relativePath}.`,
       };
     }
+    if (item.type === 'correlation' && typeof payload?.observation === 'string') {
+      return { type: item.type, relativePath: item.relativePath, summary: payload.observation };
+    }
     if (payload !== null) {
       const status = typeof payload.status === 'number' ? ` HTTP ${payload.status}` : '';
       const url = typeof payload.url === 'string' ? ` ${payload.url}` : '';
@@ -699,6 +726,10 @@ export class FindingsService {
       relativePath: item.relativePath,
       summary: `Stored ${item.type} evidence at ${item.relativePath}.`,
     };
+  }
+
+  private hasObservation(item: { type: string; relativePath: string }): boolean {
+    return item.type === 'correlation' && typeof this.readJson(item.relativePath)?.observation === 'string';
   }
 
   private readCorrelationSteps(

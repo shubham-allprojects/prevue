@@ -29,4 +29,12 @@ export class ReportsController {
       disposition: `attachment; filename="prevue-report-${scanId}.html"`,
     });
   }
+
+  @Get('scans/:scanId/report.pdf')
+  async downloadPdf(@Param('scanId') scanId: string): Promise<StreamableFile> {
+    return new StreamableFile(await this.reportsService.getPdf(scanId), {
+      type: 'application/pdf',
+      disposition: `attachment; filename="prevue-report-${scanId}.pdf"`,
+    });
+  }
 }

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { resolveStoredEvidenceFile } from '../browser/evidence-files.js';
 import { resolveDiscoveryLimits } from '../discovery/discovery-limits.js';
@@ -6,6 +6,7 @@ import { FindingsService, type FindingResponse } from '../findings/findings.serv
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegressionTestingService, type RegressionSummary } from '../regression/regression.service.js';
 import { renderReportHtml, type HtmlReportEvidence, type HtmlScanReport } from './html.js';
+import { renderReportPdf } from './pdf.js';
 import { assessReadiness, countOutcomes, emptyCheckCounts } from './readiness.js';
 import type { ReportFinding, ReportModuleId, ScanReportResponse } from './report.types.js';
 
@@ -22,6 +23,8 @@ const MODULE_ORDER: ReportModuleId[] = [
 
 @Injectable()
 export class ReportsService {
+  private readonly logger = new Logger(ReportsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly findingsService: FindingsService,
@@ -74,6 +77,16 @@ export class ReportsService {
 
   async getHtml(scanId: string): Promise<string> {
     return renderReportHtml(this.withEmbeddedScreenshots(await this.getReport(scanId)));
+  }
+
+  async getPdf(scanId: string): Promise<Buffer> {
+    const html = await this.getHtml(scanId);
+    try {
+      return await renderReportPdf(html);
+    } catch (error) {
+      this.logger.error(`The PDF report for scan ${scanId} failed. ${error instanceof Error ? error.message : ''}`);
+      throw new InternalServerErrorException('The PDF report could not be created.');
+    }
   }
 
   private async buildReport(scanId: string): Promise<ScanReportResponse> {

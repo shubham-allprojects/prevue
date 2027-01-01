@@ -39,14 +39,15 @@ import { AiScanService } from '../ai-scan/ai-scan.service.js';
 import { parseScanMode, type ScanMode } from '../ai-scan/ai-scan.types.js';
 import { isOpenAiConfigured } from '../openai/openai-config.js';
 import {
-  isFreshCompletedStandardScan,
   readCheckpoint,
+  selectReusableStandardScan,
   stageCompleted,
   writeCheckpoint,
 } from './scan-orchestration.js';
 import { classifyRetryableFailure, maxAutomaticRetries, retryDelayMs } from './scan-retry.js';
 import { AiScanError } from '../ai-scan/ai-scan.errors.js';
 import { resolvePagination, wantsPagination } from '../common/pagination.js';
+import { compareScansByHistoryDesc } from './scan-retention.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
 import type { ListScansDto } from './dto/list-scans.dto.js';
 import { ScanCancelledSignal, ScanControl } from './scan-control.js';
@@ -58,6 +59,10 @@ import {
   nextProgressPercent,
   stageProgress,
 } from './scan-progress.js';
+import {
+  estimateRemainingSeconds,
+  historyFromCompletedScans,
+} from './scan-remaining-time.js';
 
 export type ScanSummary = {
   id: string;
@@ -72,10 +77,12 @@ export type ScanSummary = {
   finishedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  restoredAt?: Date | null;
   mode?: ScanMode;
   standardScanId?: string | null;
   reusedStandardScan?: boolean;
   retryable?: boolean;
+  estimatedRemainingSeconds?: number | null;
   aiUsage?: {
     model: string;
     inputTokens: number;
@@ -309,45 +316,35 @@ export class ScansService implements OnModuleDestroy {
       finishedAt: true,
       createdAt: true,
       updatedAt: true,
+      restoredAt: true,
       configSnapshot: true,
       standardScanId: true,
       targetApplication: { select: { baseUrl: true } },
     } as const;
 
-    if (!wantsPagination(query)) {
-      const scans = await this.prisma.scan.findMany({
+    const visibleScans = (
+      await this.prisma.scan.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
         select,
-      });
-      return this.toScanSummaries(scans);
+      })
+    ).sort(compareScansByHistoryDesc);
+
+    if (!wantsPagination(query)) {
+      return this.toScanSummaries(visibleScans);
     }
 
     const { page, limit, skip } = resolvePagination(query);
-    const [total, scans, activeScan] = await Promise.all([
-      this.prisma.scan.count({ where }),
-      this.prisma.scan.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take: limit,
-        select,
-      }),
-      this.prisma.scan.findFirst({
-        where: {
-          ...where,
-          status: { in: [...ACTIVE_SCAN_STATUSES] },
-        },
-        select: { id: true },
-      }),
-    ]);
+    const scans = visibleScans.slice(skip, skip + limit);
+    const activeScan = visibleScans.find((scan) =>
+      (ACTIVE_SCAN_STATUSES as readonly string[]).includes(scan.status),
+    );
 
     return {
       items: await this.toScanSummaries(scans),
       page,
       limit,
-      total,
-      hasActiveScan: activeScan !== null,
+      total: visibleScans.length,
+      hasActiveScan: activeScan !== undefined,
     };
   }
 
@@ -368,6 +365,7 @@ export class ScansService implements OnModuleDestroy {
           finishedAt: true,
           createdAt: true,
           updatedAt: true,
+          restoredAt: true,
           deletedAt: true,
           configSnapshot: true,
           standardScanId: true,
@@ -378,11 +376,14 @@ export class ScansService implements OnModuleDestroy {
       if (scan === null || scan.deletedAt !== null) {
         throw new NotFoundException(`Scan ${id} was not found.`);
       }
-      return this.toSummary(scan, {
-        applicationUrl: scan.targetApplication.baseUrl,
-        problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
-        aiUsage: scan.aiUsage,
-      });
+      return this.withRemainingEstimate(
+        this.toSummary(scan, {
+          applicationUrl: scan.targetApplication.baseUrl,
+          problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
+          aiUsage: scan.aiUsage,
+        }),
+        scan,
+      );
     }
 
     const scan = await this.prisma.scan.findUnique({
@@ -411,7 +412,7 @@ export class ScansService implements OnModuleDestroy {
           })) ?? scan);
 
     return {
-      ...this.toSummary(scan, { aiUsage: scan.aiUsage }),
+      ...(await this.withRemainingEstimate(this.toSummary(scan, { aiUsage: scan.aiUsage }), scan)),
       limits: this.readLimits(scan.configSnapshot),
       routes: source.discoveredRoutes.map((route) => ({
         id: route.id,
@@ -1041,6 +1042,7 @@ export class ScansService implements OnModuleDestroy {
     finishedAt: Date | null;
     createdAt: Date;
     updatedAt: Date;
+    restoredAt?: Date | null;
     configSnapshot?: string;
     standardScanId?: string | null;
   }, extra?: {
@@ -1063,10 +1065,12 @@ export class ScansService implements OnModuleDestroy {
       finishedAt: scan.finishedAt,
       createdAt: scan.createdAt,
       updatedAt: scan.updatedAt,
+      restoredAt: scan.restoredAt ?? null,
       mode: parseScanMode(scan.configSnapshot ?? ''),
       standardScanId: scan.standardScanId ?? checkpoint.standardScanId,
       reusedStandardScan: checkpoint.reusedStandardScan,
       retryable: scan.status === 'failed',
+      estimatedRemainingSeconds: null,
       aiUsage:
         usage == null
           ? null
@@ -1086,6 +1090,56 @@ export class ScansService implements OnModuleDestroy {
     };
   }
 
+  private async withRemainingEstimate(
+    summary: ScanSummary,
+    scan: {
+      id: string;
+      targetApplicationId: string;
+      status: string;
+      progressPercent: number;
+      startedAt: Date | null;
+      configSnapshot?: string;
+    },
+  ): Promise<ScanSummary> {
+    if (scan.status !== 'running' && scan.status !== 'paused') {
+      return { ...summary, estimatedRemainingSeconds: null };
+    }
+
+    const completed = await this.prisma.scan.findMany({
+      where: {
+        deletedAt: null,
+        status: 'completed',
+        startedAt: { not: null },
+        finishedAt: { not: null },
+        id: { not: scan.id },
+      },
+      select: {
+        targetApplicationId: true,
+        startedAt: true,
+        finishedAt: true,
+        configSnapshot: true,
+      },
+      orderBy: { finishedAt: 'desc' },
+      take: 50,
+    });
+
+    const pausedMs =
+      this.scanControl.activeScanId() === scan.id ? this.scanControl.pausedDurationMs() : 0;
+
+    return {
+      ...summary,
+      estimatedRemainingSeconds: estimateRemainingSeconds({
+        status: scan.status,
+        progressPercent: scan.progressPercent,
+        startedAt: scan.startedAt,
+        pausedMs,
+        applicationId: scan.targetApplicationId,
+        mode: parseScanMode(scan.configSnapshot ?? ''),
+        history: historyFromCompletedScans(completed),
+      }),
+    };
+  }
+
   private async findReusableStandardScan(applicationId: string, startUrl: string) {
     const candidates = await this.prisma.scan.findMany({
       where: {
@@ -1095,19 +1149,7 @@ export class ScansService implements OnModuleDestroy {
       },
       orderBy: { finishedAt: 'desc' },
     });
-    return (
-      candidates.find((scan) => {
-        if (!isFreshCompletedStandardScan(scan)) {
-          return false;
-        }
-        try {
-          const parsed = JSON.parse(scan.configSnapshot) as { baseUrl?: string };
-          return parsed.baseUrl === undefined || parsed.baseUrl === startUrl;
-        } catch {
-          return true;
-        }
-      }) ?? null
-    );
+    return selectReusableStandardScan(candidates, startUrl);
   }
 
   private async toScanSummaries(
@@ -1122,6 +1164,7 @@ export class ScansService implements OnModuleDestroy {
       finishedAt: Date | null;
       createdAt: Date;
       updatedAt: Date;
+      restoredAt?: Date | null;
       configSnapshot: string;
       standardScanId: string | null;
       targetApplication: { baseUrl: string };

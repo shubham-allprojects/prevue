@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { storeEvidenceFile } from '../browser/evidence-store.js';
@@ -85,7 +86,7 @@ export class CrossLayerService {
     }
 
     for (const interaction of interactions) {
-      if (interaction.consoleErrors.length === 0) {
+      if (interaction.kind === 'page' && interaction.consoleErrors.length === 0) {
         interaction.consoleErrors = consoleByRoute.get(interaction.routeUrl) ?? [];
       }
     }
@@ -127,9 +128,11 @@ export class CrossLayerService {
     scanId: string,
     finding: ReturnType<typeof correlate>['findings'][number],
   ): Promise<void> {
+    // Findings on one page can share their first 80 characters, so a hash keeps their evidence apart.
+    const hash = createHash('sha256').update(finding.fingerprint).digest('hex').slice(0, 8);
     const stored = storeEvidenceFile(
       scanId,
-      `correlation-${finding.fingerprint.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
+      `correlation-${finding.fingerprint.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}-${hash}.json`,
       Buffer.from(
         JSON.stringify({
           ...finding.payload,

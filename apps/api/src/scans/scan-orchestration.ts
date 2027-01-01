@@ -1,4 +1,5 @@
 import { parseScanMode, type ScanMode } from '../ai-scan/ai-scan.types.js';
+import { normalizeComparableTargetUrl } from '../applications/target-url.js';
 
 export const STANDARD_SCAN_STAGES = [
   'discovery',
@@ -50,6 +51,15 @@ export function readStandardScanFreshnessMs(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_FRESHNESS_MS;
 }
 
+export type ReusableStandardScanCandidate = {
+  id: string;
+  status: string;
+  deletedAt: Date | null;
+  finishedAt: Date | null;
+  failureReason: string | null;
+  configSnapshot: string;
+};
+
 export function isFreshCompletedStandardScan(input: {
   status: string;
   deletedAt: Date | null;
@@ -69,6 +79,42 @@ export function isFreshCompletedStandardScan(input: {
   const now = input.now ?? Date.now();
   const freshnessMs = input.freshnessMs ?? readStandardScanFreshnessMs();
   return now - finishedAt <= freshnessMs;
+}
+
+export function selectReusableStandardScan<T extends ReusableStandardScanCandidate>(
+  candidates: readonly T[],
+  startUrl: string,
+  now?: number,
+  freshnessMs?: number,
+): T | null {
+  const normalizedStartUrl = comparableScanUrl(startUrl);
+  const eligible = candidates.filter(
+    (scan) =>
+      isFreshCompletedStandardScan({ ...scan, now, freshnessMs }) &&
+      scanMatchesNormalizedUrl(scan.configSnapshot, normalizedStartUrl),
+  );
+  eligible.sort((left, right) => completionTimestamp(right) - completionTimestamp(left));
+  return eligible[0] ?? null;
+}
+
+function completionTimestamp(scan: ReusableStandardScanCandidate): number {
+  return scan.finishedAt?.getTime() ?? 0;
+}
+
+function scanMatchesNormalizedUrl(configSnapshot: string, startUrl: string): boolean {
+  try {
+    const parsed = JSON.parse(configSnapshot) as { baseUrl?: unknown };
+    if (typeof parsed.baseUrl !== 'string' || parsed.baseUrl.trim() === '') {
+      return true;
+    }
+    return comparableScanUrl(parsed.baseUrl) === startUrl;
+  } catch {
+    return true;
+  }
+}
+
+function comparableScanUrl(value: string): string {
+  return normalizeComparableTargetUrl(value) ?? value.trim();
 }
 
 export function readCheckpoint(configSnapshot: string): ScanCheckpoint {

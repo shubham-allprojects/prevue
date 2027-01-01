@@ -13,6 +13,8 @@ import { ScanRetentionService } from '../src/scans/scan-retention.service.js';
 type ScanBody = {
   id: string;
   status: string;
+  createdAt?: string;
+  restoredAt?: string | null;
 };
 
 type RecycledScanBody = ScanBody & {
@@ -156,9 +158,18 @@ describe('Scan retention (e2e)', () => {
       (listedFindings.body as Array<{ id: string }>).some((item) => item.id === finding.id),
     ).toBe(false);
 
+    restoreRetentionEnv();
     const restored = await request(app.getHttpServer()).post(`/scans/${scan.id}/restore`).expect(201);
     expect((restored.body as ScanBody).id).toBe(scan.id);
+    expect((restored.body as ScanBody).status).toBe('completed');
+    expect((restored.body as ScanBody).restoredAt).toBeTruthy();
+    const restoredRow = await prisma.scan.findUnique({ where: { id: scan.id } });
+    expect(restoredRow?.createdAt.toISOString()).toBe('2020-01-01T00:00:00.000Z');
+    expect(restoredRow?.restoredAt).not.toBeNull();
     await request(app.getHttpServer()).get(`/scans/${scan.id}`).expect(200);
+    const listedAfterRestore = await request(app.getHttpServer()).get('/scans').expect(200);
+    expect((listedAfterRestore.body as ScanBody[])[0]?.id).toBe(scan.id);
+    expect((listedAfterRestore.body as ScanBody[]).filter((item) => item.id === scan.id)).toHaveLength(1);
     await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200);
     const restoredFindings = await request(app.getHttpServer())
       .get('/findings')
@@ -169,6 +180,45 @@ describe('Scan retention (e2e)', () => {
     );
     expect(existsSync(evidencePath)).toBe(true);
 
+    await expectHistoricalScansPreserved();
+  });
+
+  it('places a restored scan first and recycles the oldest eligible scan when history is full', async () => {
+    const applicationId = await createApplication();
+    const visibleBefore = await prisma.scan.count({ where: { deletedAt: null } });
+    const oldest = await createStoredScan(applicationId, 'completed', '2020-01-01T00:00:00.000Z');
+    const recycled = await createStoredScan(applicationId, 'failed', '2019-01-01T00:00:00.000Z');
+    const active = await createStoredScan(applicationId, 'running', '2018-01-01T00:00:00.000Z');
+    process.env.SCAN_RETENTION_LIMIT = String(visibleBefore + 2);
+
+    await retention.runCleanup();
+    await expect(prisma.scan.findUnique({ where: { id: recycled.id } })).resolves.toMatchObject({
+      deletedAt: expect.any(Date),
+    });
+
+    const restored = await request(app.getHttpServer()).post(`/scans/${recycled.id}/restore`).expect(201);
+    expect((restored.body as ScanBody).id).toBe(recycled.id);
+    expect((restored.body as ScanBody).status).toBe('failed');
+
+    const listed = await request(app.getHttpServer()).get('/scans').expect(200);
+    const visible = listed.body as ScanBody[];
+    expect(visible[0]?.id).toBe(recycled.id);
+    expect(visible.filter((item) => item.id === recycled.id)).toHaveLength(1);
+    expect(visible.some((item) => item.id === oldest.id)).toBe(false);
+    expect(visible.some((item) => item.id === active.id)).toBe(true);
+
+    const recycledOldest = await prisma.scan.findUnique({ where: { id: oldest.id } });
+    expect(recycledOldest?.deletedAt).not.toBeNull();
+    const restoredRow = await prisma.scan.findUnique({ where: { id: recycled.id } });
+    expect(restoredRow?.deletedAt).toBeNull();
+    expect(restoredRow?.createdAt.toISOString()).toBe('2019-01-01T00:00:00.000Z');
+    expect(restoredRow?.status).toBe('failed');
+    await expect(prisma.scan.count({ where: { deletedAt: null } })).resolves.toBe(visibleBefore + 2);
+
+    await prisma.scan.update({
+      where: { id: active.id },
+      data: { status: 'cancelled', finishedAt: new Date(), currentStage: 'cancelled' },
+    });
     await expectHistoricalScansPreserved();
   });
 

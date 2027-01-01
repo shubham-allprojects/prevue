@@ -5,8 +5,28 @@ export type RetentionScan = {
   id: string;
   status: string;
   createdAt: Date;
+  restoredAt?: Date | null;
   deletedAt: Date | null;
 };
+
+export function scanHistoryAt(scan: { createdAt: Date; restoredAt?: Date | null }): Date {
+  return scan.restoredAt ?? scan.createdAt;
+}
+
+export function compareScansByHistoryDesc(
+  left: { id: string; createdAt: Date; restoredAt?: Date | null },
+  right: { id: string; createdAt: Date; restoredAt?: Date | null },
+): number {
+  const historyDelta = scanHistoryAt(right).getTime() - scanHistoryAt(left).getTime();
+  if (historyDelta !== 0) {
+    return historyDelta;
+  }
+  const createdDelta = right.createdAt.getTime() - left.createdAt.getTime();
+  if (createdDelta !== 0) {
+    return createdDelta;
+  }
+  return right.id.localeCompare(left.id);
+}
 
 export type RetentionConfig = {
   retainLimit: number;
@@ -41,7 +61,7 @@ export function selectScansToRecycle(scans: RetentionScan[], retainLimit: number
 
   return visible
     .filter((scan) => isTerminalRetentionStatus(scan.status))
-    .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+    .sort((left, right) => scanHistoryAt(left).getTime() - scanHistoryAt(right).getTime())
     .slice(0, overflow)
     .map((scan) => scan.id);
 }
