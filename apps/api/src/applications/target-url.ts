@@ -17,6 +17,9 @@ export class TargetUrlValidationError extends Error {
   }
 }
 
+// The hostname could not be looked up, which is a network failure and not a policy decision.
+export class TargetUrlResolutionError extends TargetUrlValidationError {}
+
 export async function normalizeAndValidateTargetUrl(value: string): Promise<string> {
   const trimmed = value.trim();
   if (trimmed.length === 0) {
@@ -71,7 +74,12 @@ export async function normalizeAndValidateTargetUrl(value: string): Promise<stri
 }
 
 export function isLoopbackHostname(hostname: string): boolean {
-  return isLocalDevelopmentHostname(stripIpv6Brackets(hostname).toLowerCase());
+  const normalized = stripIpv6Brackets(hostname).toLowerCase();
+  if (isLocalDevelopmentHostname(normalized)) {
+    return true;
+  }
+  const mappedIpv4 = ipv4FromMappedIpv6(normalized);
+  return mappedIpv4 !== null && mappedIpv4.startsWith('127.');
 }
 
 export function assertResolvedAddressAllowed(address: string, allowLoopback: boolean): void {
@@ -89,21 +97,33 @@ export async function resolveHostnameAddresses(hostname: string): Promise<string
   try {
     const records = await withTimeout(lookup(normalized, { all: true, verbatim: true }), DNS_TIMEOUT_MS);
     if (records.length === 0) {
-      throw new TargetUrlValidationError('URL hostname could not be resolved.');
+      throw new TargetUrlResolutionError('URL hostname could not be resolved.');
     }
     return records.map((record) => record.address);
   } catch (error) {
     if (error instanceof TargetUrlValidationError) {
       throw error;
     }
-    throw new TargetUrlValidationError('URL hostname could not be resolved.');
+    throw new TargetUrlResolutionError('URL hostname could not be resolved.');
   }
+}
+
+export function registeredTrafficOrigins(baseUrl: string, apiBaseUrl: string | null): string[] {
+  const origins = [parseOriginUrl(baseUrl).origin];
+  if (apiBaseUrl !== null && apiBaseUrl.trim() !== '') {
+    const apiOrigin = parseOriginUrl(apiBaseUrl).origin;
+    if (!origins.includes(apiOrigin)) {
+      origins.push(apiOrigin);
+    }
+  }
+  return origins;
 }
 
 export async function assertBrowserRequestAllowed(
   requestUrl: string,
   scanOrigin: string,
   isNavigation: boolean,
+  allowedOrigins: readonly string[] = [],
 ): Promise<void> {
   if (!requestUrl.startsWith('http://') && !requestUrl.startsWith('https://')) {
     return;
@@ -111,13 +131,97 @@ export async function assertBrowserRequestAllowed(
 
   const normalized = await normalizeAndValidateTargetUrl(requestUrl);
   const destination = new URL(normalized);
-  const scan = new URL(scanOrigin);
-  if (isLoopbackHostname(destination.hostname) && !isLoopbackHostname(scan.hostname)) {
-    throw new TargetUrlValidationError('URL must not target a private or reserved address.');
-  }
+  const scan = parseOriginUrl(scanOrigin);
+  assertLoopbackDestinationScope(destination, scan, allowedOrigins);
   if (isNavigation && destination.origin !== scan.origin) {
     throw new TargetUrlValidationError('URL is outside the registered origin.');
   }
+}
+
+export async function assertBrowserConnectAllowed(
+  host: string,
+  port: number,
+  scanOrigin: string,
+  allowedOrigins: readonly string[] = [],
+): Promise<void> {
+  const probeUrl = `https://${formatConnectHost(host)}:${port}/`;
+  const normalized = await normalizeAndValidateTargetUrl(probeUrl);
+  const destination = new URL(normalized);
+  const scan = parseOriginUrl(scanOrigin);
+  if (isLoopbackHostname(destination.hostname) && !isLoopbackHostname(scan.hostname)) {
+    throw new TargetUrlValidationError('URL must not target a private or reserved address.');
+  }
+  if (
+    isLoopbackHostname(scan.hostname) &&
+    isLoopbackHostname(destination.hostname) &&
+    !matchesRegisteredLoopbackPort(destination, scan, allowedOrigins)
+  ) {
+    throw new TargetUrlValidationError('URL is outside the registered origin.');
+  }
+}
+
+function assertLoopbackDestinationScope(
+  destination: URL,
+  scan: URL,
+  allowedOrigins: readonly string[],
+): void {
+  if (isLoopbackHostname(destination.hostname) && !isLoopbackHostname(scan.hostname)) {
+    throw new TargetUrlValidationError('URL must not target a private or reserved address.');
+  }
+  if (
+    isLoopbackHostname(scan.hostname) &&
+    isLoopbackHostname(destination.hostname) &&
+    !registeredOriginSet(scan, allowedOrigins).has(destination.origin)
+  ) {
+    throw new TargetUrlValidationError('URL is outside the registered origin.');
+  }
+}
+
+function matchesRegisteredLoopbackPort(
+  destination: URL,
+  scan: URL,
+  allowedOrigins: readonly string[],
+): boolean {
+  const destinationHost = stripIpv6Brackets(destination.hostname).toLowerCase();
+  const destinationPort = effectivePort(destination);
+  for (const origin of registeredOriginSet(scan, allowedOrigins)) {
+    const registered = new URL(origin);
+    if (
+      stripIpv6Brackets(registered.hostname).toLowerCase() === destinationHost &&
+      effectivePort(registered) === destinationPort
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function registeredOriginSet(scan: URL, allowedOrigins: readonly string[]): Set<string> {
+  const origins = new Set<string>([scan.origin]);
+  for (const value of allowedOrigins) {
+    origins.add(parseOriginUrl(value).origin);
+  }
+  return origins;
+}
+
+function parseOriginUrl(value: string): URL {
+  try {
+    return new URL(value);
+  } catch {
+    throw new TargetUrlValidationError('URL must be a valid absolute URL.');
+  }
+}
+
+function effectivePort(parsed: URL): string {
+  if (parsed.port !== '') {
+    return parsed.port;
+  }
+  return parsed.protocol === 'https:' ? '443' : '80';
+}
+
+function formatConnectHost(host: string): string {
+  const normalized = stripIpv6Brackets(host);
+  return normalized.includes(':') ? `[${normalized}]` : normalized;
 }
 
 function normalizeUrl(parsed: URL): string {
@@ -214,13 +318,27 @@ function isAllowedIpv6(address: string, allowLoopback: boolean): boolean {
 
 function ipv4FromMappedIpv6(address: string): string | null {
   const normalized = address.toLowerCase();
-  const prefix = ':ffff:';
-  const index = normalized.lastIndexOf(prefix);
-  if (!normalized.startsWith('::ffff:') && index === -1) {
+  if (!normalized.startsWith('::ffff:')) {
     return null;
   }
-  const ipv4 = normalized.slice(normalized.lastIndexOf(':') + 1);
-  return isIP(ipv4) === 4 ? ipv4 : null;
+
+  const tail = normalized.slice('::ffff:'.length);
+  if (isIP(tail) === 4) {
+    return tail;
+  }
+
+  const parts = tail.split(':');
+  if (parts.length !== 2 || parts.some((part) => !/^[0-9a-f]{1,4}$/.test(part))) {
+    return null;
+  }
+
+  const high = Number.parseInt(parts[0] ?? '', 16);
+  const low = Number.parseInt(parts[1] ?? '', 16);
+  if (!Number.isInteger(high) || !Number.isInteger(low)) {
+    return null;
+  }
+
+  return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`;
 }
 
 async function assertResolvedAddressesAllowed(hostname: string): Promise<void> {

@@ -38,6 +38,31 @@ pnpm dev:api
 - Web: http://localhost:3100
 - API health: http://localhost:3101/health
 
+Both only accept connections from this computer.
+
+## Backup and restore
+
+Prevue keeps its database and evidence in `data`. Back them up together when no scan is queued or running:
+
+```bash
+pnpm run backup
+pnpm run backup --dest "D:/PrevueBackups"
+```
+
+Each run creates and verifies a new folder, and existing backups are never changed. The default destination is
+`PrevueBackups` in your home folder. Set `PREVUE_BACKUP_DIR` in `apps/api/.env` to change it. Backups contain scan
+evidence, so store them somewhere private.
+
+```bash
+pnpm run restore --from "D:/PrevueBackups/prevue-backup-<time>"
+```
+
+Restore verifies the backup and writes it to a new folder under `restored-data`. It never replaces `data`. The command
+prints the two settings that switch Prevue to the restored copy.
+
+Evidence folders without a matching scan are moved to `data/evidence-quarantine`. Prevue never deletes them, and
+backups include them.
+
 ## Checks
 
 ```bash

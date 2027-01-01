@@ -1,4 +1,4 @@
-import { Module, ValidationPipe } from '@nestjs/common';
+import { Module, ValidationPipe, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
 import { APP_PIPE } from '@nestjs/core';
 import { AiScanModule } from './ai-scan/ai-scan.module.js';
 import { AccessibilityTestingModule } from './accessibility/accessibility.module.js';
@@ -7,6 +7,7 @@ import { ApplicationsModule } from './applications/applications.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { BrowserTestingModule } from './browser-testing/browser-testing.module.js';
+import { localAccessMiddleware } from './common/local-access.js';
 import { CrossLayerModule } from './cross-layer/cross-layer.module.js';
 import { DiscoveryModule } from './discovery/discovery.module.js';
 import { FindingsModule } from './findings/findings.module.js';
@@ -51,4 +52,8 @@ import { SecurityTestingModule } from './security/security.module.js';
     },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(localAccessMiddleware).forRoutes('{*path}');
+  }
+}

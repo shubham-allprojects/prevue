@@ -9,7 +9,20 @@ import { request as httpsRequest } from 'node:https';
 import { connect as netConnect, isIP, type AddressInfo, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { allowLoopbackForUrl, createSafeLookup } from '../applications/ssrf-connect.js';
-import { assertBrowserRequestAllowed, assertResolvedAddressAllowed } from '../applications/target-url.js';
+import {
+  assertBrowserConnectAllowed,
+  assertBrowserRequestAllowed,
+  assertResolvedAddressAllowed,
+  TargetUrlResolutionError,
+  TargetUrlValidationError,
+} from '../applications/target-url.js';
+
+export const BLOCKED_HEADER = 'x-prevue-blocked';
+
+// True when Prevue refused the destination, as opposed to the destination being unreachable.
+export function isPolicyBlock(error: unknown): boolean {
+  return error instanceof TargetUrlValidationError && !(error instanceof TargetUrlResolutionError);
+}
 
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
@@ -28,15 +41,18 @@ export type SsrfProxy = {
   close: () => Promise<void>;
 };
 
-export async function startSsrfProxy(scanOrigin: string): Promise<SsrfProxy> {
+export async function startSsrfProxy(
+  scanOrigin: string,
+  allowedOrigins: readonly string[] = [],
+): Promise<SsrfProxy> {
   const sockets = new Set<Duplex>();
   const server = createHttpServer((req, res) => {
-    void forwardHttpRequest(scanOrigin, req, res, sockets);
+    void forwardHttpRequest(scanOrigin, allowedOrigins, req, res, sockets);
   });
 
   server.on('connect', (req, clientSocket, head) => {
     trackSocket(sockets, clientSocket);
-    void forwardConnect(scanOrigin, req.url ?? '', clientSocket, head, sockets);
+    void forwardConnect(scanOrigin, allowedOrigins, req.url ?? '', clientSocket, head, sockets);
   });
 
   server.on('connection', (socket) => {
@@ -57,13 +73,14 @@ export async function startSsrfProxy(scanOrigin: string): Promise<SsrfProxy> {
 
 async function forwardHttpRequest(
   scanOrigin: string,
+  allowedOrigins: readonly string[],
   req: IncomingMessage,
   res: ServerResponse,
   sockets: Set<Duplex>,
 ): Promise<void> {
   try {
     const targetUrl = absoluteProxyUrl(req);
-    await assertBrowserRequestAllowed(targetUrl, scanOrigin, false);
+    await assertBrowserRequestAllowed(targetUrl, scanOrigin, false, allowedOrigins);
     const parsed = new URL(targetUrl);
     const hostname = parsed.hostname.startsWith('[') ? parsed.hostname.slice(1, -1) : parsed.hostname;
     const allowLoopback = allowLoopbackForUrl(targetUrl);
@@ -104,9 +121,9 @@ async function forwardHttpRequest(
       res.end();
     });
     req.pipe(upstream);
-  } catch {
+  } catch (error) {
     if (!res.headersSent) {
-      res.writeHead(403);
+      res.writeHead(403, isPolicyBlock(error) ? { [BLOCKED_HEADER]: '1' } : {});
     }
     res.end();
   }
@@ -114,6 +131,7 @@ async function forwardHttpRequest(
 
 async function forwardConnect(
   scanOrigin: string,
+  allowedOrigins: readonly string[],
   authority: string,
   clientSocket: Duplex,
   head: Buffer,
@@ -122,7 +140,7 @@ async function forwardConnect(
   try {
     const { host, port } = parseAuthority(authority);
     const probeUrl = `https://${formatHost(host)}:${port}/`;
-    await assertBrowserRequestAllowed(probeUrl, scanOrigin, false);
+    await assertBrowserConnectAllowed(host, port, scanOrigin, allowedOrigins);
     const allowLoopback = allowLoopbackForUrl(probeUrl);
     if (isIP(host) !== 0) {
       assertResolvedAddressAllowed(host, allowLoopback);
@@ -216,7 +234,8 @@ function filterHeaders(
 function filterResponseHeaders(headers: IncomingMessage['headers']): Record<string, string | string[]> {
   const filtered: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(headers)) {
-    if (value === undefined || HOP_BY_HOP_HEADERS.has(key.toLowerCase())) {
+    // Only Prevue may mark a response as blocked, never the scanned site.
+    if (value === undefined || HOP_BY_HOP_HEADERS.has(key.toLowerCase()) || key.toLowerCase() === BLOCKED_HEADER) {
       continue;
     }
     filtered[key] = value;

@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
 import { assertBrowserRequestAllowed } from '../applications/target-url.js';
-import { startSsrfProxy, type SsrfProxy } from './ssrf-proxy.js';
+import { BLOCKED_HEADER, isPolicyBlock, startSsrfProxy, type SsrfProxy } from './ssrf-proxy.js';
+
+const PAGE_DEPENDENCIES = new Set(['fetch', 'xhr', 'script', 'eventsource', 'stylesheet']);
 
 @Injectable()
 export class PlaywrightSession {
@@ -11,6 +13,9 @@ export class PlaywrightSession {
   private proxy: SsrfProxy | null = null;
   private cancelled = false;
   private debuggingPort: number | null = null;
+  private blockedRequests = new WeakSet<Request>();
+  private blockedUrls = new Set<string>();
+  private blockedDependencies = 0;
 
   isOpen(): boolean {
     return this.browser?.isConnected() === true;
@@ -24,6 +29,33 @@ export class PlaywrightSession {
     return this.debuggingPort;
   }
 
+  // True when Prevue's own network policy stopped the request, so it says nothing about the application.
+  wasBlocked(request: Request): boolean {
+    return this.blockedRequests.has(request);
+  }
+
+  isBlockedUrl(url: string): boolean {
+    return this.blockedUrls.has(url);
+  }
+
+  // Counts blocked scripts and API calls, whose absence can break the page under test.
+  blockedDependencyCount(): number {
+    return this.blockedDependencies;
+  }
+
+  private markBlocked(request: Request): void {
+    if (this.blockedRequests.has(request)) {
+      return;
+    }
+    this.blockedRequests.add(request);
+    for (let current: Request | null = request; current !== null; current = current.redirectedFrom()) {
+      this.blockedUrls.add(current.url());
+    }
+    if (PAGE_DEPENDENCIES.has(request.resourceType())) {
+      this.blockedDependencies += 1;
+    }
+  }
+
   async cancel(): Promise<void> {
     this.cancelled = true;
     await this.close();
@@ -33,14 +65,21 @@ export class PlaywrightSession {
     this.cancelled = false;
   }
 
-  async open(origin: string, options?: { remoteDebuggingPort?: number }): Promise<Page> {
+  async open(
+    origin: string,
+    options?: { remoteDebuggingPort?: number; allowedOrigins?: readonly string[] },
+  ): Promise<Page> {
     if (this.cancelled) {
       throw new Error('Browser session was cancelled.');
     }
     await this.close();
     const remoteDebuggingPort = options?.remoteDebuggingPort;
+    const allowedOrigins = options?.allowedOrigins ?? [];
     this.debuggingPort = remoteDebuggingPort ?? null;
-    this.proxy = await startSsrfProxy(origin);
+    this.blockedRequests = new WeakSet();
+    this.blockedUrls = new Set();
+    this.blockedDependencies = 0;
+    this.proxy = await startSsrfProxy(origin, allowedOrigins);
     this.browser = await chromium.launch({
       headless: true,
       args: [
@@ -60,10 +99,20 @@ export class PlaywrightSession {
           request.url(),
           origin,
           request.resourceType() === 'document' || request.isNavigationRequest(),
+          allowedOrigins,
         );
         await route.continue();
-      } catch {
+      } catch (error) {
+        if (isPolicyBlock(error)) {
+          this.markBlocked(request);
+        }
         await route.abort();
+      }
+    });
+    // Redirects are not routed again, so the proxy reports those blocks with a response header.
+    this.context.on('response', (response) => {
+      if (response.headers()[BLOCKED_HEADER] !== undefined) {
+        this.markBlocked(response.request());
       }
     });
     this.page = await this.context.newPage();

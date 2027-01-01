@@ -69,6 +69,7 @@ export class DiscoveryCrawler {
     limits: DiscoveryLimits,
     onRoute: (route: DiscoveredRouteDraft, links: string[]) => Promise<void>,
     resume?: { completedLinks: Record<string, string[]> },
+    allowedOrigins: readonly string[] = [],
   ): Promise<void> {
     const startedAt = Date.now();
     const origin = new URL(startUrl).origin;
@@ -77,7 +78,7 @@ export class DiscoveryCrawler {
     const completedLinks = resume?.completedLinks ?? {};
 
     this.scanControl.throwIfCancelled();
-    await this.session.open(origin);
+    await this.session.open(origin, { allowedOrigins });
     this.scanControl.throwIfCancelled();
 
     try {

@@ -1,5 +1,5 @@
 import { createServer, request, type Server } from 'node:http';
-import { AddressInfo } from 'node:net';
+import { AddressInfo, connect } from 'node:net';
 import { startSsrfProxy, type SsrfProxy } from './ssrf-proxy.js';
 
 describe('startSsrfProxy', () => {
@@ -35,11 +35,65 @@ describe('startSsrfProxy', () => {
     }
   });
 
+  it('blocks local scan traffic to other loopback ports', async () => {
+    const other = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('other-port');
+    });
+    await new Promise<void>((resolve) => {
+      other.listen(0, '127.0.0.1', () => resolve());
+    });
+    const otherPort = (other.address() as AddressInfo).port;
+    const origin = `http://127.0.0.1:${fixturePort}`;
+    const proxy = await startSsrfProxy(origin);
+    try {
+      const blocked = await proxyGet(proxy, `http://127.0.0.1:${otherPort}/`);
+      expect(blocked.status).toBe(403);
+      const localhostBlocked = await proxyGet(proxy, `http://localhost:${otherPort}/`);
+      expect(localhostBlocked.status).toBe(403);
+      const mappedBlocked = await proxyGet(proxy, `http://[::ffff:127.0.0.1]:${otherPort}/`);
+      expect(mappedBlocked.status).toBe(403);
+      const samePort = await proxyGet(proxy, `${origin}/`);
+      expect(samePort.status).toBe(200);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolve, reject) => {
+        other.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it('blocks CONNECT tunnels to other loopback ports during a local scan', async () => {
+    const other = createServer((_req, res) => {
+      res.writeHead(200);
+      res.end('other-connect');
+    });
+    await new Promise<void>((resolve) => {
+      other.listen(0, '127.0.0.1', () => resolve());
+    });
+    const otherPort = (other.address() as AddressInfo).port;
+    const origin = `https://127.0.0.1:${fixturePort}`;
+    const proxy = await startSsrfProxy(origin);
+    try {
+      await expect(proxyConnect(proxy, `127.0.0.1:${fixturePort}`)).resolves.toBe(200);
+      await expect(proxyConnect(proxy, `127.0.0.1:${otherPort}`)).resolves.toBe(403);
+      await expect(proxyConnect(proxy, `[::1]:${fixturePort}`)).resolves.toBe(403);
+      await expect(proxyConnect(proxy, `[::ffff:127.0.0.1]:${fixturePort}`)).resolves.toBe(403);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolve, reject) => {
+        other.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
   it('blocks loopback destinations when the scan origin is public', async () => {
     const proxy = await startSsrfProxy('https://example.com');
     try {
       const response = await proxyGet(proxy, `http://127.0.0.1:${fixturePort}/`);
       expect(response.status).toBe(403);
+      const mapped = await proxyGet(proxy, `http://[::ffff:127.0.0.1]:${fixturePort}/`);
+      expect(mapped.status).toBe(403);
     } finally {
       await proxy.close();
     }
@@ -95,6 +149,30 @@ function proxyGet(proxy: SsrfProxy, targetUrl: string): Promise<{ status: number
     );
     req.on('error', reject);
     req.end();
+  });
+}
+
+function proxyConnect(proxy: SsrfProxy, authority: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: '127.0.0.1', port: proxy.port }, () => {
+      socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`);
+    });
+    const chunks: Buffer[] = [];
+    socket.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+      const text = Buffer.concat(chunks).toString('utf8');
+      if (!text.includes('\r\n\r\n')) {
+        return;
+      }
+      const status = Number(text.split(' ')[1] ?? '0');
+      socket.destroy();
+      resolve(status);
+    });
+    socket.on('error', reject);
+    socket.setTimeout(5000, () => {
+      socket.destroy();
+      reject(new Error('CONNECT proxy request timed out.'));
+    });
   });
 }
 

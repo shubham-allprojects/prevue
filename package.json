@@ -13,6 +13,8 @@
     "dev:web": "pnpm --filter @prevue/web run dev",
     "dev:api": "pnpm --filter @prevue/api run dev",
     "build": "pnpm -r --if-present run build",
+    "backup": "pnpm --filter @prevue/api run backup",
+    "restore": "pnpm --filter @prevue/api run restore",
     "lint": "pnpm -r --if-present run lint",
     "typecheck": "pnpm -r --if-present run typecheck",
     "format": "prettier --write .",

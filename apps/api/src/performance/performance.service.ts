@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { createServer } from 'node:net';
 import type { Page } from 'playwright';
-import { normalizeAndValidateTargetUrl } from '../applications/target-url.js';
+import { normalizeAndValidateTargetUrl, registeredTrafficOrigins } from '../applications/target-url.js';
 import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -53,7 +54,10 @@ export class PerformanceTestingService {
         orderBy: { createdAt: 'asc' },
       });
       const port = await allocateDebuggingPort();
-      const page = await this.session.open(origin, { remoteDebuggingPort: port });
+      const page = await this.session.open(origin, {
+        remoteDebuggingPort: port,
+        allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+      });
       this.scanControl.throwIfCancelled();
       const total = Math.max(routes.length, 1);
       let completed = 0;
@@ -215,7 +219,7 @@ export class PerformanceTestingService {
   }
 
   private async persistScreenshot(scanId: string, page: Page, routeUrl: string): Promise<string | null> {
-    const image = await page.screenshot({ fullPage: true }).catch(() => null);
+    const image = await takeRedactedScreenshot(page).catch(() => null);
     if (image === null) {
       return null;
     }
@@ -234,7 +238,7 @@ export class PerformanceTestingService {
           sha256: stored.sha256,
           byteSize: stored.byteSize,
           contentType: stored.contentType,
-          redacted: false,
+          redacted: true,
         },
       });
     } catch (error) {
@@ -291,6 +295,14 @@ export class PerformanceTestingService {
         throw error;
       }
     }
+  }
+
+  private async allowedOriginsForScan(scanId: string, origin: string): Promise<string[]> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      include: { targetApplication: true },
+    });
+    return registeredTrafficOrigins(origin, scan?.targetApplication.apiBaseUrl ?? null);
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {

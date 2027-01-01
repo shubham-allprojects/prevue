@@ -54,6 +54,11 @@ export function getEvidenceDir(): string {
   return resolve(getPrevueDataDir(), 'evidence');
 }
 
+// Evidence folders without a matching scan wait here for review. Prevue never deletes them.
+export function getEvidenceQuarantineDir(): string {
+  return resolve(getPrevueDataDir(), 'evidence-quarantine');
+}
+
 export function getSqliteDatabasePath(): string {
   const dataDir = getPrevueDataDir();
   const configuredUrl = process.env.DATABASE_URL?.trim();

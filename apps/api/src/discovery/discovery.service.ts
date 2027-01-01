@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { registeredTrafficOrigins } from '../applications/target-url.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -35,7 +36,10 @@ export class DiscoveryService {
     limits: DiscoveryLimits,
     onRoutePersisted?: () => Promise<void>,
   ): Promise<void> {
-    const scan = await this.prisma.scan.findUnique({ where: { id: scanId } });
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      include: { targetApplication: true },
+    });
     const checkpoint = readCheckpoint(scan?.configSnapshot ?? '');
     const completed = new Set(completedPagesFor(scan?.configSnapshot ?? '', 'discovery'));
     const completedLinks: Record<string, string[]> = {};
@@ -44,6 +48,10 @@ export class DiscoveryService {
         completedLinks[url] = checkpoint.discoveryLinks[url];
       }
     }
+    const allowedOrigins = registeredTrafficOrigins(
+      startUrl,
+      scan?.targetApplication.apiBaseUrl ?? null,
+    );
 
     await this.crawler.crawl(
       startUrl,
@@ -56,6 +64,7 @@ export class DiscoveryService {
         }
       },
       { completedLinks },
+      allowedOrigins,
     );
   }
 

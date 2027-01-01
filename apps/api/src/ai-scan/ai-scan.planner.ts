@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { estimateOpenAiCostUsd, readOpenAiApiKey, readOpenAiModel } from '../openai/openai-config.js';
+import { redactValue } from '../security/redact.js';
 import { AiScanError, classifyOpenAiFailure } from './ai-scan.errors.js';
 import type { AiObservation, AiPlannerAction, AiProposedFinding } from './ai-scan.types.js';
 
@@ -113,18 +114,11 @@ export class AiScanPlanner {
           {
             role: 'system',
             content:
-              'You are Prevue AI Advanced Scan. Explore only the supplied page observation of a running web application. Plan one safe next action. Never request purchases, payments, account deletion, password changes, logout, or real personal data. If a form is visible, test invalid or empty values before leaving the page. Prefer tests that predefined checks may miss: invalid inputs, broken workflows, inconsistent UI/API results, and unexpected states. Report a finding only when the observation already shows a reproducible problem. If evidence is incomplete, keep exploring or stop. Return JSON only.',
+              'You are Prevue AI Advanced Scan. Explore only the supplied page observation of a running web application. Plan one safe next action. Never request purchases, payments, account deletion, password changes, logout, or real personal data. If a form is visible, test invalid or empty values before leaving the page. Prefer tests that predefined checks may miss: invalid inputs, broken workflows, inconsistent UI/API results, and unexpected states. Report a finding only when the observation already shows a reproducible problem. Network entries marked blocked were stopped by Prevue itself, so never report them or their effects. If evidence is incomplete, keep exploring or stop. Return JSON only.',
           },
           {
             role: 'user',
-            content: JSON.stringify({
-              origin: input.origin,
-              remainingInteractions: input.remainingInteractions,
-              remainingPages: input.remainingPages,
-              existingFindingTitles: input.existingFindingTitles.slice(0, 12),
-              recentActions: input.recentActions.slice(-6),
-              observation: input.observation,
-            }),
+            content: buildPlannerPrompt(input),
           },
         ],
       });
@@ -160,6 +154,20 @@ export type PlannerRequest = {
   maxOutputTokens: number;
   scriptedStep?: number;
 };
+
+// Everything OpenAI receives about the application passes through redaction here.
+export function buildPlannerPrompt(input: PlannerRequest): string {
+  return JSON.stringify(
+    redactValue({
+      origin: input.origin,
+      remainingInteractions: input.remainingInteractions,
+      remainingPages: input.remainingPages,
+      existingFindingTitles: input.existingFindingTitles.slice(0, 12),
+      recentActions: input.recentActions.slice(-6),
+      observation: input.observation,
+    }),
+  );
+}
 
 export function parsePlannerAction(raw: string): AiPlannerAction {
   let parsed: unknown;

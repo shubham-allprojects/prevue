@@ -48,11 +48,19 @@ apps/api/src/generated/
 
 # Local Prevue data, SQLite database, and evidence files
 /data/
+/restored-data/
 *.db
 *.db-journal
 *.db-shm
 *.db-wal
+apps/api/.e2e-data/
 
 # Generated UI review exports
 /ui-screenshots/
 /Prevue-UI-Screens.pdf
+
+# Playwright
+**/test-results/
+**/playwright-report/
+**/blob-report/
+**/playwright/.cache/

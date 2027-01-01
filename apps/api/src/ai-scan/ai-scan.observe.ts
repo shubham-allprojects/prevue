@@ -1,9 +1,14 @@
 import type { Page } from 'playwright';
+import { redactAndTruncate, redactSecrets } from '../security/redact.js';
 import { isUnsafeLabel } from './ai-scan.safety.js';
 import type { AiElement, AiNetworkEvent, AiObservation } from './ai-scan.types.js';
 
 const MAX_ELEMENTS = 24;
 const MAX_TEXT = 900;
+// Collected before redaction, so that truncation cannot split a secret.
+const MAX_RAW_TEXT = 8000;
+const MAX_NAME = 80;
+const MAX_FIELD_NAME = 40;
 
 export async function observePage(
   page: Page,
@@ -52,7 +57,7 @@ export async function observePage(
           id: `el-${index}`,
           tag,
           role,
-          name: labelFor(html).slice(0, 80),
+          name: labelFor(html).slice(0, 400),
           type: html.getAttribute('type'),
           href: html instanceof HTMLAnchorElement ? html.href : html.getAttribute('href'),
           required: html.hasAttribute('required') || html.getAttribute('aria-required') === 'true',
@@ -62,7 +67,7 @@ export async function observePage(
       const forms = Array.from(document.querySelectorAll('form')).slice(0, 6).map((form, index) => ({
         name: form.getAttribute('aria-label') || form.getAttribute('name') || `form-${index + 1}`,
         fields: Array.from(form.querySelectorAll('input, textarea, select'))
-          .map((field) => labelFor(field).slice(0, 40))
+          .map((field) => labelFor(field).slice(0, 400))
           .filter((name) => name.length > 0)
           .slice(0, 8),
       }));
@@ -79,21 +84,25 @@ export async function observePage(
         forms,
       };
     },
-    { maxElements: MAX_ELEMENTS, maxText: Math.min(MAX_TEXT, extras.maxChars) },
+    { maxElements: MAX_ELEMENTS, maxText: MAX_RAW_TEXT },
   );
 
   const elements: AiElement[] = snapshot.elements.map((element) => ({
     ...element,
+    name: redactAndTruncate(element.name, MAX_NAME),
     unsafe: isUnsafeLabel(element.name) || isUnsafeLabel(element.href),
   }));
 
   return {
     url: snapshot.url,
-    title: snapshot.title,
-    headings: snapshot.headings,
-    visibleText: snapshot.visibleText.slice(0, extras.maxChars),
+    title: redactSecrets(snapshot.title),
+    headings: snapshot.headings.map(redactSecrets),
+    visibleText: redactAndTruncate(snapshot.visibleText, Math.min(MAX_TEXT, extras.maxChars)),
     elements,
-    forms: snapshot.forms,
+    forms: snapshot.forms.map((form) => ({
+      name: redactSecrets(form.name),
+      fields: form.fields.map((field) => redactAndTruncate(field, MAX_FIELD_NAME)),
+    })),
     consoleErrors: extras.consoleErrors.slice(-6),
     network: extras.network.slice(-8),
     lastAction: extras.lastAction,

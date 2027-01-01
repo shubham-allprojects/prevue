@@ -8,7 +8,11 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateTargetApplicationDto } from './dto/create-target-application.dto.js';
 import { UpdateTargetApplicationDto } from './dto/update-target-application.dto.js';
-import { normalizeAndValidateTargetUrl, TargetUrlValidationError } from './target-url.js';
+import {
+  isLoopbackHostname,
+  normalizeAndValidateTargetUrl,
+  TargetUrlValidationError,
+} from './target-url.js';
 
 export type TargetApplicationResponse = {
   id: string;
@@ -27,6 +31,7 @@ export class ApplicationsService {
     const baseUrl = await this.validateUrl(dto.baseUrl, 'baseUrl');
     const apiBaseUrl =
       dto.apiBaseUrl === undefined ? null : await this.validateUrl(dto.apiBaseUrl, 'apiBaseUrl');
+    this.assertCompatibleApiBaseUrl(baseUrl, apiBaseUrl);
 
     await this.assertBaseUrlAvailable(baseUrl);
 
@@ -64,8 +69,7 @@ export class ApplicationsService {
       throw new BadRequestException('At least one field must be provided.');
     }
 
-    await this.findOne(id);
-
+    const current = await this.findOne(id);
     const data: Prisma.TargetApplicationUpdateInput = {};
     if (dto.name !== undefined) {
       data.name = dto.name;
@@ -78,6 +82,10 @@ export class ApplicationsService {
       data.apiBaseUrl =
         dto.apiBaseUrl === null ? null : await this.validateUrl(dto.apiBaseUrl, 'apiBaseUrl');
     }
+    this.assertCompatibleApiBaseUrl(
+      typeof data.baseUrl === 'string' ? data.baseUrl : current.baseUrl,
+      data.apiBaseUrl === undefined ? current.apiBaseUrl : (data.apiBaseUrl as string | null),
+    );
 
     try {
       return await this.prisma.targetApplication.update({
@@ -110,6 +118,20 @@ export class ApplicationsService {
         throw new ConflictException('Target application cannot be deleted while scans exist.');
       }
       throw error;
+    }
+  }
+
+  private assertCompatibleApiBaseUrl(baseUrl: string, apiBaseUrl: string | null): void {
+    if (apiBaseUrl === null) {
+      return;
+    }
+
+    const baseIsLoopback = isLoopbackHostname(new URL(baseUrl).hostname);
+    const apiIsLoopback = isLoopbackHostname(new URL(apiBaseUrl).hostname);
+    if (baseIsLoopback !== apiIsLoopback) {
+      throw new BadRequestException(
+        'apiBaseUrl must use the same local or public network scope as baseUrl.',
+      );
     }
   }
 

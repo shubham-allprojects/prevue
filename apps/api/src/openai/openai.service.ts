@@ -10,6 +10,7 @@ import OpenAI from 'openai';
 import { resolveStoredEvidenceFile } from '../browser/evidence-files.js';
 import { FindingsService, type FindingResponse } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { redactAndTruncate, redactValue } from '../security/redact.js';
 import type { FindingAnalysisResponse, ScanAnalysisResponse } from './openai.types.js';
 
 const MAX_EVIDENCE_ITEMS = 6;
@@ -142,7 +143,7 @@ export class OpenAiAnalysisService {
           },
           {
             role: 'user',
-            content: JSON.stringify(this.buildPromptPayload(finding)),
+            content: JSON.stringify(redactValue(this.buildPromptPayload(finding))),
           },
         ],
       });
@@ -197,7 +198,7 @@ export class OpenAiAnalysisService {
       return null;
     }
     try {
-      return readFileSync(stored.absolutePath, 'utf8').slice(0, MAX_EVIDENCE_CHARS);
+      return redactAndTruncate(readFileSync(stored.absolutePath, 'utf8'), MAX_EVIDENCE_CHARS);
     } catch {
       return null;
     }

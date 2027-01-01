@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TargetUrlValidationError } from '../applications/target-url.js';
 import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { REDACTED_PREFIX, redactAndTruncate } from '../security/redact.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type FindingSeverity } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -111,6 +112,22 @@ export class ApiTestingService {
       return;
     }
 
+    // The observed URL held a secret that Prevue removed, so replaying it would fail for the wrong reason.
+    if (target.url.includes(REDACTED_PREFIX)) {
+      if (target.status !== null && target.status >= 400) {
+        await this.recordFailure(scanId, {
+          checkId: 'api.unexpected_status',
+          target: targetKey,
+          title: `API request returned HTTP ${target.status}.`,
+          severity: target.status >= 500 ? 'high' : 'medium',
+          evidence: target,
+        });
+      } else {
+        await this.recordResult(scanId, 'api.unexpected_status', targetKey, 'untested');
+      }
+      return;
+    }
+
     try {
       const response = await safeGet(target.url, allowedOrigins, limits);
       const evidence = {
@@ -150,7 +167,7 @@ export class ApiTestingService {
           target: targetKey,
           title: `API request returned HTTP ${response.status}.`,
           severity: response.status >= 500 ? 'high' : 'medium',
-          evidence: { ...evidence, body: response.body.slice(0, 2000) },
+          evidence: { ...evidence, body: redactAndTruncate(response.body, 2000) },
         });
         return;
       }
@@ -170,7 +187,7 @@ export class ApiTestingService {
             target: targetKey,
             title: 'API response was not valid JSON.',
             severity: 'high',
-            evidence: { ...evidence, body: response.body.slice(0, 2000) },
+            evidence: { ...evidence, body: redactAndTruncate(response.body, 2000) },
           });
           return;
         }
@@ -188,7 +205,7 @@ export class ApiTestingService {
             target: targetKey,
             title: `API response is missing required fields: ${missing.join(', ')}.`,
             severity: 'high',
-            evidence: { ...evidence, missing, body: response.body.slice(0, 2000) },
+            evidence: { ...evidence, missing, body: redactAndTruncate(response.body, 2000) },
           });
           return;
         }

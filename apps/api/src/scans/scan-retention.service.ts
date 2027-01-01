@@ -6,11 +6,12 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
-import { getEvidenceDir, isInside } from '../database/storage-paths.js';
+import { getEvidenceDir, getEvidenceQuarantineDir, isInside } from '../database/storage-paths.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { readCheckpoint } from './scan-orchestration.js';
 import {
   isActiveRetentionStatus,
   isTerminalRetentionStatus,
@@ -79,8 +80,9 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
       updatedAt: true,
       deletedAt: true,
       purgeAfter: true,
+      standardScanId: true,
+      configSnapshot: true,
       targetApplication: { select: { baseUrl: true } },
-      _count: { select: { findings: true } },
     } as const;
 
     const toSummary = (
@@ -97,14 +99,16 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
         updatedAt: Date;
         deletedAt: Date | null;
         purgeAfter: Date | null;
+        standardScanId: string | null;
+        configSnapshot: string;
         targetApplication: { baseUrl: string };
-        _count: { findings: number };
       },
+      problemCount: number,
     ): RecycledScanSummary => ({
       id: scan.id,
       applicationId: scan.targetApplicationId,
       applicationUrl: scan.targetApplication.baseUrl,
-      problemCount: scan._count.findings,
+      problemCount,
       status: scan.status,
       currentStage: scan.currentStage,
       progressPercent: scan.progressPercent,
@@ -124,7 +128,8 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
         orderBy: { deletedAt: 'desc' },
         select,
       });
-      return scans.map(toSummary);
+      const problemCounts = await this.countProblemsForScans(scans);
+      return scans.map((scan) => toSummary(scan, problemCounts.get(scan.id) ?? 0));
     }
 
     const { page, limit, skip } = resolvePagination(query);
@@ -138,12 +143,50 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
         select,
       }),
     ]);
+    const problemCounts = await this.countProblemsForScans(scans);
     return {
-      items: scans.map(toSummary),
+      items: scans.map((scan) => toSummary(scan, problemCounts.get(scan.id) ?? 0)),
       page,
       limit,
       total,
     };
+  }
+
+  private async countProblemsForScans(
+    scans: Array<{ id: string; standardScanId: string | null; configSnapshot: string }>,
+  ): Promise<Map<string, number>> {
+    const idsByScan = new Map<string, string[]>();
+    const allIds = new Set<string>();
+    for (const scan of scans) {
+      const ids = [scan.id];
+      const linked = scan.standardScanId ?? readCheckpoint(scan.configSnapshot).standardScanId;
+      if (linked) {
+        ids.push(linked);
+      }
+      idsByScan.set(scan.id, ids);
+      for (const id of ids) {
+        allIds.add(id);
+      }
+    }
+
+    const grouped =
+      allIds.size === 0
+        ? []
+        : await this.prisma.finding.groupBy({
+            by: ['scanId'],
+            where: { scanId: { in: [...allIds] } },
+            _count: { _all: true },
+          });
+    const countByScanId = new Map(grouped.map((row) => [row.scanId, row._count._all]));
+    const problemCounts = new Map<string, number>();
+    for (const scan of scans) {
+      const ids = idsByScan.get(scan.id) ?? [scan.id];
+      problemCounts.set(
+        scan.id,
+        ids.reduce((total, id) => total + (countByScanId.get(id) ?? 0), 0),
+      );
+    }
+    return problemCounts;
   }
 
   async restore(id: string): Promise<ScanSummary> {
@@ -198,7 +241,7 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.moveOverflowScansToRecycleBin(now);
       await this.purgeExpiredRecycledScans(now);
-      await this.removeOrphanEvidenceDirectories();
+      await this.quarantineOrphanEvidenceDirectories();
     } catch (error) {
       this.logger.error(
         `Scan cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
@@ -367,17 +410,20 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async removeOrphanEvidenceDirectories(): Promise<void> {
+  private async quarantineOrphanEvidenceDirectories(): Promise<void> {
     const evidenceDir = getEvidenceDir();
     if (!existsSync(evidenceDir)) {
       return;
     }
 
+    // Folders are listed before scan IDs, so a scan that starts in between is not mistaken for an orphan.
+    const entries = readdirSync(evidenceDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
     const scanIds = new Set(
       (await this.prisma.scan.findMany({ select: { id: true } })).map((scan) => scan.id),
     );
-    for (const entry of readdirSync(evidenceDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || scanIds.has(entry.name)) {
+    const batchDir = resolve(getEvidenceQuarantineDir(), new Date().toISOString().replace(/[:.]/g, '-'));
+    for (const entry of entries) {
+      if (scanIds.has(entry.name)) {
         continue;
       }
       const orphanDir = resolve(evidenceDir, entry.name);
@@ -385,10 +431,12 @@ export class ScanRetentionService implements OnModuleInit, OnModuleDestroy {
         continue;
       }
       try {
-        rmSync(orphanDir, { recursive: true, force: true });
+        mkdirSync(batchDir, { recursive: true });
+        renameSync(orphanDir, resolve(batchDir, entry.name));
+        this.logger.warn(`Moved unmatched evidence folder ${entry.name} to quarantine for review.`);
       } catch (error) {
         this.logger.error(
-          `Failed to delete orphan evidence directory ${entry.name}: ${
+          `Failed to quarantine unmatched evidence folder ${entry.name}: ${
             error instanceof Error ? error.message : 'unknown error'
           }`,
         );

@@ -14,6 +14,8 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "lint": "eslint .",
+    "backup": "node scripts/backup.ts",
+    "restore": "node scripts/restore.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "typecheck": "prisma generate && tsc --noEmit -p tsconfig.json",

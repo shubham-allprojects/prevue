@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { Page } from 'playwright';
+import { registeredTrafficOrigins } from '../applications/target-url.js';
 import { storeEvidenceFile } from '../browser/evidence-store.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
+import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { FindingsService } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { persistAiExploration, readAiExplorationCheckpoint } from '../scans/scan-checkpoint-persist.js';
@@ -9,6 +11,8 @@ import { ScanControl } from '../scans/scan-control.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
 import type { AiExplorationCheckpoint } from '../scans/scan-orchestration.js';
 import { isOpenAiConfigured, readAiScanBudgetUsd, readOpenAiModel } from '../openai/openai-config.js';
+import { REDACTED_PREFIX, redactAndTruncate, redactSecrets, redactValue } from '../security/redact.js';
+import { isConfirmedByReproduction } from './ai-scan.confirm.js';
 import { findMatchingFinding, slugify } from './ai-scan.dedupe.js';
 import { withBoundedRetry } from '../scans/scan-retry.js';
 import {
@@ -117,7 +121,9 @@ export class AiScanService {
     let formProbeCompleted = restored?.formProbeCompleted === true;
 
     try {
-      const page = await this.playwright.open(origin);
+      const page = await this.playwright.open(origin, {
+        allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+      });
       this.attachListeners(page, consoleErrors, network);
       await this.goto(page, startUrl);
       if (!visited.has(page.url())) {
@@ -452,7 +458,7 @@ export class AiScanService {
     recorded: AiRecordedAction[],
   ): Promise<{ summary: string; navigated: boolean }> {
     if (action.action === 'navigate') {
-      const target = action.url ?? '';
+      const target = this.originalUrl(action.url ?? '', observation);
       if (!this.isAllowedUrl(target, origin)) {
         return { summary: `Blocked navigation outside the application origin: ${target}`, navigated: false };
       }
@@ -490,6 +496,14 @@ export class AiScanService {
       summary: `Clicked ${element.name}`,
       navigated: page.url() !== before,
     };
+  }
+
+  // OpenAI only sees redacted links, so a chosen link is mapped back to the real one on the page.
+  private originalUrl(url: string, observation: AiObservation): string {
+    if (!url.includes(REDACTED_PREFIX)) {
+      return url;
+    }
+    return observation.elements.find((element) => element.href !== null && redactSecrets(element.href) === url)?.href ?? url;
   }
 
   private async tryStoreFinding(input: {
@@ -535,8 +549,10 @@ export class AiScanService {
       return false;
     }
 
-    const fingerprint = `ai.explore:${affectedUrl}#${slugify(input.finding.title)}`;
-    const resultTarget = `${affectedUrl}#${slugify(input.finding.title)}`;
+    const proposed = redactValue(input.finding);
+    const storedUrl = redactSecrets(affectedUrl);
+    const fingerprint = `ai.explore:${storedUrl}#${slugify(proposed.title)}`;
+    const resultTarget = `${storedUrl}#${slugify(proposed.title)}`;
     const existingFingerprint = await this.prisma.finding.findUnique({
       where: { scanId_fingerprint: { scanId: input.scanId, fingerprint } },
     });
@@ -548,21 +564,24 @@ export class AiScanService {
       data: {
         scanId: input.scanId,
         fingerprint,
-        classification: reproduced.confirmed ? input.finding.classification : 'potential_issue',
+        classification: reproduced.confirmed ? proposed.classification : 'potential_issue',
         module: 'ai',
-        severity: input.finding.severity,
-        title: input.finding.title,
-        rootCause: input.finding.actualBehavior,
+        severity: proposed.severity,
+        title: proposed.title,
+        rootCause: proposed.actualBehavior,
         assumptions: JSON.stringify([
-          `expected: ${input.finding.expectedBehavior}`,
-          `actual: ${input.finding.actualBehavior}`,
-          ...(input.finding.suggestedFix ? [`fix: ${input.finding.suggestedFix}`] : []),
+          `expected: ${proposed.expectedBehavior}`,
+          `actual: ${proposed.actualBehavior}`,
+          ...(proposed.suggestedFix ? [`fix: ${proposed.suggestedFix}`] : []),
+          ...(reproduced.blockedDependencies > 0
+            ? ['Prevue blocked requests to unregistered addresses while reproducing this, which may have caused it.']
+            : []),
           reproduced.confirmed
             ? 'classification: confirmed after reproduction'
             : 'classification: suspicious behaviour requiring manual verification',
         ]),
-        reproductionSteps: JSON.stringify(input.finding.reproductionSteps),
-        evidenceNotes: JSON.stringify([input.finding.actualBehavior]),
+        reproductionSteps: JSON.stringify(proposed.reproductionSteps),
+        evidenceNotes: JSON.stringify([proposed.actualBehavior]),
       },
     });
 
@@ -577,9 +596,9 @@ export class AiScanService {
       `ai-explore-${finding.id}.json`,
       Buffer.from(
         JSON.stringify({
-          pageUrl: affectedUrl,
+          pageUrl: storedUrl,
           afterText: reproduced.visibleText,
-          steps: input.finding.reproductionSteps,
+          steps: proposed.reproductionSteps,
           consoleErrors: reproduced.consoleErrors,
           network: reproduced.network,
         }),
@@ -593,7 +612,7 @@ export class AiScanService {
           findingId: finding.id,
           type: 'screenshot',
           ...screenshot,
-          redacted: false,
+          redacted: true,
         },
       }),
       await this.prisma.evidence.create({
@@ -602,7 +621,7 @@ export class AiScanService {
           findingId: finding.id,
           type: 'snapshot',
           ...snapshot,
-          redacted: false,
+          redacted: true,
         },
       }),
     ];
@@ -610,7 +629,7 @@ export class AiScanService {
       const networkFile = storeEvidenceFile(
         input.scanId,
         `ai-explore-${finding.id}-network.json`,
-        Buffer.from(JSON.stringify({ ...reproduced.network[0], routeUrl: affectedUrl })),
+        Buffer.from(JSON.stringify({ ...reproduced.network[0], routeUrl: storedUrl })),
         'application/json',
       );
       evidenceRows.push(
@@ -620,7 +639,7 @@ export class AiScanService {
             findingId: finding.id,
             type: 'network',
             ...networkFile,
-            redacted: false,
+            redacted: true,
           },
         }),
       );
@@ -670,7 +689,7 @@ export class AiScanService {
       }
     })();
     if (!assumptions.some((item) => item.includes('AI confirmed'))) {
-      assumptions.push(`AI confirmed this existing finding: ${finding.actualBehavior}`);
+      assumptions.push(`AI confirmed this existing finding: ${redactSecrets(finding.actualBehavior)}`);
     }
     await this.prisma.finding.update({
       where: { id: findingId },
@@ -688,7 +707,7 @@ export class AiScanService {
         findingId,
         type: 'screenshot',
         ...screenshot,
-        redacted: false,
+        redacted: true,
       },
     }).catch(() => undefined);
   }
@@ -701,12 +720,14 @@ export class AiScanService {
   ): Promise<{
     ok: boolean;
     confirmed: boolean;
+    blockedDependencies: number;
     screenshot: Buffer;
     visibleText: string;
     consoleErrors: string[];
     network: AiNetworkEvent[];
   }> {
     const page = this.playwright.requirePage();
+    const blockedBefore = this.playwright.blockedDependencyCount();
     const consoleErrors: string[] = [];
     const network: AiNetworkEvent[] = [];
     this.attachListeners(page, consoleErrors, network);
@@ -745,27 +766,22 @@ export class AiScanService {
     }
     void observation;
     const visibleText = ((await page.locator('body').innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ');
-    const screenshot = await page.screenshot({ fullPage: true, type: 'png' });
-    const haystack = `${visibleText} ${consoleErrors.join(' ')} ${network.map((item) => `${item.url} ${item.status ?? ''}`).join(' ')}`.toLowerCase();
-    const needles = finding.actualBehavior
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((token) => token.length > 4)
-      .slice(0, 6);
-    const matched = needles.filter((token) => haystack.includes(token)).length;
-    const invalidSubmitAccepted =
-      recorded.some((step) => step.action === 'fill' && step.valueKind === 'invalid') &&
-      /thanks|success|received|submitted|saved/i.test(visibleText);
-    const confirmed =
-      invalidSubmitAccepted ||
-      matched >= Math.min(2, needles.length) ||
-      consoleErrors.length > 0 ||
-      network.some((item) => item.failed);
+    const screenshot = await takeRedactedScreenshot(page);
+    const blockedDependencies = this.playwright.blockedDependencyCount() - blockedBefore;
+    const confirmed = isConfirmedByReproduction({
+      actualBehavior: finding.actualBehavior,
+      visibleText,
+      consoleErrors,
+      network,
+      submittedInvalidValue: recorded.some((step) => step.action === 'fill' && step.valueKind === 'invalid'),
+      blockedDependencies,
+    });
     return {
       ok: confirmed || visibleText.length > 0,
       confirmed,
+      blockedDependencies,
       screenshot,
-      visibleText: visibleText.slice(0, 900),
+      visibleText: redactAndTruncate(visibleText, 900),
       consoleErrors,
       network,
     };
@@ -777,27 +793,31 @@ export class AiScanService {
     page.removeAllListeners('response');
     page.removeAllListeners('requestfailed');
     page.on('console', (message) => {
-      if (message.type() === 'error') {
-        consoleErrors.push(message.text().slice(0, 180));
+      if (message.type() === 'error' && !this.playwright.isBlockedUrl(message.location().url)) {
+        consoleErrors.push(redactAndTruncate(message.text(), 180));
       }
     });
     page.on('pageerror', (error) => {
-      consoleErrors.push(error.message.slice(0, 180));
+      consoleErrors.push(redactAndTruncate(error.message, 180));
     });
     page.on('response', (response) => {
+      const blocked = this.playwright.wasBlocked(response.request());
       network.push({
         method: response.request().method(),
-        url: response.url(),
-        status: response.status(),
-        failed: response.status() >= 400,
+        url: redactSecrets(response.url()),
+        status: blocked ? null : response.status(),
+        failed: !blocked && response.status() >= 400,
+        ...(blocked ? { blocked } : {}),
       });
     });
     page.on('requestfailed', (request) => {
+      const blocked = this.playwright.wasBlocked(request);
       network.push({
         method: request.method(),
-        url: request.url(),
+        url: redactSecrets(request.url()),
         status: null,
-        failed: true,
+        failed: !blocked,
+        ...(blocked ? { blocked } : {}),
       });
     });
   }
@@ -813,6 +833,14 @@ export class AiScanService {
     } catch {
       return false;
     }
+  }
+
+  private async allowedOriginsForScan(scanId: string, origin: string): Promise<string[]> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      include: { targetApplication: true },
+    });
+    return registeredTrafficOrigins(origin, scan?.targetApplication.apiBaseUrl ?? null);
   }
 
   private async persistExploration(scanId: string, exploration: AiExplorationCheckpoint): Promise<void> {
@@ -854,7 +882,7 @@ export class AiScanService {
     await this.prisma.aiScanUsage.updateMany({
       where: { scanId },
       data: {
-        currentActivity,
+        currentActivity: redactSecrets(currentActivity),
         ...(stoppedReason !== undefined ? { stoppedReason } : {}),
       },
     });

@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { Page } from 'playwright';
-import { normalizeAndValidateTargetUrl } from '../applications/target-url.js';
+import { normalizeAndValidateTargetUrl, registeredTrafficOrigins } from '../applications/target-url.js';
 import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -42,7 +43,9 @@ export class AccessibilityTestingService {
     });
 
     this.scanControl.throwIfCancelled();
-    const page = await this.session.open(origin);
+    const page = await this.session.open(origin, {
+      allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+    });
     this.scanControl.throwIfCancelled();
     const total = Math.max(routes.length, 1);
     let completed = 0;
@@ -188,7 +191,7 @@ export class AccessibilityTestingService {
   }
 
   private async persistScreenshot(scanId: string, page: Page, routeUrl: string): Promise<string | null> {
-    const image = await page.screenshot({ fullPage: true }).catch(() => null);
+    const image = await takeRedactedScreenshot(page).catch(() => null);
     if (image === null) {
       return null;
     }
@@ -207,7 +210,7 @@ export class AccessibilityTestingService {
           sha256: stored.sha256,
           byteSize: stored.byteSize,
           contentType: stored.contentType,
-          redacted: false,
+          redacted: true,
         },
       });
     } catch (error) {
@@ -261,6 +264,14 @@ export class AccessibilityTestingService {
         throw error;
       }
     }
+  }
+
+  private async allowedOriginsForScan(scanId: string, origin: string): Promise<string[]> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      include: { targetApplication: true },
+    });
+    return registeredTrafficOrigins(origin, scan?.targetApplication.apiBaseUrl ?? null);
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {

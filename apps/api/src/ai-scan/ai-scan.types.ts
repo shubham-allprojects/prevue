@@ -16,6 +16,8 @@ export type AiNetworkEvent = {
   url: string;
   status: number | null;
   failed: boolean;
+  // Set when Prevue's own network policy stopped the request.
+  blocked?: boolean;
 };
 
 export type AiObservation = {

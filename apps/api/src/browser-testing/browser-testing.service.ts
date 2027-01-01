@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import type { Page } from 'playwright';
-import { normalizeAndValidateTargetUrl } from '../applications/target-url.js';
+import type { ConsoleMessage, Page, Request, Response } from 'playwright';
+import { normalizeAndValidateTargetUrl, registeredTrafficOrigins } from '../applications/target-url.js';
 import { storeEvidenceFile } from '../browser/evidence-store.js';
+import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma, type TestOutcome } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { persistCompletedPage, readCompletedPageSet } from '../scans/scan-checkpoint-persist.js';
+import { redactAndTruncate } from '../security/redact.js';
 import { ScanControl } from '../scans/scan-control.js';
 import { shouldRethrowTransientFailure } from '../scans/scan-retry.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
@@ -18,6 +20,9 @@ import {
 const DESTRUCTIVE_PATTERN =
   /\b(delete|remove|logout|sign[\s-]?out|pay|purchase|destroy|unsubscribe|cancel account)\b/i;
 const SAFE_INPUT_VALUE = 'prevue-check';
+const BLOCKED_BY_PREVUE = 'Blocked by the Prevue network policy.';
+// Errors an application raises when a request it depends on does not go through.
+const REQUEST_FAILURE_PATTERN = /failed to fetch|networkerror|load failed|network error/i;
 const RESPONSE_BODY_LIMIT = 4000;
 
 type CheckResultDraft = {
@@ -113,7 +118,9 @@ export class BrowserTestingService {
     });
 
     this.scanControl.throwIfCancelled();
-    const page = await this.session.open(origin);
+    const page = await this.session.open(origin, {
+      allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+    });
     this.scanControl.throwIfCancelled();
     const total = Math.max(routes.length, 1);
     let completed = 0;
@@ -154,6 +161,7 @@ export class BrowserTestingService {
     const pageErrors: string[] = [];
     const failedRequests: string[] = [];
     const failedResponses: string[] = [];
+    let blockedRequests = 0;
     const evidence: RouteEvidence = {
       routeUrl: route.url,
       consoleErrors,
@@ -163,15 +171,24 @@ export class BrowserTestingService {
     };
     const requestStartedAt = new Map<string, number>();
 
-    const onConsole = (message: { type(): string; text(): string }) => {
-      if (message.type() === 'error') {
+    const blockedBefore = this.session.blockedDependencyCount();
+    const causedByBlock = (message: string): boolean =>
+      this.session.blockedDependencyCount() > blockedBefore && REQUEST_FAILURE_PATTERN.test(message);
+    const onConsole = (message: ConsoleMessage) => {
+      if (
+        message.type() === 'error' &&
+        !this.session.isBlockedUrl(message.location().url) &&
+        !causedByBlock(message.text())
+      ) {
         consoleErrors.push(message.text());
       }
     };
     const onPageError = (error: Error) => {
-      pageErrors.push(error.message);
+      if (!causedByBlock(error.message)) {
+        pageErrors.push(error.message);
+      }
     };
-    const onRequest = (request: { url(): string; method(): string; resourceType(): string }) => {
+    const onRequest = (request: Request) => {
       requestStartedAt.set(`${request.method()} ${request.url()}`, Date.now());
       if (request.resourceType() === 'fetch' || request.resourceType() === 'xhr') {
         evidence.requests.push({
@@ -190,13 +207,29 @@ export class BrowserTestingService {
         });
       }
     };
-    const onResponse = (response: {
-      url(): string;
-      status(): number;
-      headers(): Record<string, string>;
-      request(): { method(): string; resourceType(): string };
-      text(): Promise<string>;
-    }) => {
+    // A blocked request is kept as evidence, but it is not a failure of the application.
+    const recordBlocked = (request: Request) => {
+      blockedRequests += 1;
+      evidence.requests.push({
+        method: request.method(),
+        url: request.url(),
+        status: null,
+        durationMs: null,
+        contentType: null,
+        resourceType: request.resourceType(),
+        source: 'browser',
+        pageUrl: route.url,
+        failed: false,
+        failureText: BLOCKED_BY_PREVUE,
+        body: null,
+        startedAt: requestStartedAt.get(`${request.method()} ${request.url()}`) ?? null,
+      });
+    };
+    const onResponse = (response: Response) => {
+      if (this.session.wasBlocked(response.request())) {
+        recordBlocked(response.request());
+        return;
+      }
       if (response.status() >= 400) {
         failedResponses.push(`${response.status()} ${response.url()}`);
       }
@@ -222,18 +255,17 @@ export class BrowserTestingService {
           response
             .text()
             .then((body) => {
-              observation.body = body.slice(0, RESPONSE_BODY_LIMIT);
+              observation.body = redactAndTruncate(body, RESPONSE_BODY_LIMIT);
             })
             .catch(() => undefined),
         );
       }
     };
-    const onObservedRequestFailed = (request: {
-      url(): string;
-      method(): string;
-      resourceType(): string;
-      failure(): { errorText: string } | null;
-    }) => {
+    const onObservedRequestFailed = (request: Request) => {
+      if (this.session.wasBlocked(request)) {
+        recordBlocked(request);
+        return;
+      }
       const failureText = request.failure()?.errorText ?? 'failed';
       failedRequests.push(`${request.url()} ${failureText}`);
       evidence.requests.push({
@@ -324,7 +356,8 @@ export class BrowserTestingService {
       await this.record(scanId, page, {
         checkId: 'network.request_failed',
         target: route.url,
-        outcome: failedRequests.length > 0 || failedResponses.length > 0 ? 'fail' : 'pass',
+        outcome:
+          failedRequests.length > 0 || failedResponses.length > 0 ? 'fail' : blockedRequests > 0 ? 'untested' : 'pass',
         screenshot: failedRequests.length > 0 || failedResponses.length > 0,
       });
       await this.persistNetworkEvidence(scanId, evidence.requests);
@@ -728,6 +761,7 @@ export class BrowserTestingService {
         current === undefined ||
         (current.status === null && request.status !== null) ||
         (request.body !== null && current.body === null) ||
+        (request.failureText !== null && current.failureText === null) ||
         request.failed
       ) {
         unique.set(key, request);
@@ -773,7 +807,7 @@ export class BrowserTestingService {
   }
 
   private async persistScreenshot(scanId: string, page: Page, name: string): Promise<string | null> {
-    const image = await page.screenshot({ fullPage: true }).catch(() => null);
+    const image = await takeRedactedScreenshot(page).catch(() => null);
     if (image === null) {
       return null;
     }
@@ -792,7 +826,7 @@ export class BrowserTestingService {
           sha256: stored.sha256,
           byteSize: stored.byteSize,
           contentType: stored.contentType,
-          redacted: false,
+          redacted: true,
         },
       });
       return stored.relativePath;
@@ -828,7 +862,7 @@ export class BrowserTestingService {
       return;
     }
 
-    const image = await page.screenshot({ fullPage: true }).catch(() => null);
+    const image = await takeRedactedScreenshot(page).catch(() => null);
     if (image === null) {
       return;
     }
@@ -849,7 +883,7 @@ export class BrowserTestingService {
           sha256: stored.sha256,
           byteSize: stored.byteSize,
           contentType: stored.contentType,
-          redacted: false,
+          redacted: true,
         },
       });
     } catch (error) {
@@ -881,6 +915,14 @@ export class BrowserTestingService {
 
   private isDestructive(element: ElementRecord): boolean {
     return DESTRUCTIVE_PATTERN.test(`${element.name ?? ''} ${element.selectorHint ?? ''}`);
+  }
+
+  private async allowedOriginsForScan(scanId: string, origin: string): Promise<string[]> {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      include: { targetApplication: true },
+    });
+    return registeredTrafficOrigins(origin, scan?.targetApplication.apiBaseUrl ?? null);
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {

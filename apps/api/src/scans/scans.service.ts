@@ -147,6 +147,7 @@ const PAUSE_WAIT_MS = 60000;
 @Injectable()
 export class ScansService implements OnModuleInit, OnModuleDestroy {
   private lifecycleLock: Promise<void> = Promise.resolve();
+  private shuttingDown = false;
   private execution: Promise<void> | null = null;
 
   constructor(
@@ -171,10 +172,11 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.shuttingDown = true;
     const activeScanId = this.scanControl.activeScanId();
     if (activeScanId !== null) {
-      this.scanControl.requestCancel(activeScanId);
       await this.releaseResources().catch(() => undefined);
+      await this.execution?.catch(() => undefined);
       await this.persistInterruptedCheckpoint(
         'Scan was interrupted because the API process stopped.',
       );
@@ -422,6 +424,9 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     if (paused.status === 'paused') {
       return paused;
     }
+    if (paused.status === 'running' || paused.status === 'queued') {
+      this.scanControl.requestResume(id);
+    }
     throw new ConflictException(
       paused.status === 'running' || paused.status === 'queued'
         ? 'The scan did not reach a safe pause checkpoint in time.'
@@ -472,11 +477,11 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
     if (isActiveExecution) {
       this.scanControl.requestCancel(id);
       await this.releaseResources();
+      await this.execution?.catch(() => undefined);
     }
     await this.cancelLinkedStandardScan(id);
     await this.finish(id, 'cancelled', 'Scan was cancelled.');
     if (isActiveExecution) {
-      await this.execution?.catch(() => undefined);
       this.scanControl.release(id);
     }
     return this.findOne(id);
@@ -514,6 +519,7 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
           currentStage: scan.currentStage === 'failed' ? 'queued' : scan.currentStage,
           failureReason: null,
           finishedAt: null,
+          configSnapshot: writeCheckpoint(scan.configSnapshot, { retryCount: 0 }),
         },
       });
       this.scanControl.bind(id);
@@ -602,6 +608,12 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
         await this.finish(scanId, 'completed', null);
       });
     } catch (error) {
+      if (this.shuttingDown) {
+        await this.persistInterruptedCheckpoint(
+          'Scan was interrupted because the API process stopped.',
+        );
+        return;
+      }
       if (this.isCancellationError(error)) {
         await this.cancelLinkedStandardScan(scanId);
         await this.finish(scanId, 'cancelled', this.cancellationReason(error));
@@ -773,26 +785,34 @@ export class ScansService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const application = await this.applicationsService.findOne(primary.targetApplicationId);
-    const startUrl = await this.validateStartUrl(application.baseUrl);
-    const limits = this.readLimits(primary.configSnapshot);
-    const mode = parseScanMode(primary.configSnapshot);
-    let openApiUrl: string | undefined;
     try {
-      openApiUrl = (JSON.parse(primary.configSnapshot) as { openApiUrl?: string }).openApiUrl;
-    } catch {
-      openApiUrl = undefined;
-    }
+      const application = await this.applicationsService.findOne(primary.targetApplicationId);
+      const startUrl = await this.validateStartUrl(application.baseUrl);
+      const limits = this.readLimits(primary.configSnapshot);
+      const mode = parseScanMode(primary.configSnapshot);
+      let openApiUrl: string | undefined;
+      try {
+        openApiUrl = (JSON.parse(primary.configSnapshot) as { openApiUrl?: string }).openApiUrl;
+      } catch {
+        openApiUrl = undefined;
+      }
 
-    this.scanControl.bind(primary.id);
-    this.execution = this.execute(primary.id, startUrl, limits, {
-      baseUrl: startUrl,
-      apiBaseUrl: application.apiBaseUrl,
-      openApiUrl,
-      mode,
-    }).finally(() => {
-      this.execution = null;
-    });
+      this.scanControl.bind(primary.id);
+      this.execution = this.execute(primary.id, startUrl, limits, {
+        baseUrl: startUrl,
+        apiBaseUrl: application.apiBaseUrl,
+        openApiUrl,
+        mode,
+      }).finally(() => {
+        this.execution = null;
+      });
+    } catch (error) {
+      await this.finish(
+        primary.id,
+        'failed',
+        error instanceof Error ? error.message : 'Scan recovery failed after the API restarted.',
+      );
+    }
   }
 
   private async persistInterruptedCheckpoint(reason: string): Promise<void> {

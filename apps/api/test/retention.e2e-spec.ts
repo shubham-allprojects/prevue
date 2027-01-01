@@ -1,12 +1,12 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
-import { getEvidenceDir } from '../src/database/storage-paths.js';
+import { getEvidenceDir, getEvidenceQuarantineDir } from '../src/database/storage-paths.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { ScanRetentionService } from '../src/scans/scan-retention.service.js';
 
@@ -38,6 +38,14 @@ describe('Scan retention (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
     retention = app.get(ScanRetentionService);
+
+    // The isolated database starts empty, so these scans stand in for existing history.
+    const application = await prisma.targetApplication.create({
+      data: { name: 'Retention history', baseUrl: 'https://example.com/retention-history' },
+    });
+    for (const createdAt of ['2026-06-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z']) {
+      await createStoredScan(application.id, 'completed', createdAt);
+    }
 
     const historical = await prisma.scan.findMany({
       where: { deletedAt: null },
@@ -262,6 +270,18 @@ describe('Scan retention (e2e)', () => {
     writeFileSync(resolve(orphanDir, 'leftover.txt'), 'retry');
     await retention.runCleanup();
     expect(existsSync(orphanDir)).toBe(false);
+
+    const findQuarantined = () =>
+      readdirSync(getEvidenceQuarantineDir()).filter((batch) =>
+        existsSync(resolve(getEvidenceQuarantineDir(), batch, orphanId)),
+      );
+    const [batch] = findQuarantined();
+    const quarantinedFile = resolve(getEvidenceQuarantineDir(), batch ?? '', orphanId, 'leftover.txt');
+    expect(readFileSync(quarantinedFile, 'utf8')).toBe('retry');
+
+    await retention.runCleanup(new Date(Date.now() + 365 * 24 * 60 * 60 * 1000));
+    expect(findQuarantined()).toEqual([batch]);
+    expect(readFileSync(quarantinedFile, 'utf8')).toBe('retry');
 
     await expectHistoricalScansPreserved();
   });
