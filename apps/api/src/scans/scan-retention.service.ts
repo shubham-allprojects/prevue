@@ -8,7 +8,7 @@ import {
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { resolvePagination, wantsPagination, type PaginatedResult } from '../common/pagination.js';
+import { resolvePagination, type PaginatedResult } from '../common/pagination.js';
 import { getEvidenceDir, getEvidenceQuarantineDir, isInside } from '../database/storage-paths.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { readCheckpoint } from './scan-orchestration.js';
@@ -100,9 +100,7 @@ export class ScanRetentionService implements OnModuleDestroy {
     return describeRecycled(await this.prisma.scan.findMany(RECYCLED_KEYS));
   }
 
-  async listRecycled(
-    query: ListScansDto = {},
-  ): Promise<RecycledScanSummary[] | RecycleBinPage> {
+  async listRecycled(query: ListScansDto = {}): Promise<RecycleBinPage> {
     const select = {
       id: true,
       targetApplicationId: true,
@@ -157,16 +155,6 @@ export class ScanRetentionService implements OnModuleDestroy {
       purgeAfter: scan.purgeAfter as Date,
       restorable: (scan.purgeAfter as Date).getTime() > Date.now(),
     });
-
-    if (!wantsPagination(query)) {
-      const scans = await this.prisma.scan.findMany({
-        where: RECYCLED_WHERE,
-        orderBy: RECYCLED_ORDER,
-        select,
-      });
-      const problemCounts = await this.countProblemsForScans(scans);
-      return scans.map((scan) => toSummary(scan, problemCounts.get(scan.id) ?? 0));
-    }
 
     const { page, limit, skip } = resolvePagination(query);
     const [recycled, scans] = await this.prisma.$transaction([
@@ -467,11 +455,16 @@ export class ScanRetentionService implements OnModuleDestroy {
     }
 
     // Folders are listed before scan IDs, so a scan that starts in between is not mistaken for an orphan.
-    const entries = readdirSync(evidenceDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    const entries = readdirSync(evidenceDir, { withFileTypes: true }).filter((entry) =>
+      entry.isDirectory(),
+    );
     const scanIds = new Set(
       (await this.prisma.scan.findMany({ select: { id: true } })).map((scan) => scan.id),
     );
-    const batchDir = resolve(getEvidenceQuarantineDir(), new Date().toISOString().replace(/[:.]/g, '-'));
+    const batchDir = resolve(
+      getEvidenceQuarantineDir(),
+      new Date().toISOString().replace(/[:.]/g, '-'),
+    );
     for (const entry of entries) {
       if (scanIds.has(entry.name)) {
         continue;

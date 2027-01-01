@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { MetricsService } from './common/metrics.service.js';
 import { PrismaService } from './prisma/prisma.service.js';
 
 describe('AppController', () => {
@@ -11,9 +12,12 @@ describe('AppController', () => {
       controllers: [AppController],
       providers: [
         AppService,
+        MetricsService,
         {
           provide: PrismaService,
           useValue: {
+            evidenceDir: process.cwd(),
+            $queryRaw: async () => [{ '1': 1 }],
             appIdentity: {
               findUnique: async () => ({ id: 'prevue', ownerName: 'Shubham Parab' }),
             },
@@ -26,11 +30,23 @@ describe('AppController', () => {
   });
 
   describe('health', () => {
-    it('should return ok status', () => {
-      expect(appController.getHealth()).toEqual({
+    it('reports application, database and storage health', async () => {
+      await expect(appController.getHealth({ status: () => undefined } as never)).resolves.toEqual({
         status: 'ok',
         service: 'prevue-api',
+        application: { status: 'ok' },
+        database: { status: 'ok' },
+        storage: { status: 'ok' },
       });
+    });
+  });
+
+  describe('metrics', () => {
+    it('returns request counts and memory use', () => {
+      const metrics = appController.getMetrics();
+      expect(metrics.service).toBe('prevue-api');
+      expect(metrics.requests.total).toBeGreaterThanOrEqual(0);
+      expect(metrics.memory.rssBytes).toBeGreaterThan(0);
     });
   });
 

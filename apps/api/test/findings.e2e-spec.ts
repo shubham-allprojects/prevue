@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -115,16 +116,20 @@ describe('Bug intelligence (e2e)', () => {
     expect(scan.status).toBe('completed');
     expect(scan.progressPercent).toBe(100);
 
-    const listed = await request(app.getHttpServer())
-      .get('/findings')
-      .query({ scanId: scan.id, sortBy: 'severity', sortOrder: 'asc' })
-      .expect(200);
-    const findings = listed.body as FindingBody[];
+    const findings = await listAll<FindingBody>(app, '/findings', {
+      scanId: scan.id,
+      sortBy: 'severity',
+      sortOrder: 'asc',
+    });
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.some((finding) => finding.classification === 'confirmed_defect')).toBe(true);
     expect(findings.some((finding) => finding.module === 'browser')).toBe(true);
-    expect(findings.some((finding) => finding.severity === 'medium' || finding.severity === 'high')).toBe(true);
-    expect(findings.every((finding) => finding.rootCause !== null && finding.rootCause.length > 0)).toBe(true);
+    expect(
+      findings.some((finding) => finding.severity === 'medium' || finding.severity === 'high'),
+    ).toBe(true);
+    expect(
+      findings.every((finding) => finding.rootCause !== null && finding.rootCause.length > 0),
+    ).toBe(true);
     expect(findings.every((finding) => finding.assumptions.length > 0)).toBe(true);
     expect(findings.every((finding) => finding.reproductionSteps.length > 0)).toBe(true);
     expect(findings.every((finding) => finding.description.length > 0)).toBe(true);
@@ -137,7 +142,9 @@ describe('Bug intelligence (e2e)', () => {
 
     const withEvidence = findings.find((finding) => finding.evidence.length > 0);
     expect(withEvidence).toBeDefined();
-    expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(true);
+    expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(
+      true,
+    );
     expect(withEvidence!.evidence[0].available).toBe(true);
 
     const fileResponse = await request(app.getHttpServer())
@@ -155,13 +162,16 @@ describe('Bug intelligence (e2e)', () => {
       .get(`/findings/${withEvidence!.id}/evidence/missing-evidence/file`)
       .expect(404);
 
-    const filtered = await request(app.getHttpServer())
-      .get('/findings')
-      .query({ scanId: scan.id, classification: 'confirmed_defect', module: 'browser' })
-      .expect(200);
-    expect((filtered.body as FindingBody[]).every((finding) => finding.module === 'browser')).toBe(true);
+    const filtered = await listAll<FindingBody>(app, '/findings', {
+      scanId: scan.id,
+      classification: 'confirmed_defect',
+      module: 'browser',
+    });
+    expect(filtered.every((finding) => finding.module === 'browser')).toBe(true);
 
-    const detail = await request(app.getHttpServer()).get(`/findings/${findings[0].id}`).expect(200);
+    const detail = await request(app.getHttpServer())
+      .get(`/findings/${findings[0].id}`)
+      .expect(200);
     expect((detail.body as FindingBody).id).toBe(findings[0].id);
   });
 
@@ -170,9 +180,7 @@ describe('Bug intelligence (e2e)', () => {
     const first = await startScan(applicationId);
     expect(first.status).toBe('completed');
 
-    const firstFindings = (
-      await request(app.getHttpServer()).get('/findings').query({ scanId: first.id }).expect(200)
-    ).body as FindingBody[];
+    const firstFindings = await listAll<FindingBody>(app, '/findings', { scanId: first.id });
     expect(firstFindings.length).toBeGreaterThan(0);
     expect(firstFindings.every((finding) => finding.comparison === 'introduced')).toBe(true);
 
@@ -233,8 +241,7 @@ describe('Bug intelligence (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }

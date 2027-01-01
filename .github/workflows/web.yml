@@ -23,6 +23,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         working-directory: .
+      - run: pnpm audit --prod
+        working-directory: .
       - run: cp .env.example .env
       - run: pnpm lint
       - run: pnpm format:check

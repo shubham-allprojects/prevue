@@ -79,10 +79,7 @@ backups include them.
 pnpm typecheck
 pnpm lint
 pnpm format:check
+pnpm audit
 ```
 
-GitHub Actions runs the web checks in `.github/workflows/web.yml` on every push and pull request:
-lint, formatting, types, unit tests, the production build, the bundle limit, browser tests,
-keyboard journeys, accessibility, Core Web Vitals, long tasks and memory. The same commands are
-listed in `apps/web/README.md`.
-The workflow skips visual screenshot checks, because the saved images were taken on Windows.
+GitHub Actions runs the web checks in `.github/workflows/web.yml` and the API checks in `.github/workflows/api.yml` on every push and pull request. Both workflows scan production dependencies with `pnpm audit --prod`. The API workflow runs lint, formatting, types, unit tests, the Nest build, and API end-to-end tests. The web workflow skips visual screenshot checks, because the saved images were taken on Windows.

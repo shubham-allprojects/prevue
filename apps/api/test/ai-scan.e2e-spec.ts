@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -121,7 +122,9 @@ describe('AI Advanced Scan (e2e)', () => {
     const finished = await waitForScan((created.body as ScanBody).id);
     expect(finished.status).toBe('completed');
     expect(finished.mode).toBe('standard');
-    await expect(prisma.aiScanUsage.findUnique({ where: { scanId: finished.id } })).resolves.toBeNull();
+    await expect(
+      prisma.aiScanUsage.findUnique({ where: { scanId: finished.id } }),
+    ).resolves.toBeNull();
   });
 
   it('explores the fixture, records an AI finding, and stores usage', async () => {
@@ -138,18 +141,20 @@ describe('AI Advanced Scan (e2e)', () => {
     expect(finished.standardScanId).toBeTruthy();
     expect(finished.aiUsage?.testsExecuted ?? 0).toBeGreaterThan(0);
 
-    const findings = (
-      await request(app.getHttpServer()).get('/findings').query({ scanId: finished.id }).expect(200)
-    ).body as Array<{
+    const findings = await listAll<{
       module: string;
       source?: string;
       title: string;
       scanId: string;
       reproductionSteps: string[];
       evidence: Array<{ type: string }>;
-    }>;
-    expect(findings.some((finding) => finding.source === 'standard' || finding.module !== 'ai')).toBe(true);
-    const aiFinding = findings.find((finding) => finding.module === 'ai' || finding.source === 'ai');
+    }>(app, '/findings', { scanId: finished.id });
+    expect(
+      findings.some((finding) => finding.source === 'standard' || finding.module !== 'ai'),
+    ).toBe(true);
+    const aiFinding = findings.find(
+      (finding) => finding.module === 'ai' || finding.source === 'ai',
+    );
     if (aiFinding) {
       expect(aiFinding.title).toMatch(/invalid/i);
       expect(aiFinding.reproductionSteps.length).toBeGreaterThan(0);
@@ -161,9 +166,11 @@ describe('AI Advanced Scan (e2e)', () => {
       await request(app.getHttpServer()).get(`/scans/${finished.id}/report`).expect(200)
     ).body as { findings: Array<{ source?: string; title: string }> };
     expect(report.findings.length).toBe(findings.length);
-    expect(report.findings.some((finding) => finding.source === 'Standard Detection' || finding.source === 'AI Discovered')).toBe(
-      true,
-    );
+    expect(
+      report.findings.some(
+        (finding) => finding.source === 'Standard Detection' || finding.source === 'AI Discovered',
+      ),
+    ).toBe(true);
   });
 
   it('reuses a recent completed Standard Scan and does not reuse failed or stale scans', async () => {
@@ -254,7 +261,9 @@ describe('AI Advanced Scan (e2e)', () => {
         }),
       },
     });
-    const retried = await request(app.getHttpServer()).post(`/scans/${finished.id}/retry`).expect(201);
+    const retried = await request(app.getHttpServer())
+      .post(`/scans/${finished.id}/retry`)
+      .expect(201);
     expect(['queued', 'running', 'completed']).toContain((retried.body as ScanBody).status);
     const afterRetry = await waitForScan(finished.id);
     expect(afterRetry.status).toBe('completed');
@@ -275,7 +284,9 @@ describe('AI Advanced Scan (e2e)', () => {
     const resumed = await request(app.getHttpServer()).post(`/scans/${scanId}/resume`).expect(201);
     expect(['running', 'completed']).toContain((resumed.body as ScanBody).status);
 
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect(['cancelled', 'completed']).toContain((cancelled.body as ScanBody).status);
   });
 
@@ -292,8 +303,7 @@ describe('AI Advanced Scan (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 280000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const scan = response.body as ScanBody;
+      const scan = await readScanDetails<ScanBody>(app, id);
       if (scan.status === 'completed' || scan.status === 'failed' || scan.status === 'cancelled') {
         return scan;
       }
@@ -305,7 +315,9 @@ describe('AI Advanced Scan (e2e)', () => {
   async function waitForStatus(id: string, statuses: string[]): Promise<void> {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}?view=status`).expect(200);
+      const response = await request(app.getHttpServer())
+        .get(`/scans/${id}?view=status`)
+        .expect(200);
       if (statuses.includes((response.body as ScanBody).status)) {
         return;
       }

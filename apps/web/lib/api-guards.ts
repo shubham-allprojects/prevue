@@ -124,8 +124,8 @@ export function isApplication(value: unknown): value is Application {
   return isObject(value) && hasStrings(value, ['id', 'name', 'baseUrl']);
 }
 
-export function isApplicationList(value: unknown): value is Application[] {
-  return isListOf(value, isApplication);
+export function isApplicationPage(value: unknown): value is PaginatedResult<Application> {
+  return isPageOf(value, isApplication);
 }
 
 export function isOwner(value: unknown): value is Owner {

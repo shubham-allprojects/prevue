@@ -6,7 +6,9 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { resolvePagination, type PaginatedResult } from '../common/pagination.js';
 import { CreateTargetApplicationDto } from './dto/create-target-application.dto.js';
+import type { ListApplicationsDto } from './dto/list-applications.dto.js';
 import {
   isLoopbackHostname,
   normalizeAndValidateTargetUrl,
@@ -47,10 +49,19 @@ export class ApplicationsService {
     }
   }
 
-  async findAll(): Promise<TargetApplicationResponse[]> {
-    return this.prisma.targetApplication.findMany({
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAll(
+    query: ListApplicationsDto = {},
+  ): Promise<PaginatedResult<TargetApplicationResponse>> {
+    const { page, limit, skip } = resolvePagination(query);
+    const [total, items] = await Promise.all([
+      this.prisma.targetApplication.count(),
+      this.prisma.targetApplication.findMany({
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+    ]);
+    return { items, page, limit, total };
   }
 
   async findOne(id: string): Promise<TargetApplicationResponse> {

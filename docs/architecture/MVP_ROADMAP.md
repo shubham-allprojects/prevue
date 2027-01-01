@@ -35,7 +35,7 @@ Playwright opens the base URL, records same-origin links, and inventories visibl
 
 ### 4. Execute supported checks
 
-The runner executes browser checks, then direct API checks, then cross-layer correlation. Each check writes a `CheckResult`. Failures and errors continue the scan unless the target becomes unreachable.
+The runner executes browser checks, then direct API checks, then cross-layer correlation. Each check writes a `TestResult`. Failures and errors continue the scan unless the target becomes unreachable.
 
 ### 5. Collect evidence and classify findings
 
@@ -101,18 +101,18 @@ Frontend screens can be built against each completed API contract, but the UI ca
 
 ## Calendar
 
-| Dates | Focus | Exit criterion |
-| --- | --- | --- |
-| 31 Dec | Architecture only | These two documents exist; no product code yet |
-| 1-2 Jan | Persistence and applications | Create, list, and open a target from UI and API |
-| 3 Jan | Scan lifecycle and runner skeleton | Launch, poll, cancel, and persist stage status |
-| 4-5 Jan | Playwright discovery | Stored routes and elements for a local target |
-| 6 Jan | Browser checks and evidence | Failed page checks produce screenshots and findings |
-| 7 Jan | API verification | Direct endpoint checks store request/response evidence |
-| 8 Jan | Cross-layer and classification | UI/API mismatches become fingerprinted findings |
-| 9 Jan | Reports, history, re-run | Report verdict and resolved/unchanged/new comparison |
-| 10 Jan | Operator UI completeness | Empty, loading, error, and review flows work in the browser |
-| 11 Jan | Verification and freeze | End-to-end scan of a sample target; optional AI only if the essential path is already green |
+| Dates   | Focus                              | Exit criterion                                                                              |
+| ------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
+| 31 Dec  | Architecture only                  | These two documents exist; no product code yet                                              |
+| 1-2 Jan | Persistence and applications       | Create, list, and open a target from UI and API                                             |
+| 3 Jan   | Scan lifecycle and runner skeleton | Launch, poll, cancel, and persist stage status                                              |
+| 4-5 Jan | Playwright discovery               | Stored routes and elements for a local target                                               |
+| 6 Jan   | Browser checks and evidence        | Failed page checks produce screenshots and findings                                         |
+| 7 Jan   | API verification                   | Direct endpoint checks store request/response evidence                                      |
+| 8 Jan   | Cross-layer and classification     | UI/API mismatches become fingerprinted findings                                             |
+| 9 Jan   | Reports, history, re-run           | Report verdict and resolved/unchanged/new comparison                                        |
+| 10 Jan  | Operator UI completeness           | Empty, loading, error, and review flows work in the browser                                 |
+| 11 Jan  | Verification and freeze            | End-to-end scan of a sample target; optional AI only if the essential path is already green |
 
 ## Check catalog frozen for MVP
 

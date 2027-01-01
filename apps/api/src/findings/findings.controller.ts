@@ -17,9 +17,7 @@ export class FindingsController {
   @Get()
   findAll(
     @Query() query: ListFindingsDto,
-  ): Promise<
-    Array<FindingResponse | FindingSummaryResponse> | PaginatedResult<FindingResponse | FindingSummaryResponse>
-  > {
+  ): Promise<PaginatedResult<FindingResponse | FindingSummaryResponse>> {
     return this.findingsService.list(query);
   }
 

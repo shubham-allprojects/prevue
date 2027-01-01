@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -35,7 +36,12 @@ type RegressionBody = {
   resolved: Array<{ fingerprint: string }>;
   reopened: Array<{ fingerprint: string }>;
   regressions: Array<{ fingerprint: string; changeClass: string }>;
-  expectedChanges: Array<{ kind?: string; change?: string; fingerprint?: string; changeClass?: string }>;
+  expectedChanges: Array<{
+    kind?: string;
+    change?: string;
+    fingerprint?: string;
+    changeClass?: string;
+  }>;
   routes: { added: string[]; removed: string[]; changed: Array<{ url: string }> };
   elements: { added: string[]; removed: string[] };
   newlyBroken: Array<{ checkId: string; category: string; classification: string }>;
@@ -128,28 +134,32 @@ describe('Regression testing (e2e)', () => {
     const first = await startScan(applicationId);
     expect(first.status).toBe('completed');
 
-    const firstReport = await request(app.getHttpServer()).get(`/scans/${first.id}/report`).expect(200);
+    const firstReport = await request(app.getHttpServer())
+      .get(`/scans/${first.id}/report`)
+      .expect(200);
     const firstReportBody = firstReport.body as ReportBody;
     expect(firstReportBody.scanId).toBe(first.id);
     expect(['ready', 'ready_with_warnings', 'not_ready']).toContain(firstReportBody.verdict);
     expect(firstReportBody.regression).toBeNull();
-    expect(firstReportBody.findings.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
-      true,
-    );
+    expect(
+      firstReportBody.findings.some((finding) => finding.fingerprint.startsWith('console.error:')),
+    ).toBe(true);
 
     const firstSummary = await regressionService.getSummary({ scanId: first.id });
     expect(firstSummary.baselineScanId).toBeNull();
-    expect(firstSummary.introduced.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
-      true,
-    );
+    expect(
+      firstSummary.introduced.some((finding) => finding.fingerprint.startsWith('console.error:')),
+    ).toBe(true);
 
     const second = await startScan(applicationId, first.id);
     expect(second.status).toBe('completed');
     const persistentSummary = await regressionService.getSummary({ scanId: second.id });
     expect(persistentSummary.baselineScanId).toBe(first.id);
-    expect(persistentSummary.persistent.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
-      true,
-    );
+    expect(
+      persistentSummary.persistent.some((finding) =>
+        finding.fingerprint.startsWith('console.error:'),
+      ),
+    ).toBe(true);
 
     const secondReport = (
       await request(app.getHttpServer()).get(`/scans/${second.id}/report`).expect(200)
@@ -161,7 +171,9 @@ describe('Regression testing (e2e)', () => {
     const third = await startScan(applicationId, second.id);
     expect(third.status).toBe('completed');
     const resolvedSummary = await regressionService.getSummary({ scanId: third.id });
-    expect(resolvedSummary.resolved.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(true);
+    expect(
+      resolvedSummary.resolved.some((finding) => finding.fingerprint.startsWith('console.error:')),
+    ).toBe(true);
 
     fixture.mode = 'working';
     const fourth = await startScan(applicationId, third.id);
@@ -170,13 +182,15 @@ describe('Regression testing (e2e)', () => {
       scanId: fourth.id,
       baselineScanId: second.id,
     });
-    expect(reopenedSummary.reopened.some((finding) => finding.fingerprint.startsWith('console.error:'))).toBe(
-      true,
-    );
+    expect(
+      reopenedSummary.reopened.some((finding) => finding.fingerprint.startsWith('console.error:')),
+    ).toBe(true);
 
     const firstEvidence = await prisma.evidence.findMany({ where: { scanId: first.id } });
     expect(firstEvidence.length).toBeGreaterThan(0);
-    expect(firstEvidence.every((item) => existsSync(resolve(getEvidenceDir(), item.relativePath)))).toBe(true);
+    expect(
+      firstEvidence.every((item) => existsSync(resolve(getEvidenceDir(), item.relativePath))),
+    ).toBe(true);
     expect(reopenedSummary.history.baselineEvidencePreserved).toBe(true);
     expect(reopenedSummary.history.baselineFindingFingerprints.length).toBeGreaterThan(0);
     expect(reopenedSummary.history.currentFindingFingerprints.length).toBeGreaterThan(0);
@@ -210,19 +224,23 @@ describe('Regression testing (e2e)', () => {
       ),
     ).toBe(true);
     expect(
-      broken.newlyBroken.some((item) => item.classification === 'regression' && item.category === 'form'),
+      broken.newlyBroken.some(
+        (item) => item.classification === 'regression' && item.category === 'form',
+      ),
     ).toBe(true);
     expect(
-      broken.newlyBroken.some((item) => item.classification === 'regression' && item.category === 'api'),
+      broken.newlyBroken.some(
+        (item) => item.classification === 'regression' && item.category === 'api',
+      ),
     ).toBe(true);
     expect(broken.regressions.length).toBeGreaterThan(0);
 
-    const firstFindings = (
-      await request(app.getHttpServer()).get('/findings').query({ scanId: first.id }).expect(200)
-    ).body as FindingBody[];
+    const firstFindings = await listAll<FindingBody>(app, '/findings', { scanId: first.id });
     const withEvidence = firstFindings.find((finding) => finding.evidence.length > 0);
     expect(withEvidence).toBeDefined();
-    expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(true);
+    expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(
+      true,
+    );
   });
 
   async function createApplication(): Promise<string> {
@@ -256,8 +274,7 @@ describe('Regression testing (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }

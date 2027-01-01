@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { DiscoveryService } from '../src/discovery/discovery.service.js';
@@ -110,9 +111,13 @@ describe('Discovery (e2e)', () => {
     });
     expect(persistedRoutes).toHaveLength(finished.routes.length);
     expect(persistedElements.length).toBeGreaterThan(0);
-    expect(new Set(persistedElements.map((element) => `${element.routeId}:${element.role}:${element.selectorHint}`)).size).toBe(
-      persistedElements.length,
-    );
+    expect(
+      new Set(
+        persistedElements.map(
+          (element) => `${element.routeId}:${element.role}:${element.selectorHint}`,
+        ),
+      ).size,
+    ).toBe(persistedElements.length);
   });
 
   it('does not duplicate routes when the same application is discovered again', async () => {
@@ -188,8 +193,7 @@ describe('Discovery (e2e)', () => {
   async function waitForDiscovery(id: string): Promise<DiscoveryBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as DiscoveryBody;
+      const body = await readScanDetails<DiscoveryBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }
@@ -201,8 +205,8 @@ describe('Discovery (e2e)', () => {
   async function waitForStatus(id: string, statuses: string[]): Promise<void> {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      if (statuses.includes((response.body as DiscoveryBody).status)) {
+      const response = { body: await readScanDetails<DiscoveryBody>(app, id) };
+      if (statuses.includes(response.body.status)) {
         return;
       }
       await delay(50);

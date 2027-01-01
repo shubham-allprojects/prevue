@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -95,50 +96,74 @@ describe('Security testing (e2e)', () => {
   it('records passing HTTP security checks on a hardened fixture', async () => {
     const scan = await runScan(`${origin}/secure`);
     expect(scan.status).toBe('completed');
-    expect(scan.testResults.some((result) => result.checkId === 'sec.tls.protocol' && result.outcome === 'untested')).toBe(
-      true,
-    );
     expect(
-      scan.testResults.some((result) => result.checkId === 'sec.headers.csp_missing' && result.outcome === 'pass'),
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.tls.protocol' && result.outcome === 'untested',
+      ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'sec.cookie.httponly_missing' && result.outcome === 'pass'),
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.headers.csp_missing' && result.outcome === 'pass',
+      ),
     ).toBe(true);
-    expect(scan.testResults.some((result) => result.checkId === 'sec.mixed_content' && result.outcome === 'untested')).toBe(
-      true,
-    );
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.cookie.httponly_missing' && result.outcome === 'pass',
+      ),
+    ).toBe(true);
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.mixed_content' && result.outcome === 'untested',
+      ),
+    ).toBe(true);
 
-    const findings = (
-      await request(app.getHttpServer()).get('/findings').query({ scanId: scan.id, module: 'security' }).expect(200)
-    ).body as FindingBody[];
+    const findings = await listAll<FindingBody>(app, '/findings', {
+      scanId: scan.id,
+      module: 'security',
+    });
     expect(findings.every((finding) => finding.module === 'security')).toBe(true);
-    expect(findings.some((finding) => finding.fingerprint.startsWith('sec.headers.csp_missing:'))).toBe(false);
+    expect(
+      findings.some((finding) => finding.fingerprint.startsWith('sec.headers.csp_missing:')),
+    ).toBe(false);
   });
 
   it('stores redacted findings for a misconfigured fixture and prevents duplicates', async () => {
     const scan = await runScan(`${origin}/insecure`);
     expect(scan.status).toBe('completed');
     expect(
-      scan.testResults.some((result) => result.checkId === 'sec.headers.csp_missing' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.headers.csp_missing' && result.outcome === 'fail',
+      ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'sec.cookie.httponly_missing' && result.outcome === 'fail'),
-    ).toBe(true);
-    expect(scan.testResults.some((result) => result.checkId === 'sec.redirect.open' && result.outcome === 'fail')).toBe(
-      true,
-    );
-    expect(
-      scan.testResults.some((result) => result.checkId === 'sec.dependency.vulnerable' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.cookie.httponly_missing' && result.outcome === 'fail',
+      ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'sec.sensitive.credential' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.redirect.open' && result.outcome === 'fail',
+      ),
+    ).toBe(true);
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.dependency.vulnerable' && result.outcome === 'fail',
+      ),
+    ).toBe(true);
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'sec.sensitive.credential' && result.outcome === 'fail',
+      ),
     ).toBe(true);
 
-    const findings = (
-      await request(app.getHttpServer()).get('/findings').query({ scanId: scan.id, module: 'security' }).expect(200)
-    ).body as FindingBody[];
+    const findings = await listAll<FindingBody>(app, '/findings', {
+      scanId: scan.id,
+      module: 'security',
+    });
     expect(findings.length).toBeGreaterThan(0);
-    expect(findings.some((finding) => finding.severity === 'high' || finding.severity === 'medium')).toBe(true);
+    expect(
+      findings.some((finding) => finding.severity === 'high' || finding.severity === 'medium'),
+    ).toBe(true);
     expect(findings.every((finding) => finding.reproductionSteps.length > 0)).toBe(true);
     expect(new Set(findings.map((finding) => finding.fingerprint)).size).toBe(findings.length);
 
@@ -148,7 +173,9 @@ describe('Security testing (e2e)', () => {
 
     const withEvidence = findings.find((finding) => finding.evidence.length > 0);
     expect(withEvidence).toBeDefined();
-    expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(true);
+    expect(existsSync(resolve(getEvidenceDir(), withEvidence!.evidence[0].relativePath))).toBe(
+      true,
+    );
     for (const finding of findings) {
       for (const item of finding.evidence) {
         const contents = readFileSync(resolve(getEvidenceDir(), item.relativePath), 'utf8');
@@ -158,7 +185,9 @@ describe('Security testing (e2e)', () => {
     }
 
     const report = await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200);
-    const reportFindings = (report.body as { findings: Array<{ fingerprint: string; module: string }> }).findings;
+    const reportFindings = (
+      report.body as { findings: Array<{ fingerprint: string; module: string }> }
+    ).findings;
     expect(reportFindings.some((finding) => finding.module === 'security')).toBe(true);
   });
 
@@ -188,8 +217,7 @@ describe('Security testing (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }

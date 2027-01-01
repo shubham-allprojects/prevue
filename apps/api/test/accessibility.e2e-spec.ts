@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -94,14 +95,19 @@ describe('Accessibility testing (e2e)', () => {
     const accessible = await runScan(`${origin}/accessible`);
     expect(accessible.status).toBe('completed');
     expect(
-      accessible.testResults.some((result) => result.checkId === 'a11y.audit' && result.outcome === 'pass'),
+      accessible.testResults.some(
+        (result) => result.checkId === 'a11y.audit' && result.outcome === 'pass',
+      ),
     ).toBe(true);
 
     const inaccessible = await runScan(`${origin}/inaccessible`);
     expect(inaccessible.status).toBe('completed');
     expect(
       inaccessible.testResults.some(
-        (result) => result.checkId.startsWith('a11y.') && result.checkId !== 'a11y.audit' && result.outcome === 'fail',
+        (result) =>
+          result.checkId.startsWith('a11y.') &&
+          result.checkId !== 'a11y.audit' &&
+          result.outcome === 'fail',
       ),
     ).toBe(true);
     expect(
@@ -114,24 +120,28 @@ describe('Accessibility testing (e2e)', () => {
       ),
     ).toBe(true);
 
-    const findings = (
-      await request(app.getHttpServer())
-        .get('/findings')
-        .query({ scanId: inaccessible.id, module: 'accessibility' })
-        .expect(200)
-    ).body as FindingBody[];
+    const findings = await listAll<FindingBody>(app, '/findings', {
+      scanId: inaccessible.id,
+      module: 'accessibility',
+    });
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every((finding) => finding.classification === 'confirmed_defect')).toBe(true);
-    expect(findings.every((finding) => finding.assumptions.some((item) => item.includes('WCAG')))).toBe(true);
+    expect(
+      findings.every((finding) => finding.assumptions.some((item) => item.includes('WCAG'))),
+    ).toBe(true);
     const fingerprints = findings.map((finding) => finding.fingerprint);
     expect(new Set(fingerprints).size).toBe(fingerprints.length);
 
-    const withEvidence = findings.find((finding) => finding.evidence.some((item) => item.type === 'snapshot'));
+    const withEvidence = findings.find((finding) =>
+      finding.evidence.some((item) => item.type === 'snapshot'),
+    );
     expect(withEvidence).toBeDefined();
     const snapshot = withEvidence?.evidence.find((item) => item.type === 'snapshot');
     expect(snapshot).toBeDefined();
     expect(existsSync(resolve(getEvidenceDir(), snapshot!.relativePath))).toBe(true);
-    const payload = JSON.parse(readFileSync(resolve(getEvidenceDir(), snapshot!.relativePath), 'utf8')) as {
+    const payload = JSON.parse(
+      readFileSync(resolve(getEvidenceDir(), snapshot!.relativePath), 'utf8'),
+    ) as {
       selector: string;
       help: string;
       helpUrl: string;
@@ -158,12 +168,10 @@ describe('Accessibility testing (e2e)', () => {
     const second = await startScan(applicationId, first.id);
     expect(second.status).toBe('completed');
 
-    const firstFindings = (
-      await request(app.getHttpServer())
-        .get('/findings')
-        .query({ scanId: first.id, module: 'accessibility' })
-        .expect(200)
-    ).body as FindingBody[];
+    const firstFindings = await listAll<FindingBody>(app, '/findings', {
+      scanId: first.id,
+      module: 'accessibility',
+    });
     const body = await findingsService.compare({ scanId: second.id, baselineScanId: first.id });
     expect(firstFindings.length).toBeGreaterThan(0);
     expect(body.persistent.some((finding) => finding.module === 'accessibility')).toBe(true);
@@ -173,13 +181,21 @@ describe('Accessibility testing (e2e)', () => {
     const applicationId = await createApplication(`${origin}/cancel`);
     const created = await request(app.getHttpServer())
       .post('/scans')
-      .send({ applicationId, navigationTimeoutMs: 15000, executionTimeoutMs: 30000, maxPages: 5, maxDepth: 2 })
+      .send({
+        applicationId,
+        navigationTimeoutMs: 15000,
+        executionTimeoutMs: 30000,
+        maxPages: 5,
+        maxDepth: 2,
+      })
       .expect(201);
 
     const scanId = (created.body as ScanBody).id;
     await waitForStage(scanId, 'accessibility');
 
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect((cancelled.body as ScanBody).status).toBe('cancelled');
     expect(scansService.isBrowserOpen()).toBe(false);
   });
@@ -218,8 +234,7 @@ describe('Accessibility testing (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }
@@ -231,9 +246,12 @@ describe('Accessibility testing (e2e)', () => {
   async function waitForStage(id: string, stage: string): Promise<void> {
     const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
-      if (body.currentStage === stage || body.status === 'cancelled' || body.status === 'completed') {
+      const body = await readScanDetails<ScanBody>(app, id);
+      if (
+        body.currentStage === stage ||
+        body.status === 'cancelled' ||
+        body.status === 'completed'
+      ) {
         return;
       }
       await delay(50);
@@ -247,7 +265,10 @@ function handleFixtureRequest(req: IncomingMessage, res: ServerResponse): void {
 
   if (url.startsWith('/slow')) {
     setTimeout(() => {
-      sendHtml(res, '<html lang="en"><head><title>Slow</title></head><body><h1>Slow</h1></body></html>');
+      sendHtml(
+        res,
+        '<html lang="en"><head><title>Slow</title></head><body><h1>Slow</h1></body></html>',
+      );
     }, 4000);
     return;
   }

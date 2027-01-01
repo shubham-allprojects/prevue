@@ -1,10 +1,15 @@
 import { BadRequestException } from '@nestjs/common';
-import { paginateItems, resolvePagination, wantsPagination } from './pagination.js';
+import { paginateItems, resolvePagination } from './pagination.js';
 
 describe('pagination', () => {
-  it('keeps unpaginated requests unchanged', () => {
-    expect(wantsPagination({})).toBe(false);
-    expect(paginateItems(['a', 'b'], {})).toEqual(['a', 'b']);
+  it('defaults to the first page when page and limit are omitted', () => {
+    expect(resolvePagination({})).toEqual({ page: 1, limit: 10, skip: 0 });
+    expect(paginateItems(['a', 'b'], {})).toEqual({
+      items: ['a', 'b'],
+      page: 1,
+      limit: 10,
+      total: 2,
+    });
   });
 
   it('returns a page of items with totals', () => {

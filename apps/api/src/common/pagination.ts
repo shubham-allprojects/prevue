@@ -15,10 +15,6 @@ export type PaginatedResult<T> = {
   total: number;
 };
 
-export function wantsPagination(query: PageQuery): boolean {
-  return query.page !== undefined || query.limit !== undefined;
-}
-
 export function resolvePagination(query: PageQuery): { page: number; limit: number; skip: number } {
   const page = query.page ?? 1;
   const limit = query.limit ?? DEFAULT_PAGE_SIZE;
@@ -31,10 +27,7 @@ export function resolvePagination(query: PageQuery): { page: number; limit: numb
   return { page, limit, skip: (page - 1) * limit };
 }
 
-export function paginateItems<T>(items: T[], query: PageQuery): T[] | PaginatedResult<T> {
-  if (!wantsPagination(query)) {
-    return items;
-  }
+export function paginateItems<T>(items: T[], query: PageQuery): PaginatedResult<T> {
   const { page, limit, skip } = resolvePagination(query);
   return {
     items: items.slice(skip, skip + limit),

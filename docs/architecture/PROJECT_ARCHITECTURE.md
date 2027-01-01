@@ -7,14 +7,14 @@ Prevue inspects a running web application, executes deterministic browser and AP
 
 ## Current baseline
 
-| Surface | Location | Runtime | Current behavior |
-| --- | --- | --- | --- |
-| Web | `apps/web` | Next.js 16, React 19, TypeScript, Tailwind CSS, shadcn/ui | URL scan home, scan results, findings, evidence, and report export on `http://localhost:3100` |
-| API | `apps/api` | NestJS 12, Node.js, TypeScript, REST | Scan lifecycle, detection engines, findings, evidence, reports, and `GET /health` on `http://localhost:3101` |
-| Shared code | `packages` | reserved | empty |
-| Docs | `docs` | markdown | architecture and MVP notes |
+| Surface     | Location   | Runtime                                                   | Current behavior                                                                                             |
+| ----------- | ---------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Web         | `apps/web` | Next.js 16, React 19, TypeScript, Tailwind CSS, shadcn/ui | URL scan home, scan results, findings, evidence, and report export on `http://localhost:3100`                |
+| API         | `apps/api` | NestJS 12, Node.js, TypeScript, REST                      | Scan lifecycle, detection engines, findings, evidence, reports, and `GET /health` on `http://localhost:3101` |
+| Shared code | `packages` | reserved                                                  | empty                                                                                                        |
+| Docs        | `docs`     | markdown                                                  | architecture and MVP notes                                                                                   |
 
-Development servers bind to localhost. SQLite, Playwright, the scan pipeline, and the product UI are implemented. OpenAI analysis remains optional and deferred unless configured.
+Development servers bind to localhost. SQLite, Playwright, the scan pipeline, and the product UI are implemented. AI Advanced Scan is optional and runs only when OpenAI is configured. There is no separate finding-analysis API.
 
 ## System context
 
@@ -47,12 +47,11 @@ SQLite is the MVP store because Prevue is a local single-operator tool. Evidence
 
 `apps/web` is the operator console. It uses App Router Server Components by default and Client Components only for forms, polling, and interactive review.
 
-| Area | Responsibility |
-| --- | --- |
-| Home | Accept a URL, start a scan, and show previous scan history |
-| Scan results | Show progress, pause, resume, cancel, findings, and evidence |
-| Reports | Download JSON and HTML reports for a finished scan |
-| Investigation | Optional AI explanation of an existing finding; currently deferred |
+| Area         | Responsibility                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------- |
+| Home         | Accept a URL, start a scan, and show previous scan history                                                    |
+| Scan results | Show progress, pause, resume, cancel, findings, evidence, and AI Advanced Scan results when that mode is used |
+| Reports      | Download JSON and HTML reports for a finished scan                                                            |
 
 The frontend calls only the NestJS REST API. It does not execute checks, write evidence, or open the SQLite file.
 
@@ -60,21 +59,21 @@ The frontend calls only the NestJS REST API. It does not execute checks, write e
 
 `apps/api` is a modular monolith. Each NestJS module owns one responsibility and talks to other modules through exported services, not through extra network hops.
 
-| Module | Responsibility |
-| --- | --- |
-| `health` | Process liveness |
-| `applications` | Target registration, base URL validation, scan defaults |
-| `scans` | Scan lifecycle, configuration snapshot, status, cancellation, re-run |
-| `runner` | In-process scan orchestration and stage sequencing |
-| `discovery` | Same-origin route crawl and interactive-element inventory |
-| `browser` | Playwright session, navigation, UI checks, screenshots, console and network capture |
-| `api-verification` | Direct HTTP checks against configured or discovered endpoints |
-| `cross-layer` | Correlation of UI actions with observed API calls and outcomes |
-| `evidence` | Persist screenshots, logs, request/response captures, and hashes |
-| `findings` | Deterministic classification, severity, fingerprinting, and deduplication |
-| `reports` | Readiness summary generated from stored scan results |
-| `history` | Prior scans, re-run comparison, and fix verification |
-| `ai-investigation` | Optional commentary on an existing finding; never required to create one |
+| Module             | Responsibility                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| `health`           | Application, database and storage health, plus local metrics                        |
+| `applications`     | Target registration, base URL validation, scan defaults                             |
+| `scans`            | Scan lifecycle, configuration snapshot, status, cancellation, re-run                |
+| `runner`           | In-process scan orchestration and stage sequencing                                  |
+| `discovery`        | Same-origin route crawl and interactive-element inventory                           |
+| `browser`          | Playwright session, navigation, UI checks, screenshots, console and network capture |
+| `api-verification` | Direct HTTP checks against configured or discovered endpoints                       |
+| `cross-layer`      | Correlation of UI actions with observed API calls and outcomes                      |
+| `evidence`         | Persist screenshots, logs, request/response captures, and hashes                    |
+| `findings`         | Deterministic classification, severity, fingerprinting, and deduplication           |
+| `reports`          | Readiness summary generated from stored scan results                                |
+| `history`          | Prior scans, re-run comparison, and fix verification                                |
+| `ai-scan`          | Optional AI Advanced Scan that explores the target when OpenAI is configured        |
 
 `packages` stays unused until a contract is genuinely shared by web and API.
 
@@ -109,20 +108,20 @@ Stage order:
 
 The runner executes one scan at a time in MVP. A second launch request is rejected while a scan is `queued`, `running`, or `paused`. Pause waits for a safe checkpoint. Resume continues the same in-process execution. Cancellation stops Playwright work and marks the scan `cancelled` without deleting collected evidence.
 
-There is no external queue. Job state lives in SQLite so a process restart can mark an interrupted `queued`, `running`, or `paused` scan as `failed` with a recorded reason. Browser sessions are not restored after a restart.
+There is no external queue. Job state lives in SQLite. After a process restart, Prevue resumes one interrupted scan and marks any other interrupted scans failed. Browser sessions are not restored after a restart.
 
 ## Evidence collection
 
 Every finding must point to stored evidence. A finding without evidence is not created.
 
-| Evidence type | Source | Storage |
-| --- | --- | --- |
-| Screenshot | Playwright | file + DB row |
-| Console log | Playwright page events | file or JSON row |
-| Network entry | Playwright request/response | structured row, bodies truncated |
-| Page snapshot | Discovery and browser stages | structured row |
-| API exchange | API verification | structured row, bodies truncated |
-| Correlation record | Cross-layer stage | structured row |
+| Evidence type      | Source                       | Storage                          |
+| ------------------ | ---------------------------- | -------------------------------- |
+| Screenshot         | Playwright                   | file + DB row                    |
+| Console log        | Playwright page events       | file or JSON row                 |
+| Network entry      | Playwright request/response  | structured row, bodies truncated |
+| Page snapshot      | Discovery and browser stages | structured row                   |
+| API exchange       | API verification             | structured row, bodies truncated |
+| Correlation record | Cross-layer stage            | structured row                   |
 
 Evidence paths are relative to a configured local directory. Each file stores size, content type, and SHA-256. Secrets, cookies, and authorization headers are redacted before persistence.
 
@@ -132,16 +131,16 @@ Prisma owns schema and migrations. SQLite is accessed only through Prisma from t
 
 Core entities:
 
-- `Application`: name, base URL, optional API base URL, created timestamps
-- `Scan`: application, status, config snapshot, parent scan for re-runs, started and finished timestamps
+- `AppIdentity`: stored owner name
+- `TargetApplication`: name, base URL, optional API base URL, created timestamps
+- `Scan`: application, status, config snapshot, parent scan for re-runs, recycle-bin timestamps, started and finished timestamps
 - `DiscoveredRoute`: scan, URL, status, title, discovery source
 - `DiscoveredElement`: scan, route, role, name, selector hint, interactivity
-- `ObservedEndpoint`: scan, method, URL, status, source (`browser` or `direct`)
-- `CheckResult`: scan, check id, target, outcome (`pass`, `fail`, `error`, `skipped`)
+- `TestResult`: scan, check id, target, outcome (`pass`, `fail`, `error`, `skipped`, `potential_issue`, `untested`)
 - `Evidence`: scan, type, path or payload reference, hash, redaction flag
-- `Finding`: scan, fingerprint, module, severity, title, status, evidence links
-- `Report`: scan, readiness verdict, counts, generated timestamp
-- `InvestigationNote`: optional AI or operator note attached to a finding
+- `Finding`: scan, fingerprint, module, severity, title, status, comparison, evidence links
+- `Report`: scan, readiness verdict, payload, generated timestamp
+- `AiScanUsage`: optional AI Advanced Scan token, cost, and progress counters
 
 Indexes follow access patterns: scans by application and created time, findings by scan and severity, fingerprints by application for re-run comparison.
 
@@ -174,7 +173,7 @@ Cross-layer checks:
 - successful UI confirmation with a failed or missing API mutation
 - API success with no corresponding UI update when that update is part of the recorded flow
 
-AI may later explain a finding. It does not create, suppress, or change severity of a deterministic finding in MVP.
+AI Advanced Scan may add its own findings after reproduction. It does not replace the deterministic checks.
 
 ## Security and operating constraints
 

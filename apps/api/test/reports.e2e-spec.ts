@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -46,7 +47,13 @@ type ReportBody = {
   findingsByClassification: Record<string, unknown[]>;
   coverage: { untestedAreas: string[]; untestedElements: string[]; uncoveredRoutes: string[] };
   regressionCounts: { introduced: number; persistent: number; resolved: number; reopened: number };
-  readiness: { verdict: string; blockers: string[]; warnings: string[]; limitations: string[]; disclaimer: string };
+  readiness: {
+    verdict: string;
+    blockers: string[];
+    warnings: string[];
+    limitations: string[];
+    disclaimer: string;
+  };
 };
 
 describe('Scan reporting (e2e)', () => {
@@ -112,18 +119,26 @@ describe('Scan reporting (e2e)', () => {
     const scan = await runScan(`${origin}/app`);
     expect(scan.status).toBe('completed');
 
-    const report = (await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200)).body as ReportBody;
+    const report = (await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200))
+      .body as ReportBody;
     expect(report.scanId).toBe(scan.id);
     expect(report.modules.map((module) => module.id)).toEqual(MODULES);
     expect(report.checks.total).toBe(
-      report.checks.passed + report.checks.failed + report.checks.potential + report.checks.untested,
+      report.checks.passed +
+        report.checks.failed +
+        report.checks.potential +
+        report.checks.untested,
     );
     expect(report.checks.untested).toBeGreaterThan(0);
     expect(report.coverage.untestedAreas.length).toBeGreaterThan(0);
-    expect(report.readiness.disclaimer).toContain('does not establish complete application correctness');
+    expect(report.readiness.disclaimer).toContain(
+      'does not establish complete application correctness',
+    );
     expect(report.readiness.verdict).not.toBe('ready');
     expect(report.executiveSummary?.statement.length).toBeGreaterThan(0);
-    expect(Object.keys(report.findingsBySeverity).length + report.findings.length).toBeGreaterThan(0);
+    expect(Object.keys(report.findingsBySeverity).length + report.findings.length).toBeGreaterThan(
+      0,
+    );
     if (report.findings.length > 0) {
       expect(report.findings[0]?.reproductionSteps.length).toBeGreaterThan(0);
       expect(report.findings[0]?.expectedBehavior?.length).toBeGreaterThan(0);
@@ -131,10 +146,16 @@ describe('Scan reporting (e2e)', () => {
       expect(Object.keys(report.findingsByClassification).length).toBeGreaterThan(0);
     }
 
-    const jsonExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.json`).expect(200);
+    const jsonExport = await request(app.getHttpServer())
+      .get(`/scans/${scan.id}/report.json`)
+      .expect(200);
     expect(jsonExport.headers['content-disposition']).toContain('attachment');
     const exported = JSON.parse(jsonExport.text) as ReportBody;
-    expect(exported).toMatchObject({ scanId: scan.id, scanStatus: 'completed', verdict: report.verdict });
+    expect(exported).toMatchObject({
+      scanId: scan.id,
+      scanStatus: 'completed',
+      verdict: report.verdict,
+    });
     expect(exported.findings.length).toBeGreaterThan(0);
     for (const finding of exported.findings) {
       expect(finding).toMatchObject({
@@ -146,20 +167,26 @@ describe('Scan reporting (e2e)', () => {
       expect(finding).toHaveProperty('affectedUrl');
     }
 
-    const htmlExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.html`).expect(200);
+    const htmlExport = await request(app.getHttpServer())
+      .get(`/scans/${scan.id}/report.html`)
+      .expect(200);
     expect(htmlExport.headers['content-disposition']).toContain('attachment');
     expect(htmlExport.text).toContain('Prevue fix report');
     expect(htmlExport.text).toContain('Expected behaviour');
     expect(htmlExport.text).toContain('Problems found');
 
-    const pdfExport = await request(app.getHttpServer()).get(`/scans/${scan.id}/report.pdf`).expect(200);
+    const pdfExport = await request(app.getHttpServer())
+      .get(`/scans/${scan.id}/report.pdf`)
+      .expect(200);
     expect(pdfExport.headers['content-type']).toContain('application/pdf');
     expect(pdfExport.headers['content-disposition']).toContain('attachment');
     expect((pdfExport.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
 
     const stored = await prisma.report.findUnique({ where: { scanId: scan.id } });
     expect(stored).not.toBeNull();
-    const historical = (await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200)).body as ReportBody;
+    const historical = (
+      await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200)
+    ).body as ReportBody;
     expect(historical.generatedAt).toBe(report.generatedAt);
   });
 
@@ -167,7 +194,8 @@ describe('Scan reporting (e2e)', () => {
     const scan = await runScan('http://127.0.0.1:1', 2000);
     expect(scan.status).toBe('failed');
 
-    const report = (await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200)).body as ReportBody;
+    const report = (await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200))
+      .body as ReportBody;
     expect(report.scanStatus).toBe('failed');
     expect(report.verdict).toBe('not_ready');
     expect(report.readiness.blockers.length).toBeGreaterThan(0);
@@ -184,13 +212,18 @@ describe('Scan reporting (e2e)', () => {
     const scanId = (created.body as ScanBody).id;
     await waitForRoute(scanId);
 
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect((cancelled.body as ScanBody).status).toBe('cancelled');
 
-    const report = (await request(app.getHttpServer()).get(`/scans/${scanId}/report`).expect(200)).body as ReportBody;
+    const report = (await request(app.getHttpServer()).get(`/scans/${scanId}/report`).expect(200))
+      .body as ReportBody;
     expect(report.scanStatus).toBe('cancelled');
     expect(report.verdict).toBe('not_ready');
-    expect(report.modules.some((module) => module.id === 'regression' && module.status === 'not_run')).toBe(true);
+    expect(
+      report.modules.some((module) => module.id === 'regression' && module.status === 'not_run'),
+    ).toBe(true);
     expect(report.readiness.blockers.some((item) => item.includes('cancelled'))).toBe(true);
     expect(report.coverage.untestedAreas.some((item) => item.includes('did not run'))).toBe(true);
     expect(report.readiness.verdict).toBe('not_ready');
@@ -227,8 +260,7 @@ describe('Scan reporting (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }
@@ -245,7 +277,11 @@ describe('Scan reporting (e2e)', () => {
         return;
       }
       const scan = await prisma.scan.findUnique({ where: { id: scanId } });
-      if (scan?.status === 'failed' || scan?.status === 'cancelled' || scan?.status === 'completed') {
+      if (
+        scan?.status === 'failed' ||
+        scan?.status === 'cancelled' ||
+        scan?.status === 'completed'
+      ) {
         return;
       }
       await delay(150);

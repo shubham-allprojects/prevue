@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -86,7 +87,9 @@ describe('Cross-layer verification (e2e)', () => {
       ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'pass'),
+      scan.testResults.some(
+        (result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'pass',
+      ),
     ).toBe(true);
 
     const findings = await prisma.finding.findMany({
@@ -104,10 +107,14 @@ describe('Cross-layer verification (e2e)', () => {
       ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'fail',
+      ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'flow.correlated_failures' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'flow.correlated_failures' && result.outcome === 'fail',
+      ),
     ).toBe(true);
 
     const findings = await prisma.finding.findMany({
@@ -119,27 +126,37 @@ describe('Cross-layer verification (e2e)', () => {
     expect(new Set(fingerprints).size).toBe(fingerprints.length);
     expect(findings.some((finding) => finding.classification === 'confirmed_defect')).toBe(true);
 
-    const falseSuccess = findings.find((finding) => finding.fingerprint.startsWith('flow.ui_success_api_failed:'));
+    const falseSuccess = findings.find((finding) =>
+      finding.fingerprint.startsWith('flow.ui_success_api_failed:'),
+    );
     expect(falseSuccess).toBeDefined();
     expect(falseSuccess?.evidence.length).toBeGreaterThan(0);
     expect(falseSuccess?.evidence.some((item) => item.type === 'correlation')).toBe(true);
-    expect(falseSuccess?.evidence.some((item) => item.type === 'screenshot' || item.type === 'snapshot')).toBe(true);
+    expect(
+      falseSuccess?.evidence.some((item) => item.type === 'screenshot' || item.type === 'snapshot'),
+    ).toBe(true);
 
     const correlation = falseSuccess?.evidence.find((item) => item.type === 'correlation');
     expect(correlation).toBeDefined();
-    const payload = JSON.parse(readFileSync(resolve(getEvidenceDir(), correlation!.relativePath), 'utf8')) as {
+    const payload = JSON.parse(
+      readFileSync(resolve(getEvidenceDir(), correlation!.relativePath), 'utf8'),
+    ) as {
       steps: string[];
       requests: Array<{ method: string; status: number | null }>;
     };
     expect(payload.steps.length).toBeGreaterThan(0);
-    expect(payload.requests.some((item) => item.method === 'POST' && item.status === 500)).toBe(true);
+    expect(payload.requests.some((item) => item.method === 'POST' && item.status === 500)).toBe(
+      true,
+    );
   });
 
   it('records a confirmed persistence failure when the UI reports an error and the save request fails', async () => {
     const scan = await runScan(`${origin}/persist-fail`);
     expect(scan.status).toBe('completed');
     expect(
-      scan.testResults.some((result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'fail',
+      ),
     ).toBe(true);
     expect(
       scan.testResults.some(
@@ -150,7 +167,9 @@ describe('Cross-layer verification (e2e)', () => {
     const findings = await prisma.finding.findMany({
       where: { scanId: scan.id, module: 'cross_layer', classification: 'confirmed_defect' },
     });
-    expect(findings.some((finding) => finding.fingerprint.startsWith('flow.persistence_failed:'))).toBe(true);
+    expect(
+      findings.some((finding) => finding.fingerprint.startsWith('flow.persistence_failed:')),
+    ).toBe(true);
   });
 
   it('marks a success message without an API request as a potential incomplete interaction', async () => {
@@ -158,18 +177,23 @@ describe('Cross-layer verification (e2e)', () => {
     expect(scan.status).toBe('completed');
     expect(
       scan.testResults.some(
-        (result) => result.checkId === 'flow.incomplete_interaction' && result.outcome === 'potential_issue',
+        (result) =>
+          result.checkId === 'flow.incomplete_interaction' && result.outcome === 'potential_issue',
       ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'flow.persistence_failed' && result.outcome === 'fail',
+      ),
     ).toBe(false);
 
     const findings = await prisma.finding.findMany({
       where: { scanId: scan.id, module: 'cross_layer' },
     });
     expect(findings.some((finding) => finding.classification === 'potential_issue')).toBe(true);
-    expect(findings.some((finding) => finding.fingerprint.startsWith('flow.persistence_failed:'))).toBe(false);
+    expect(
+      findings.some((finding) => finding.fingerprint.startsWith('flow.persistence_failed:')),
+    ).toBe(false);
   });
 
   async function runScan(baseUrl: string): Promise<ScanBody> {
@@ -194,8 +218,7 @@ describe('Cross-layer verification (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }

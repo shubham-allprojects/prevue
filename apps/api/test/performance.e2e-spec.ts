@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -98,16 +99,19 @@ describe('Performance testing (e2e)', () => {
     const fast = await runScan(`${origin}/fast`);
     expect(fast.status).toBe('completed');
     expect(fast.testResults.some((result) => result.checkId === 'perf.audit')).toBe(true);
-    expect(fast.testResults.some((result) => result.checkId === 'perf.lcp' && result.outcome !== 'error')).toBe(
-      true,
-    );
+    expect(
+      fast.testResults.some(
+        (result) => result.checkId === 'perf.lcp' && result.outcome !== 'error',
+      ),
+    ).toBe(true);
 
     const slow = await runScan(`${origin}/slow`);
     expect(slow.status).toBe('completed');
     expect(
       slow.testResults.some(
         (result) =>
-          (result.checkId === 'perf.lcp' || result.checkId === 'perf.fcp') && result.outcome === 'fail',
+          (result.checkId === 'perf.lcp' || result.checkId === 'perf.fcp') &&
+          result.outcome === 'fail',
       ),
     ).toBe(true);
 
@@ -122,22 +126,24 @@ describe('Performance testing (e2e)', () => {
     ) as MetricPayload;
     expect(payload.measurementType).toBe('laboratory');
     expect(payload.disclaimer.toLowerCase()).toContain('not real-user');
-    expect(payload.metrics.some((item) => item.id === 'largest-contentful-paint' && item.available)).toBe(true);
-    expect(payload.metrics.some((item) => item.id === 'interaction-to-next-paint' && item.available === false)).toBe(
-      true,
-    );
+    expect(
+      payload.metrics.some((item) => item.id === 'largest-contentful-paint' && item.available),
+    ).toBe(true);
+    expect(
+      payload.metrics.some(
+        (item) => item.id === 'interaction-to-next-paint' && item.available === false,
+      ),
+    ).toBe(true);
 
-    const findings = (
-      await request(app.getHttpServer())
-        .get('/findings')
-        .query({ scanId: slow.id, module: 'performance' })
-        .expect(200)
-    ).body as FindingBody[];
+    const findings = await listAll<FindingBody>(app, '/findings', {
+      scanId: slow.id,
+      module: 'performance',
+    });
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.every((finding) => finding.classification === 'confirmed_defect')).toBe(true);
-    expect(findings.every((finding) => finding.assumptions.some((item) => item.includes('laboratory')))).toBe(
-      true,
-    );
+    expect(
+      findings.every((finding) => finding.assumptions.some((item) => item.includes('laboratory'))),
+    ).toBe(true);
     const fingerprints = findings.map((finding) => finding.fingerprint);
     expect(new Set(fingerprints).size).toBe(fingerprints.length);
     expect(findings.some((finding) => finding.evidence.length > 0)).toBe(true);
@@ -160,13 +166,21 @@ describe('Performance testing (e2e)', () => {
     const applicationId = await createApplication(`${origin}/cancel`);
     const created = await request(app.getHttpServer())
       .post('/scans')
-      .send({ applicationId, navigationTimeoutMs: 15000, executionTimeoutMs: 60000, maxPages: 5, maxDepth: 2 })
+      .send({
+        applicationId,
+        navigationTimeoutMs: 15000,
+        executionTimeoutMs: 60000,
+        maxPages: 5,
+        maxDepth: 2,
+      })
       .expect(201);
 
     const scanId = (created.body as ScanBody).id;
     await waitForStage(scanId, 'performance');
 
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect((cancelled.body as ScanBody).status).toBe('cancelled');
     expect(scansService.isBrowserOpen()).toBe(false);
   });
@@ -196,8 +210,7 @@ describe('Performance testing (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }
@@ -209,9 +222,12 @@ describe('Performance testing (e2e)', () => {
   async function waitForStage(id: string, stage: string): Promise<void> {
     const deadline = Date.now() + 40000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
-      if (body.currentStage === stage || body.status === 'cancelled' || body.status === 'completed') {
+      const body = await readScanDetails<ScanBody>(app, id);
+      if (
+        body.currentStage === stage ||
+        body.status === 'cancelled' ||
+        body.status === 'completed'
+      ) {
         return;
       }
       await delay(50);
@@ -229,7 +245,10 @@ function handleFixtureRequest(req: IncomingMessage, res: ServerResponse): void {
 
   if (url.startsWith('/slow')) {
     setTimeout(() => {
-      sendHtml(res, '<html lang="en"><head><title>Slow</title></head><body><h1>Slow</h1></body></html>');
+      sendHtml(
+        res,
+        '<html lang="en"><head><title>Slow</title></head><body><h1>Slow</h1></body></html>',
+      );
     }, 3500);
     return;
   }
@@ -242,7 +261,10 @@ function handleFixtureRequest(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
-  sendHtml(res, '<html lang="en"><head><title>Fast</title></head><body><h1>Fast</h1></body></html>');
+  sendHtml(
+    res,
+    '<html lang="en"><head><title>Fast</title></head><body><h1>Fast</h1></body></html>',
+  );
 }
 
 function sendHtml(res: ServerResponse, html: string): void {

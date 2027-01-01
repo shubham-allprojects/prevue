@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir } from '../src/database/storage-paths.js';
@@ -78,9 +79,11 @@ describe('Browser testing (e2e)', () => {
   it('records passing checks for a working UI fixture', async () => {
     const scan = await runScan(`${origin}/working`);
     expect(scan.status).toBe('completed');
-    expect(scan.testResults.some((result) => result.checkId === 'button.interaction' && result.outcome === 'pass')).toBe(
-      true,
-    );
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'button.interaction' && result.outcome === 'pass',
+      ),
+    ).toBe(true);
     expect(
       scan.testResults.some(
         (result) => result.checkId === 'link.visible_navigation' && result.outcome === 'pass',
@@ -103,9 +106,11 @@ describe('Browser testing (e2e)', () => {
     const scan = await runScan(`${origin}/broken`);
     expect(scan.status).toBe('completed');
     expect(scan.testResults.some((result) => result.outcome === 'fail')).toBe(true);
-    expect(scan.testResults.some((result) => result.checkId === 'console.error' && result.outcome === 'fail')).toBe(
-      true,
-    );
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'console.error' && result.outcome === 'fail',
+      ),
+    ).toBe(true);
     expect(
       scan.testResults.some(
         (result) => result.checkId === 'network.request_failed' && result.outcome === 'fail',
@@ -145,7 +150,9 @@ describe('Browser testing (e2e)', () => {
     const scanId = (created.body as ScanBody).id;
     await waitForBrowserStage(scanId);
 
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect((cancelled.body as ScanBody).status).toBe('cancelled');
     expect(scansService.isBrowserOpen()).toBe(false);
 
@@ -178,8 +185,7 @@ describe('Browser testing (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }
@@ -191,8 +197,7 @@ describe('Browser testing (e2e)', () => {
   async function waitForBrowserStage(id: string): Promise<void> {
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.currentStage === 'browser' || body.status === 'completed') {
         return;
       }

@@ -5,9 +5,9 @@ import {
   ScanRetentionService,
   type RecycleBinCount,
   type RecycleBinPage,
-  type RecycledScanSummary,
 } from './scan-retention.service.js';
-import { ScansService, type PaginatedScans, ScanDetails, ScanSummary } from './scans.service.js';
+import type { PaginatedScanDetails } from './scan-reads.service.js';
+import { ScansService, type PaginatedScans, ScanSummary } from './scans.service.js';
 
 @Controller('scans')
 export class ScansController {
@@ -17,19 +17,17 @@ export class ScansController {
   ) {}
 
   @Post()
-  create(@Body() dto: CreateScanDto): Promise<ScanDetails> {
+  create(@Body() dto: CreateScanDto): Promise<ScanSummary> {
     return this.scansService.create(dto);
   }
 
   @Get()
-  findAll(@Query() query: ListScansDto): Promise<ScanSummary[] | PaginatedScans> {
+  findAll(@Query() query: ListScansDto): Promise<PaginatedScans> {
     return this.scansService.findAll(query);
   }
 
   @Get('recycle-bin')
-  listRecycled(
-    @Query() query: ListScansDto,
-  ): Promise<RecycledScanSummary[] | RecycleBinPage> {
+  listRecycled(@Query() query: ListScansDto): Promise<RecycleBinPage> {
     return this.scanRetentionService.listRecycled(query);
   }
 
@@ -39,14 +37,14 @@ export class ScansController {
   }
 
   @Get(':id')
-  findOne(
+  async findOne(
     @Param('id') id: string,
     @Query() query: GetScanDto,
-  ): Promise<ScanDetails | ScanSummary> {
+  ): Promise<PaginatedScanDetails | ScanSummary> {
     if (query.view === 'status') {
       return this.scansService.findOne(id, 'status');
     }
-    return this.scansService.findOne(id);
+    return this.scansService.findDetailsPage(id, query);
   }
 
   @Post(':id/restore')
@@ -55,22 +53,22 @@ export class ScansController {
   }
 
   @Post(':id/pause')
-  pause(@Param('id') id: string): Promise<ScanDetails> {
+  pause(@Param('id') id: string): Promise<ScanSummary> {
     return this.scansService.pause(id);
   }
 
   @Post(':id/resume')
-  resume(@Param('id') id: string): Promise<ScanDetails> {
+  resume(@Param('id') id: string): Promise<ScanSummary> {
     return this.scansService.resume(id);
   }
 
   @Post(':id/cancel')
-  cancel(@Param('id') id: string): Promise<ScanDetails> {
+  cancel(@Param('id') id: string): Promise<ScanSummary> {
     return this.scansService.cancel(id);
   }
 
   @Post(':id/retry')
-  retry(@Param('id') id: string): Promise<ScanDetails> {
+  retry(@Param('id') id: string): Promise<ScanSummary> {
     return this.scansService.retry(id);
   }
 }

@@ -1,6 +1,6 @@
 import { createMockData, recycledFixture } from './mock-data.ts';
 import { handleFindingRoutes } from './mock-finding-routes.ts';
-import { jsonResponse } from './mock-responses.ts';
+import { jsonResponse, paginate } from './mock-responses.ts';
 import { handleScanRoutes } from './mock-scan-routes.ts';
 import type {
   MockApplication,
@@ -108,7 +108,7 @@ export class MockPrevueApi {
         return jsonResponse({ name: 'Shubham Parab', label: 'Shubham Parab' });
       }
       if (method === 'GET' && pathname === '/applications') {
-        return jsonResponse(this.applications);
+        return jsonResponse(paginate(this.applications, url.searchParams));
       }
       if (method === 'POST' && pathname === '/applications') {
         const body = JSON.parse(rawBody || '{}') as { name: string; baseUrl: string };

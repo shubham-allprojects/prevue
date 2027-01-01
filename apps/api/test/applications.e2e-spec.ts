@@ -71,8 +71,13 @@ describe('Applications (e2e)', () => {
     });
     expect(persisted?.baseUrl).toBe(created.baseUrl);
 
-    const listResponse = await request(app.getHttpServer()).get('/applications').expect(200);
-    const listed = (listResponse.body as ApplicationBody[]).find((item) => item.id === created.id);
+    const listResponse = await request(app.getHttpServer())
+      .get('/applications')
+      .query({ page: 1, limit: 10 })
+      .expect(200);
+    const listed = (listResponse.body as { items: ApplicationBody[] }).items.find(
+      (item) => item.id === created.id,
+    );
     expect(listed?.name).toBe(created.name);
   });
 
@@ -116,7 +121,10 @@ describe('Applications (e2e)', () => {
       baseUrl: `http://localhost:4180/${suffix}`,
     };
 
-    const created = await request(app.getHttpServer()).post('/applications').send(payload).expect(201);
+    const created = await request(app.getHttpServer())
+      .post('/applications')
+      .send(payload)
+      .expect(201);
     createdIds.push((created.body as ApplicationBody).id);
 
     await request(app.getHttpServer()).post('/applications').send(payload).expect(409);

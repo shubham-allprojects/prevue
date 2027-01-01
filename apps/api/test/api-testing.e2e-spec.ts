@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -95,18 +96,30 @@ describe('API testing (e2e)', () => {
     process.env.API_REQUEST_TIMEOUT_MS = '1000';
     const scan = await runScan(`${origin}/fail`, `${origin}/openapi.json`);
     expect(scan.status).toBe('completed');
-    expect(scan.testResults.some((result) => result.checkId === 'api.unexpected_status' && result.outcome === 'fail')).toBe(
-      true,
-    );
-    expect(scan.testResults.some((result) => result.checkId === 'api.invalid_json' && result.outcome === 'fail')).toBe(
-      true,
-    );
-    expect(scan.testResults.some((result) => result.checkId === 'api.timeout' && result.outcome === 'fail')).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'api.missing_required_field' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'api.unexpected_status' && result.outcome === 'fail',
+      ),
     ).toBe(true);
     expect(
-      scan.testResults.some((result) => result.checkId === 'api.blocked_destination' && result.outcome === 'fail'),
+      scan.testResults.some(
+        (result) => result.checkId === 'api.invalid_json' && result.outcome === 'fail',
+      ),
+    ).toBe(true);
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'api.timeout' && result.outcome === 'fail',
+      ),
+    ).toBe(true);
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'api.missing_required_field' && result.outcome === 'fail',
+      ),
+    ).toBe(true);
+    expect(
+      scan.testResults.some(
+        (result) => result.checkId === 'api.blocked_destination' && result.outcome === 'fail',
+      ),
     ).toBe(true);
 
     const findings = await prisma.finding.findMany({
@@ -145,8 +158,7 @@ describe('API testing (e2e)', () => {
   async function waitForScan(id: string): Promise<ScanBody> {
     const deadline = Date.now() + 120000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.status === 'completed' || body.status === 'failed' || body.status === 'cancelled') {
         return body;
       }

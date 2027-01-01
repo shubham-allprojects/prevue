@@ -1,5 +1,7 @@
 import { Module, ValidationPipe, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
-import { APP_PIPE } from '@nestjs/core';
+import { APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
+import { MetricsInterceptor } from './common/metrics.interceptor.js';
+import { MetricsService } from './common/metrics.service.js';
 import { AiScanModule } from './ai-scan/ai-scan.module.js';
 import { AccessibilityTestingModule } from './accessibility/accessibility.module.js';
 import { ApiTestingModule } from './api-testing/api-testing.module.js';
@@ -41,6 +43,11 @@ import { SecurityTestingModule } from './security/security.module.js';
   controllers: [AppController],
   providers: [
     AppService,
+    MetricsService,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MetricsInterceptor,
+    },
     {
       provide: APP_PIPE,
       useValue: new ValidationPipe({

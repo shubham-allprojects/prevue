@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import type { PaginatedResult } from '../common/pagination.js';
 import { ApplicationsService, TargetApplicationResponse } from './applications.service.js';
 import { CreateTargetApplicationDto } from './dto/create-target-application.dto.js';
+import { ListApplicationsDto } from './dto/list-applications.dto.js';
 
 @Controller('applications')
 export class ApplicationsController {
@@ -12,7 +14,9 @@ export class ApplicationsController {
   }
 
   @Get()
-  findAll(): Promise<TargetApplicationResponse[]> {
-    return this.applicationsService.findAll();
+  findAll(
+    @Query() query: ListApplicationsDto,
+  ): Promise<PaginatedResult<TargetApplicationResponse>> {
+    return this.applicationsService.findAll(query);
   }
 }

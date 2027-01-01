@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import request from 'supertest';
+import { listAll } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { getEvidenceDir, getEvidenceQuarantineDir } from '../src/database/storage-paths.js';
@@ -103,9 +104,9 @@ describe('Scan retention (e2e)', () => {
     expect(overflowScan?.deletedAt).not.toBeNull();
     expect(overflowScan?.purgeAfter).not.toBeNull();
 
-    const listed = await request(app.getHttpServer()).get('/scans').expect(200);
-    expect((listed.body as ScanBody[]).some((scan) => scan.id === overflow.id)).toBe(false);
-    expect((listed.body as ScanBody[]).some((scan) => scan.id === active.id)).toBe(true);
+    const listed = await listAll<ScanBody>(app, '/scans');
+    expect(listed.some((scan) => scan.id === overflow.id)).toBe(false);
+    expect(listed.some((scan) => scan.id === active.id)).toBe(true);
     await request(app.getHttpServer()).get(`/scans/${overflow.id}`).expect(404);
 
     await expectHistoricalScansPreserved();
@@ -148,18 +149,18 @@ describe('Scan retention (e2e)', () => {
     process.env.SCAN_RETENTION_LIMIT = String(visibleBefore);
     await retention.runCleanup();
 
-    const recycled = await request(app.getHttpServer()).get('/scans/recycle-bin').expect(200);
-    expect((recycled.body as RecycledScanBody[]).some((item) => item.id === scan.id)).toBe(true);
+    const recycled = await listAll<RecycledScanBody>(app, '/scans/recycle-bin');
+    expect(recycled.some((item) => item.id === scan.id)).toBe(true);
     await expect(prisma.finding.count({ where: { scanId: scan.id } })).resolves.toBe(1);
     await expect(prisma.report.count({ where: { scanId: scan.id } })).resolves.toBe(1);
     expect(existsSync(evidencePath)).toBe(true);
-    const listedFindings = await request(app.getHttpServer()).get('/findings').expect(200);
-    expect(
-      (listedFindings.body as Array<{ id: string }>).some((item) => item.id === finding.id),
-    ).toBe(false);
+    const listedFindings = await listAll<{ id: string }>(app, '/findings');
+    expect(listedFindings.some((item) => item.id === finding.id)).toBe(false);
 
     restoreRetentionEnv();
-    const restored = await request(app.getHttpServer()).post(`/scans/${scan.id}/restore`).expect(201);
+    const restored = await request(app.getHttpServer())
+      .post(`/scans/${scan.id}/restore`)
+      .expect(201);
     expect((restored.body as ScanBody).id).toBe(scan.id);
     expect((restored.body as ScanBody).status).toBe('completed');
     expect((restored.body as ScanBody).restoredAt).toBeTruthy();
@@ -167,17 +168,12 @@ describe('Scan retention (e2e)', () => {
     expect(restoredRow?.createdAt.toISOString()).toBe('2020-01-01T00:00:00.000Z');
     expect(restoredRow?.restoredAt).not.toBeNull();
     await request(app.getHttpServer()).get(`/scans/${scan.id}`).expect(200);
-    const listedAfterRestore = await request(app.getHttpServer()).get('/scans').expect(200);
-    expect((listedAfterRestore.body as ScanBody[])[0]?.id).toBe(scan.id);
-    expect((listedAfterRestore.body as ScanBody[]).filter((item) => item.id === scan.id)).toHaveLength(1);
+    const listedAfterRestore = await listAll<ScanBody>(app, '/scans');
+    expect(listedAfterRestore[0]?.id).toBe(scan.id);
+    expect(listedAfterRestore.filter((item) => item.id === scan.id)).toHaveLength(1);
     await request(app.getHttpServer()).get(`/scans/${scan.id}/report`).expect(200);
-    const restoredFindings = await request(app.getHttpServer())
-      .get('/findings')
-      .query({ scanId: scan.id })
-      .expect(200);
-    expect((restoredFindings.body as Array<{ id: string }>).some((item) => item.id === finding.id)).toBe(
-      true,
-    );
+    const restoredFindings = await listAll<{ id: string }>(app, '/findings', { scanId: scan.id });
+    expect(restoredFindings.some((item) => item.id === finding.id)).toBe(true);
     expect(existsSync(evidencePath)).toBe(true);
 
     await expectHistoricalScansPreserved();
@@ -196,12 +192,13 @@ describe('Scan retention (e2e)', () => {
       deletedAt: expect.any(Date),
     });
 
-    const restored = await request(app.getHttpServer()).post(`/scans/${recycled.id}/restore`).expect(201);
+    const restored = await request(app.getHttpServer())
+      .post(`/scans/${recycled.id}/restore`)
+      .expect(201);
     expect((restored.body as ScanBody).id).toBe(recycled.id);
     expect((restored.body as ScanBody).status).toBe('failed');
 
-    const listed = await request(app.getHttpServer()).get('/scans').expect(200);
-    const visible = listed.body as ScanBody[];
+    const visible = await listAll<ScanBody>(app, '/scans');
     expect(visible[0]?.id).toBe(recycled.id);
     expect(visible.filter((item) => item.id === recycled.id)).toHaveLength(1);
     expect(visible.some((item) => item.id === oldest.id)).toBe(false);
@@ -213,7 +210,9 @@ describe('Scan retention (e2e)', () => {
     expect(restoredRow?.deletedAt).toBeNull();
     expect(restoredRow?.createdAt.toISOString()).toBe('2019-01-01T00:00:00.000Z');
     expect(restoredRow?.status).toBe('failed');
-    await expect(prisma.scan.count({ where: { deletedAt: null } })).resolves.toBe(visibleBefore + 2);
+    await expect(prisma.scan.count({ where: { deletedAt: null } })).resolves.toBe(
+      visibleBefore + 2,
+    );
 
     await prisma.scan.update({
       where: { id: active.id },
@@ -326,7 +325,12 @@ describe('Scan retention (e2e)', () => {
         existsSync(resolve(getEvidenceQuarantineDir(), batch, orphanId)),
       );
     const [batch] = findQuarantined();
-    const quarantinedFile = resolve(getEvidenceQuarantineDir(), batch ?? '', orphanId, 'leftover.txt');
+    const quarantinedFile = resolve(
+      getEvidenceQuarantineDir(),
+      batch ?? '',
+      orphanId,
+      'leftover.txt',
+    );
     expect(readFileSync(quarantinedFile, 'utf8')).toBe('retry');
 
     await retention.runCleanup(new Date(Date.now() + 365 * 24 * 60 * 60 * 1000));
@@ -346,9 +350,9 @@ describe('Scan retention (e2e)', () => {
 
     const recycled = await prisma.scan.findUnique({ where: { id: overflow.id } });
     expect(recycled?.deletedAt).not.toBeNull();
-    await expect(prisma.scan.count({ where: { id: overflow.id, deletedAt: { not: null } } })).resolves.toBe(
-      1,
-    );
+    await expect(
+      prisma.scan.count({ where: { id: overflow.id, deletedAt: { not: null } } }),
+    ).resolves.toBe(1);
     await expectHistoricalScansPreserved();
   });
 
@@ -378,7 +382,10 @@ describe('Scan retention (e2e)', () => {
         progressPercent: status === 'completed' ? 100 : 40,
         configSnapshot: JSON.stringify({ kind: 'scan' }),
         startedAt: new Date(createdAt),
-        finishedAt: status === 'running' || status === 'queued' || status === 'paused' ? null : new Date(createdAt),
+        finishedAt:
+          status === 'running' || status === 'queued' || status === 'paused'
+            ? null
+            : new Date(createdAt),
         createdAt: new Date(createdAt),
       },
     });

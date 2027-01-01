@@ -15,6 +15,7 @@
     "build": "pnpm -r --if-present run build",
     "backup": "pnpm --filter @prevue/api run backup",
     "restore": "pnpm --filter @prevue/api run restore",
+    "audit": "pnpm audit --prod",
     "lint": "pnpm -r --if-present run lint",
     "typecheck": "pnpm -r --if-present run typecheck",
     "format": "prettier --write .",

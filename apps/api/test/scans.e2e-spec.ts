@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { listAll, readScanDetails } from './list-page.js';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -99,11 +100,8 @@ describe('Scans (e2e)', () => {
     expect(finished.elements.length).toBeGreaterThan(0);
     expect(scansService.isBrowserOpen()).toBe(false);
 
-    const listed = await request(app.getHttpServer())
-      .get('/scans')
-      .query({ applicationId })
-      .expect(200);
-    expect((listed.body as ScanBody[]).some((scan) => scan.id === finished.id)).toBe(true);
+    const listed = await listAll<ScanBody>(app, '/scans', { applicationId });
+    expect(listed.some((scan) => scan.id === finished.id)).toBe(true);
 
     const persisted = await prisma.scan.findUnique({ where: { id: finished.id } });
     expect(persisted?.status).toBe('completed');
@@ -156,11 +154,12 @@ describe('Scans (e2e)', () => {
     const scanId = (created.body as ScanBody).id;
     await waitForRoute(scanId, `${origin}/retain`);
 
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect((cancelled.body as ScanBody).status).toBe('cancelled');
-    expect((cancelled.body as ScanBody).routes.map((route) => route.url)).toContain(
-      `${origin}/retain`,
-    );
+    const retained = await readScanDetails<ScanBody>(app, scanId);
+    expect(retained.routes.map((route) => route.url)).toContain(`${origin}/retain`);
     expect(scansService.isBrowserOpen()).toBe(false);
 
     const persistedRoutes = await prisma.discoveredRoute.findMany({ where: { scanId } });
@@ -183,7 +182,9 @@ describe('Scans (e2e)', () => {
     const pausedPercent = (paused.body as ScanBody).progressPercent;
     expect(pausedPercent).toBeLessThan(100);
 
-    const repeatedPause = await request(app.getHttpServer()).post(`/scans/${scanId}/pause`).expect(201);
+    const repeatedPause = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/pause`)
+      .expect(201);
     expect((repeatedPause.body as ScanBody).status).toBe('paused');
 
     await delay(400);
@@ -194,7 +195,9 @@ describe('Scans (e2e)', () => {
     const resumed = await request(app.getHttpServer()).post(`/scans/${scanId}/resume`).expect(201);
     expect(['running', 'completed']).toContain((resumed.body as ScanBody).status);
 
-    const repeatedResume = await request(app.getHttpServer()).post(`/scans/${scanId}/resume`).expect(201);
+    const repeatedResume = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/resume`)
+      .expect(201);
     expect(['running', 'completed']).toContain((repeatedResume.body as ScanBody).status);
 
     const finished = await waitForScan(scanId);
@@ -212,7 +215,9 @@ describe('Scans (e2e)', () => {
     const scanId = (created.body as ScanBody).id;
 
     await request(app.getHttpServer()).post(`/scans/${scanId}/pause`).expect(201);
-    const cancelled = await request(app.getHttpServer()).post(`/scans/${scanId}/cancel`).expect(201);
+    const cancelled = await request(app.getHttpServer())
+      .post(`/scans/${scanId}/cancel`)
+      .expect(201);
     expect((cancelled.body as ScanBody).status).toBe('cancelled');
     expect((cancelled.body as ScanBody).progressPercent).toBeLessThan(100);
     expect(scansService.isBrowserOpen()).toBe(false);
@@ -268,8 +273,15 @@ describe('Scans (e2e)', () => {
 
     const recovered = await prisma.scan.findUnique({ where: { id: scan.id } });
     expect(['queued', 'running', 'paused', 'completed']).toContain(recovered?.status);
-    await expect(prisma.discoveredRoute.count({ where: { scanId: scan.id } })).resolves.toBeGreaterThanOrEqual(1);
-    if (recovered && (recovered.status === 'queued' || recovered.status === 'running' || recovered.status === 'paused')) {
+    await expect(
+      prisma.discoveredRoute.count({ where: { scanId: scan.id } }),
+    ).resolves.toBeGreaterThanOrEqual(1);
+    if (
+      recovered &&
+      (recovered.status === 'queued' ||
+        recovered.status === 'running' ||
+        recovered.status === 'paused')
+    ) {
       await scansService.cancel(scan.id);
     }
   });
@@ -291,8 +303,7 @@ describe('Scans (e2e)', () => {
     const deadline = Date.now() + 120000;
     let lastProgress = 0;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (trackProgress) {
         expect(body.progressPercent).toBeGreaterThanOrEqual(lastProgress);
         if (body.status !== 'completed') {
@@ -311,8 +322,7 @@ describe('Scans (e2e)', () => {
   async function waitForRoute(id: string, url: string): Promise<void> {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
-      const response = await request(app.getHttpServer()).get(`/scans/${id}`).expect(200);
-      const body = response.body as ScanBody;
+      const body = await readScanDetails<ScanBody>(app, id);
       if (body.routes.some((route) => route.url === url)) {
         return;
       }
@@ -340,7 +350,10 @@ function handleFixtureRequest(req: IncomingMessage, res: ServerResponse): void {
   }
 
   if (url.startsWith('/about')) {
-    sendHtml(res, '<html><head><title>About</title></head><body><a href="/">Home</a></body></html>');
+    sendHtml(
+      res,
+      '<html><head><title>About</title></head><body><a href="/">Home</a></body></html>',
+    );
     return;
   }
 
