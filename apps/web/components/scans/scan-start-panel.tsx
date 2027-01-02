@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { DialogSkeleton } from '@/components/loading/dialog-skeleton';
 import { ScanStartForm } from '@/components/scans/scan-start-form';
 import { normalizeScanUrl } from '@/lib/scan-url';
+import { useAiScanEnabled } from '@/lib/use-ai-scan-enabled';
 import { useStartScan } from '@/lib/use-start-scan';
 
 const AiScanConfirmDialog = dynamic(
@@ -30,6 +31,7 @@ export function ScanStartPanel() {
   const [aiConfirmOpen, setAiConfirmOpen] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
 
+  const aiScanEnabled = useAiScanEnabled();
   const scanMutation = useStartScan({
     onStarted: () => setAiConfirmOpen(false),
     onQuotaReached: () => setQuotaOpen(true),
@@ -61,6 +63,9 @@ export function ScanStartPanel() {
   }
 
   function startAiScan() {
+    if (!aiScanEnabled) {
+      return;
+    }
     const url = readUrl();
     if (url) {
       setAiConfirmOpen(true);
@@ -75,6 +80,7 @@ export function ScanStartPanel() {
         error={scanMutation.error}
         pending={scanMutation.isPending}
         aiConfirmOpen={aiConfirmOpen}
+        aiScanEnabled={aiScanEnabled}
         onUrlChange={onUrlChange}
         onSubmit={onSubmit}
         onAiScan={startAiScan}

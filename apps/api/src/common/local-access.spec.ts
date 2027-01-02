@@ -31,6 +31,13 @@ describe('readWebOrigins', () => {
     vi.stubEnv('PREVUE_WEB_ORIGIN', 'https://example.com');
     expect(() => readWebOrigins()).toThrow('PREVUE_WEB_ORIGIN');
   });
+
+  it('accepts the configured HTTPS origin in public mode', () => {
+    vi.stubEnv('PREVUE_PUBLIC', '1');
+    vi.stubEnv('PREVUE_PUBLIC_HOST', 'prevue.example.com');
+    vi.stubEnv('PREVUE_WEB_ORIGIN', 'https://prevue.example.com');
+    expect(readWebOrigins()).toEqual(['https://prevue.example.com']);
+  });
 });
 
 describe('findAccessProblem', () => {
@@ -80,6 +87,28 @@ describe('findAccessProblem', () => {
     ],
   ])('refuses %s', (_name, headers) => {
     expect(check(headers)).not.toBeNull();
+  });
+
+  it('allows the public hostname in public mode and still refuses a rebound host', () => {
+    vi.stubEnv('PREVUE_PUBLIC', '1');
+    vi.stubEnv('PREVUE_PUBLIC_HOST', 'prevue.example.com');
+    expect(
+      findAccessProblem(
+        {
+          method: 'GET',
+          headers: { host: 'localhost:3101', 'x-forwarded-host': 'prevue.example.com' },
+          localPort: 3101,
+        },
+        ['https://prevue.example.com'],
+      ),
+    ).toBeNull();
+    expect(
+      findAccessProblem(
+        { method: 'GET', headers: { host: 'attacker.example:3101' }, localPort: 3101 },
+        ['https://prevue.example.com'],
+      ),
+    ).not.toBeNull();
+    vi.unstubAllEnvs();
   });
 
   it('refuses a request without a Host header and a cross-site form post', () => {

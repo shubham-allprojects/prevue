@@ -37,6 +37,10 @@ function toSqliteUrl(databasePath: string): string {
   return `file:${databasePath.replaceAll('\\', '/')}`;
 }
 
+function allowsExternalDataDir(): boolean {
+  return process.env.PREVUE_PUBLIC === '1' || process.env.PREVUE_ALLOW_EXTERNAL_DATA_DIR === '1';
+}
+
 export function getPrevueDataDir(): string {
   const configured = process.env.PREVUE_DATA_DIR?.trim();
   const dataDir = configured
@@ -45,7 +49,7 @@ export function getPrevueDataDir(): string {
       : resolve(repoRoot(), configured)
     : resolve(repoRoot(), 'data');
 
-  if (!isInside(repoRoot(), dataDir)) {
+  if (!allowsExternalDataDir() && !isInside(repoRoot(), dataDir)) {
     throw new Error('PREVUE_DATA_DIR must stay inside the Prevue repository.');
   }
 

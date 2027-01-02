@@ -1,0 +1,11 @@
+[Unit]
+Description=Prevue encrypted backup
+After=prevue-api.service
+
+[Service]
+Type=oneshot
+User=prevue
+Group=prevue
+WorkingDirectory=/opt/prevue/current
+EnvironmentFile=/etc/prevue/api.env
+ExecStart=/usr/bin/pnpm --filter @prevue/api backup

@@ -246,3 +246,23 @@ model Evidence {
 
 // FindingFts and RouteFts are SQLite FTS5 virtual tables created by SQL migrations and kept in sync by triggers.
 // Prisma Client cannot query them as models. Search uses $queryRaw with a result limit.
+
+// Public-demo scan quotas. scanId is not a foreign key so deleting a scan cannot reset the IP limit.
+model ScanSubmission {
+  id        String   @id @default(cuid())
+  clientIp  String
+  scanId    String?
+  createdAt DateTime @default(now())
+
+  @@index([clientIp, createdAt])
+  @@index([scanId])
+}
+
+// Public-demo API rate-limit windows. Survives process restarts.
+model RateLimitBucket {
+  key     String @id
+  count   Int
+  resetAt BigInt
+
+  @@index([resetAt])
+}

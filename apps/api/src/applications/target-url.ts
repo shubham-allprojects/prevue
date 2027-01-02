@@ -6,6 +6,8 @@ const DNS_TIMEOUT_MS = 2000;
 const BLOCKED_HOSTNAMES = new Set([
   'metadata.google.internal',
   'metadata.goog',
+  'metadata.azure.com',
+  'instance-data',
   'kubernetes.default',
   'kubernetes.default.svc',
 ]);
@@ -68,7 +70,11 @@ export async function normalizeAndValidateTargetUrl(value: string): Promise<stri
   }
 
   const hostname = stripIpv6Brackets(parsed.hostname).toLowerCase();
-  if (BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith('.internal')) {
+  if (
+    BLOCKED_HOSTNAMES.has(hostname) ||
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.localhost')
+  ) {
     throw new TargetUrlValidationError('URL hostname is not allowed.');
   }
   if (isDisguisedIpHostname(hostname)) {
@@ -76,6 +82,9 @@ export async function normalizeAndValidateTargetUrl(value: string): Promise<stri
   }
 
   if (isLocalDevelopmentHostname(hostname)) {
+    if (process.env.PREVUE_PUBLIC === '1') {
+      throw new TargetUrlValidationError('URL must not target a private or reserved address.');
+    }
     return normalizeUrl(parsed);
   }
 
@@ -320,6 +329,10 @@ function isAllowedIpv4(address: string, allowLoopback: boolean): boolean {
     (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) ||
     (first === 192 && second === 168) ||
+    (first === 192 && second === 0 && octets[2] === 2) ||
+    (first === 198 && (second === 18 || second === 19)) ||
+    (first === 198 && second === 51 && octets[2] === 100) ||
+    (first === 203 && second === 0 && octets[2] === 113) ||
     first >= 224
   ) {
     return false;
@@ -336,7 +349,8 @@ function isAllowedIpv6(address: string, allowLoopback: boolean): boolean {
     normalized === '::' ||
     normalized.startsWith('fe80:') ||
     normalized.startsWith('fc') ||
-    normalized.startsWith('fd')
+    normalized.startsWith('fd') ||
+    normalized.startsWith('2001:db8:')
   ) {
     return false;
   }

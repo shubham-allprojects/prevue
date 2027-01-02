@@ -16,6 +16,7 @@ import { ScanRetentionModule } from './scan-retention.module.js';
 import { ScanExecutionService } from './scan-execution.service.js';
 import { ScanReadsService } from './scan-reads.service.js';
 import { ScansController } from './scans.controller.js';
+import { PublicScanQuotaService } from './public-scan-quota.service.js';
 import { ScansService } from './scans.service.js';
 
 @Module({
@@ -36,7 +37,7 @@ import { ScansService } from './scans.service.js';
     DiscoveryModule,
   ],
   controllers: [ScansController],
-  providers: [ScanReadsService, ScanExecutionService, ScansService],
+  providers: [ScanReadsService, ScanExecutionService, PublicScanQuotaService, ScansService],
   exports: [ScansService],
 })
 export class ScansModule {}

@@ -5,6 +5,7 @@ import { AppModule } from './app.module.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { readWebOrigins, requireLoopbackHost } from './common/local-access.js';
 import { readPort } from './common/port.js';
+import { assertPublicStartup } from './common/public-mode.js';
 import { describeFailure } from './scans/scan-failure.js';
 import { ScanRetentionService } from './scans/scan-retention.service.js';
 import { ScansService } from './scans/scans.service.js';
@@ -15,6 +16,7 @@ async function bootstrap() {
   // Checked before the app starts, so a refused address never touches the database.
   const host = requireLoopbackHost(process.env.HOST);
   const port = readPort(process.env.PORT);
+  assertPublicStartup();
   readWebOrigins();
   const app = await NestFactory.create(AppModule, {
     // Open requests are closed once scans have stopped, so they cannot hold up shutdown.

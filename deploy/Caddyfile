@@ -1,0 +1,36 @@
+# Replace prevue.example.com with the real public hostname before starting Caddy.
+# Caddy obtains and renews Let's Encrypt certificates after DNS points at this server.
+prevue.example.com {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	# Operational API endpoints stay off the public site.
+	@private path /backend/metrics /backend/openapi.json /metrics /openapi.json
+	respond @private 404
+
+	# Send API traffic straight to the loopback API so client IPs stay accurate.
+	handle_path /backend/* {
+		reverse_proxy 127.0.0.1:3101 {
+			header_up Host {host}
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	reverse_proxy 127.0.0.1:3100 {
+		header_up Host {host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-For {remote_host}
+	}
+}

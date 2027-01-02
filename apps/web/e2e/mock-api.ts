@@ -105,7 +105,12 @@ export class MockPrevueApi {
 
     try {
       if (method === 'GET' && pathname === '/owner') {
-        return jsonResponse({ name: 'Shubham Parab', label: 'Shubham Parab' });
+        return jsonResponse({
+          name: 'Shubham Parab',
+          label: 'Owner: Shubham Parab',
+          publicDemo: false,
+          aiScanEnabled: true,
+        });
       }
       if (method === 'GET' && pathname === '/applications') {
         return jsonResponse(paginate(this.applications, url.searchParams));

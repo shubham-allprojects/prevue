@@ -8,6 +8,7 @@ describe('AppController', () => {
   let appController: AppController;
 
   beforeEach(async () => {
+    vi.stubEnv('IS_LOCAL', 'false');
     const app: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
       providers: [
@@ -27,6 +28,10 @@ describe('AppController', () => {
     }).compile();
 
     appController = app.get<AppController>(AppController);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('health', () => {
@@ -56,6 +61,8 @@ describe('AppController', () => {
       await expect(appController.getOwner()).resolves.toEqual({
         name: 'Shubham Parab',
         label: 'Owner: Shubham Parab',
+        publicDemo: false,
+        aiScanEnabled: false,
       });
     });
   });

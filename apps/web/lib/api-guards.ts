@@ -147,5 +147,10 @@ export function isApplicationPage(value: unknown): value is PaginatedResult<Appl
 }
 
 export function isOwner(value: unknown): value is Owner {
-  return isObject(value) && hasStrings(value, ['name', 'label']);
+  return (
+    isObject(value) &&
+    hasStrings(value, ['name', 'label']) &&
+    (value.publicDemo === undefined || typeof value.publicDemo === 'boolean') &&
+    (value.aiScanEnabled === undefined || typeof value.aiScanEnabled === 'boolean')
+  );
 }

@@ -76,6 +76,8 @@ export type RecycleBinPage = PaginatedResult<RecycledScanSummary> & { version: s
 export type Owner = {
   name: string;
   label: string;
+  publicDemo?: boolean;
+  aiScanEnabled?: boolean;
 };
 
 export type FindingEvidence = {

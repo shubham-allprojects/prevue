@@ -31,6 +31,17 @@ describe('normalizeAndValidateTargetUrl', () => {
     ).rejects.toBeInstanceOf(TargetUrlValidationError);
   });
 
+  it('rejects localhost targets in public mode', async () => {
+    vi.stubEnv('PREVUE_PUBLIC', '1');
+    await expect(normalizeAndValidateTargetUrl('http://localhost:3100')).rejects.toBeInstanceOf(
+      TargetUrlValidationError,
+    );
+    await expect(normalizeAndValidateTargetUrl('http://127.0.0.1:3100')).rejects.toBeInstanceOf(
+      TargetUrlValidationError,
+    );
+    vi.unstubAllEnvs();
+  });
+
   it('rejects private and metadata addresses', async () => {
     await expect(normalizeAndValidateTargetUrl('http://192.168.1.10')).rejects.toBeInstanceOf(
       TargetUrlValidationError,

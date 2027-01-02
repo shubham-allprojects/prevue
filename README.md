@@ -52,6 +52,8 @@ Both only accept connections from this computer.
 
 The web app reads `apps/web/.env`. `NEXT_PUBLIC_API_URL` is the API origin, default `http://localhost:3101`. It is not a secret. See `apps/web/README.md`.
 
+AI Advanced Scan is enabled only when `IS_LOCAL=true` in `apps/api/.env`. The API then reports `aiScanEnabled: true` from `GET /owner`, and the web app follows that value. When `IS_LOCAL` is false or unset, the Advanced Scan card stays visible and disabled.
+
 ## Backup and restore
 
 Prevue keeps its database and evidence in `data`. Back them up together when no scan is queued or running:

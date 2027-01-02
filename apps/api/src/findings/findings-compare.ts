@@ -45,6 +45,22 @@ export async function compareFindings(
       status: finding.status,
     })),
   );
+  const parentScanId = scan.parentScanId;
+  if (parentScanId && parentScanId !== baselineScanId) {
+    const parentFindings = await findAll({ scanId: parentScanId });
+    const parentActionable = new Set(
+      parentFindings
+        .filter((finding) => finding.status !== 'resolved')
+        .map((finding) => finding.fingerprint),
+    );
+    const returned = comparison.persistent.filter(
+      (fingerprint) => !parentActionable.has(fingerprint),
+    );
+    comparison.persistent = comparison.persistent.filter((fingerprint) =>
+      parentActionable.has(fingerprint),
+    );
+    comparison.reopened.push(...returned);
+  }
   const resolvedCopies = currentFindings.filter((finding) => finding.comparison === 'resolved');
 
   return {

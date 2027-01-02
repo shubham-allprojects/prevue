@@ -48,6 +48,8 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer()).get('/owner').expect(200).expect({
       name: 'Shubham Parab',
       label: 'Owner: Shubham Parab',
+      publicDemo: false,
+      aiScanEnabled: true,
     });
   });
 

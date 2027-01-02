@@ -26,6 +26,7 @@ import { ScanCancelledSignal, ScanControl } from './scan-control.js';
 import { describeFailure, failureReason } from './scan-failure.js';
 import { readCheckpoint, stageCompleted, writeCheckpoint } from './scan-orchestration.js';
 import { nextProgressPercent, stageProgress } from './scan-progress.js';
+import { isAiScanEnabled, isPublicMode, PUBLIC_SCAN_DURATION_MS } from '../common/public-mode.js';
 import { classifyRetryableFailure, maxAutomaticRetries, retryDelayMs } from './scan-retry.js';
 
 const INTERRUPTED_REASON = 'Scan was interrupted because the API process stopped.';
@@ -103,6 +104,9 @@ export class ScanExecutionService {
 
       this.discoveryService.resetCancellation();
       await this.runWithAutomaticRetry(scanId, async () => {
+        if (apiOptions.mode === 'ai_advanced' && !isAiScanEnabled()) {
+          throw new Error('AI Advanced Scan is currently disabled.');
+        }
         if (apiOptions.mode === 'standard') {
           await this.runStandardPipeline(scanId, startUrl, limits, apiOptions, scanId, 99);
           await this.requireHost().finish(scanId, 'completed', null);
@@ -468,13 +472,18 @@ export class ScanExecutionService {
   ): Promise<void> {
     const scale = (value: number) => Math.round((value / 99) * progressEnd);
     const snapshot = async () => this.snapshotOf(scanId);
+    let stageLimits = limits;
+    const refreshLimits = async () => {
+      stageLimits = await this.publicStageLimits(scanId, limits);
+    };
 
     await this.scanControl.checkpoint(displayScanId);
     if (!stageCompleted(await snapshot(), 'discovery')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'discovery', scale(5), displayScanId);
-      await this.discoveryService.execute(scanId, startUrl, limits, async () => {
+      await this.discoveryService.execute(scanId, startUrl, stageLimits, async () => {
         const routeCount = await this.prisma.discoveredRoute.count({ where: { scanId } });
-        const percent = stageProgress(scale(5), scale(49), routeCount, limits.maxPages);
+        const percent = stageProgress(scale(5), scale(49), routeCount, stageLimits.maxPages);
         await this.persistProgress(scanId, 'discovery', percent);
         if (displayScanId !== scanId) {
           await this.persistProgress(displayScanId, 'discovery', percent);
@@ -485,11 +494,12 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'browser')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'browser', scale(50), displayScanId);
       await this.browserTestingService.execute(
         scanId,
         new URL(startUrl).origin,
-        limits,
+        stageLimits,
         async (completed, total) => {
           const percent = stageProgress(scale(50), scale(80), completed, total);
           await this.persistProgress(scanId, 'browser', percent);
@@ -503,11 +513,12 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'accessibility')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'accessibility', scale(80), displayScanId);
       await this.accessibilityTestingService.execute(
         scanId,
         new URL(startUrl).origin,
-        limits,
+        stageLimits,
         async (completed, total) => {
           const percent = stageProgress(scale(80), scale(85), completed, total);
           await this.persistProgress(scanId, 'accessibility', percent);
@@ -521,11 +532,12 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'performance')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'performance', scale(85), displayScanId);
       await this.performanceTestingService.execute(
         scanId,
         new URL(startUrl).origin,
-        limits,
+        stageLimits,
         async (completed, total) => {
           const percent = stageProgress(scale(85), scale(88), completed, total);
           await this.persistProgress(scanId, 'performance', percent);
@@ -539,12 +551,13 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'api')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'api', scale(88), displayScanId);
       await this.apiTestingService.execute(
         scanId,
         {
           ...apiOptions,
-          executionTimeoutMs: limits.executionTimeoutMs,
+          executionTimeoutMs: stageLimits.executionTimeoutMs,
         },
         async (completed, total) => {
           const percent = stageProgress(scale(88), scale(90), completed, total);
@@ -559,10 +572,11 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'cross_layer')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'cross_layer', scale(90), displayScanId);
       await this.crossLayerService.execute(
         scanId,
-        limits.executionTimeoutMs,
+        stageLimits.executionTimeoutMs,
         async (completed, total) => {
           const percent = stageProgress(scale(90), scale(94), completed, total);
           await this.persistProgress(scanId, 'cross_layer', percent);
@@ -576,8 +590,9 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'security')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'security', scale(94), displayScanId);
-      await this.securityTestingService.execute(scanId, limits, async (completed, total) => {
+      await this.securityTestingService.execute(scanId, stageLimits, async (completed, total) => {
         const percent = stageProgress(scale(94), scale(95), completed, total);
         await this.persistProgress(scanId, 'security', percent);
         if (displayScanId !== scanId) {
@@ -589,10 +604,11 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'intelligence')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'intelligence', scale(95), displayScanId);
       await this.findingsService.execute(
         scanId,
-        limits.executionTimeoutMs,
+        stageLimits.executionTimeoutMs,
         async (completed, total) => {
           const percent = stageProgress(scale(95), scale(97), completed, total);
           await this.persistProgress(scanId, 'intelligence', percent);
@@ -606,10 +622,11 @@ export class ScanExecutionService {
     }
 
     if (!stageCompleted(await snapshot(), 'regression')) {
+      await refreshLimits();
       await this.advanceStage(scanId, 'regression', scale(98), displayScanId);
       await this.regressionTestingService.execute(
         scanId,
-        limits.executionTimeoutMs,
+        stageLimits.executionTimeoutMs,
         async (completed, total) => {
           const percent = stageProgress(scale(98), progressEnd, completed, total);
           await this.persistProgress(scanId, 'regression', percent);
@@ -621,5 +638,28 @@ export class ScanExecutionService {
       );
       await this.markStageComplete(scanId, 'regression');
     }
+  }
+
+  private async publicStageLimits(
+    scanId: string,
+    limits: DiscoveryLimits,
+  ): Promise<DiscoveryLimits> {
+    if (!isPublicMode()) {
+      return limits;
+    }
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      select: { startedAt: true },
+    });
+    const startedAt = scan?.startedAt?.getTime() ?? Date.now();
+    const remaining =
+      PUBLIC_SCAN_DURATION_MS - (Date.now() - startedAt - this.scanControl.pausedDurationMs());
+    if (remaining <= 0) {
+      throw new Error('Scan execution timed out.');
+    }
+    return {
+      ...limits,
+      executionTimeoutMs: Math.min(limits.executionTimeoutMs, remaining),
+    };
   }
 }

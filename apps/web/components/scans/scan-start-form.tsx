@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { errorMessage } from '@/lib/api';
 import { OWNER_NAME } from '@/lib/owner';
+import { AI_SCAN_DISABLED_MESSAGE } from '@/lib/public-demo';
+import { Tooltip } from '@/components/ui/tooltip';
 
 function friendlyScanError(message: string) {
   const cleaned = message.replace(/^baseUrl:\s*/i, '');
@@ -26,6 +28,7 @@ export function ScanStartForm({
   error,
   pending,
   aiConfirmOpen,
+  aiScanEnabled,
   onUrlChange,
   onSubmit,
   onAiScan,
@@ -35,6 +38,7 @@ export function ScanStartForm({
   error: Error | null;
   pending: boolean;
   aiConfirmOpen: boolean;
+  aiScanEnabled: boolean;
   onUrlChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onAiScan: () => void;
@@ -81,38 +85,74 @@ export function ScanStartForm({
             </Button>
           </div>
         </article>
-        <article className="flex h-full flex-col rounded-xl border border-primary/30 bg-surface p-4">
-          <div className="flex min-h-6 items-center gap-2">
-            <SparklesIcon className="size-4 text-primary" />
-            <h2 className="text-sm font-medium">AI Advanced Scan</h2>
-            <Badge variant="outline">AI</Badge>
-          </div>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Includes Standard Scan checks, running them first if needed, then uses AI to look for
-            more issues.
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            OpenAI API usage may incur costs. Usage depends on available credits and configured
-            limits.
-          </p>
-          <div className="mt-auto pt-4">
-            <Button
-              type="button"
-              size="lg"
-              className="h-11 w-full"
-              disabled={pending}
-              onClick={onAiScan}
-            >
-              {pending && aiConfirmOpen ? <Spinner /> : null}
-              {pending && aiConfirmOpen ? 'Starting scan…' : 'AI Advanced Scan'}
-            </Button>
-          </div>
-        </article>
+        {aiScanEnabled ? (
+          <article className="flex h-full flex-col rounded-xl border border-primary/30 bg-surface p-4">
+            <AiScanCardBody
+              pending={pending}
+              aiConfirmOpen={aiConfirmOpen}
+              enabled
+              onAiScan={onAiScan}
+            />
+          </article>
+        ) : (
+          <Tooltip content={AI_SCAN_DISABLED_MESSAGE}>
+            <article className="flex h-full w-full flex-col rounded-xl border border-primary/30 bg-surface p-4">
+              <AiScanCardBody pending={pending} aiConfirmOpen={aiConfirmOpen} enabled={false} />
+            </article>
+          </Tooltip>
+        )}
       </div>
       <p className="text-xs text-muted-foreground">
         * AI usage depends on available API credits and configured usage limits. Only the
         application owner, {OWNER_NAME}, can manage API billing and purchase credits.
       </p>
     </form>
+  );
+}
+
+function AiScanCardBody({
+  pending,
+  aiConfirmOpen,
+  enabled,
+  onAiScan,
+}: {
+  pending: boolean;
+  aiConfirmOpen: boolean;
+  enabled: boolean;
+  onAiScan?: () => void;
+}) {
+  return (
+    <>
+      <div className="flex min-h-6 items-center gap-2">
+        <SparklesIcon className="size-4 text-primary" />
+        <h2 className="text-sm font-medium">AI Advanced Scan</h2>
+        <Badge variant="outline">AI</Badge>
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Includes Standard Scan checks, running them first if needed, then uses AI to look for more
+        issues.
+      </p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        OpenAI API usage may incur costs. Usage depends on available credits and configured limits.
+      </p>
+      <div className="mt-auto pt-4">
+        {enabled ? (
+          <Button
+            type="button"
+            size="lg"
+            className="h-11 w-full"
+            disabled={pending}
+            onClick={onAiScan}
+          >
+            {pending && aiConfirmOpen ? <Spinner /> : null}
+            {pending && aiConfirmOpen ? 'Starting scan…' : 'AI Advanced Scan'}
+          </Button>
+        ) : (
+          <Button type="button" size="lg" className="h-11 w-full" disabled aria-disabled="true">
+            AI Advanced Scan
+          </Button>
+        )}
+      </div>
+    </>
   );
 }

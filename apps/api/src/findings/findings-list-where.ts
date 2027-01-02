@@ -10,6 +10,17 @@ import type { ListFindingsDto } from './dto/list-findings.dto.js';
 import { findingSearchNeedles, findingSearchWhere } from './findings-list-query.js';
 import { findElementIdsMatchingSearch, findFindingIdsMatchingSearch } from './findings-search.js';
 
+// Prisma/SQLite `NOT comparison = resolved` drops rows whose comparison is still null.
+export function visibleFindingComparisonWhere(): Prisma.FindingWhereInput {
+  return {
+    AND: [
+      {
+        OR: [{ comparison: null }, { comparison: { not: 'resolved' } }],
+      },
+    ],
+  };
+}
+
 export async function resolveFindingScanIds(
   prisma: PrismaService,
   scanId: string | undefined,
@@ -49,7 +60,7 @@ export async function buildFindingListWhere(
     // Scan Again used to copy resolved parent findings onto the new scan.
     // Keep those rows stored, but do not list them as this scan's problems.
     ...(query.status === undefined && query.comparison === undefined
-      ? { NOT: { comparison: 'resolved' } }
+      ? visibleFindingComparisonWhere()
       : {}),
     scan: {
       ...(scanIds === null && !query.scanId ? { deletedAt: null } : {}),

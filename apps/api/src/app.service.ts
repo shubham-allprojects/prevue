@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { accessSync, constants } from 'node:fs';
+import { isAiScanEnabled } from './common/public-mode.js';
 import { PrismaService } from './prisma/prisma.service.js';
 import { describeFailure } from './scans/scan-failure.js';
 
@@ -35,12 +36,19 @@ export class AppService {
     };
   }
 
-  async getOwner(): Promise<{ name: string; label: string }> {
+  async getOwner(): Promise<{
+    name: string;
+    label: string;
+    publicDemo: boolean;
+    aiScanEnabled: boolean;
+  }> {
     const identity = await this.prisma.appIdentity.findUnique({ where: { id: 'prevue' } });
     const name = identity?.ownerName ?? 'Shubham Parab';
     return {
       name,
       label: `Owner: ${name}`,
+      publicDemo: process.env.PREVUE_PUBLIC === '1',
+      aiScanEnabled: isAiScanEnabled(),
     };
   }
 

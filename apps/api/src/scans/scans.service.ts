@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -39,6 +40,13 @@ import {
 } from './scan-reads.service.js';
 import type { PaginatedScans, ScanSummary } from './scan-types.js';
 import { ScanControl } from './scan-control.js';
+import {
+  isAiScanEnabled,
+  isPublicMode,
+  PUBLIC_MAX_PAGES,
+  PUBLIC_SCAN_DURATION_MS,
+} from '../common/public-mode.js';
+import { PublicScanQuotaService } from './public-scan-quota.service.js';
 
 export type { PaginatedScans, ScanDetails, ScanSummary } from './scan-types.js';
 import { describeFailure, failureReason } from './scan-failure.js';
@@ -76,6 +84,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     private readonly instanceLock: InstanceLock,
     private readonly scanReads: ScanReadsService,
     private readonly scanExecution: ScanExecutionService,
+    private readonly publicScanQuota: PublicScanQuotaService,
   ) {
     this.scanExecution.attach(this);
   }
@@ -148,16 +157,12 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     const startUrl = await this.validateStartUrl(application.baseUrl);
     await this.assertParentScan(dto.parentScanId, application.id);
     const mode: ScanMode = dto.mode === 'ai_advanced' ? 'ai_advanced' : 'standard';
+    this.assertAiScanAllowed(mode);
     if (mode === 'ai_advanced' && process.env.AI_SCAN_SCRIPTED !== '1' && !isOpenAiConfigured()) {
       throw notConfiguredHttpError();
     }
 
-    const limits = resolveDiscoveryLimits({
-      maxPages: dto.maxPages,
-      maxDepth: dto.maxDepth,
-      navigationTimeoutMs: dto.navigationTimeoutMs,
-      executionTimeoutMs: dto.executionTimeoutMs ?? (mode === 'ai_advanced' ? 300000 : undefined),
-    });
+    const limits = this.resolveScanLimits(dto, mode);
 
     const reusableStandard =
       mode === 'ai_advanced' ? await this.findReusableStandardScan(application.id, startUrl) : null;
@@ -166,13 +171,14 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
       this.assertAcceptingScans();
       await this.saveOutstandingOutcomes();
       const created = await this.prisma.$transaction(async (tx) => {
+        const clientIp = await this.publicScanQuota.assertCanStart(tx);
         const anyActive = await tx.scan.findFirst({
           where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
         });
         if (anyActive !== null || this.scanControl.activeScanId() !== null) {
           throw new ConflictException('A scan is already queued, running, or paused.');
         }
-        return tx.scan.create({
+        const scan = await tx.scan.create({
           data: {
             targetApplicationId: application.id,
             parentScanId: dto.parentScanId,
@@ -197,6 +203,8 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
             }),
           },
         });
+        await this.publicScanQuota.recordStart(clientIp, scan.id, tx);
+        return scan;
       });
       this.startExecution(created.id, startUrl, limits, {
         baseUrl: startUrl,
@@ -313,6 +321,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     const startUrl = await this.validateStartUrl(application.baseUrl);
     const limits = readScanLimits(scan.configSnapshot);
     const mode = parseScanMode(scan.configSnapshot);
+    this.assertAiScanAllowed(mode);
     let openApiUrl: string | undefined;
     try {
       const parsed = JSON.parse(scan.configSnapshot) as { openApiUrl?: string };
@@ -324,21 +333,25 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     await this.withLifecycleLock(async () => {
       this.assertAcceptingScans();
       await this.saveOutstandingOutcomes();
-      const anyActive = await this.prisma.scan.findFirst({
-        where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
-      });
-      if (anyActive !== null || this.scanControl.activeScanId() !== null) {
-        throw new ConflictException('A scan is already queued, running, or paused.');
-      }
-      await this.prisma.scan.update({
-        where: { id },
-        data: {
-          status: 'queued',
-          currentStage: scan.currentStage === 'failed' ? 'queued' : scan.currentStage,
-          failureReason: null,
-          finishedAt: null,
-          configSnapshot: writeCheckpoint(scan.configSnapshot, { retryCount: 0 }),
-        },
+      await this.prisma.$transaction(async (tx) => {
+        const clientIp = await this.publicScanQuota.assertCanStart(tx);
+        const anyActive = await tx.scan.findFirst({
+          where: { status: { in: [...ACTIVE_SCAN_STATUSES] }, deletedAt: null },
+        });
+        if (anyActive !== null || this.scanControl.activeScanId() !== null) {
+          throw new ConflictException('A scan is already queued, running, or paused.');
+        }
+        await tx.scan.update({
+          where: { id },
+          data: {
+            status: 'queued',
+            currentStage: scan.currentStage === 'failed' ? 'queued' : scan.currentStage,
+            failureReason: null,
+            finishedAt: null,
+            configSnapshot: writeCheckpoint(scan.configSnapshot, { retryCount: 0 }),
+          },
+        });
+        await this.publicScanQuota.recordStart(clientIp, id, tx);
       });
       this.startExecution(id, startUrl, limits, {
         baseUrl: startUrl,
@@ -567,6 +580,29 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
       throw new NotFoundException(`Scan ${id} was not found.`);
     }
     return scan;
+  }
+
+  private assertAiScanAllowed(mode: ScanMode): void {
+    if (mode === 'ai_advanced' && !isAiScanEnabled()) {
+      throw new ForbiddenException('AI Advanced Scan is currently disabled.');
+    }
+  }
+
+  private resolveScanLimits(dto: CreateScanDto, mode: ScanMode): DiscoveryLimits {
+    const limits = resolveDiscoveryLimits({
+      maxPages: dto.maxPages,
+      maxDepth: dto.maxDepth,
+      navigationTimeoutMs: dto.navigationTimeoutMs,
+      executionTimeoutMs: dto.executionTimeoutMs ?? (mode === 'ai_advanced' ? 300000 : undefined),
+    });
+    if (!isPublicMode()) {
+      return limits;
+    }
+    return {
+      ...limits,
+      maxPages: Math.min(limits.maxPages, PUBLIC_MAX_PAGES),
+      executionTimeoutMs: Math.min(limits.executionTimeoutMs, PUBLIC_SCAN_DURATION_MS),
+    };
   }
 
   private async validateStartUrl(baseUrl: string): Promise<string> {

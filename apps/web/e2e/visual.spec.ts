@@ -77,6 +77,9 @@ test.describe('visual layout', () => {
     await page.goto('/scans/scan-2');
     await page.getByRole('button', { name: 'Cancel Scan' }).click();
     await expect(page.getByRole('heading', { name: 'Cancel this scan?' })).toBeVisible();
+    await expect(page.getByText('Remaining time unavailable for this scan.')).toBeVisible({
+      timeout: 15_000,
+    });
     await settle(page);
     await expect(page).toHaveScreenshot('cancel-confirm-desktop.png', {
       animations: 'disabled',

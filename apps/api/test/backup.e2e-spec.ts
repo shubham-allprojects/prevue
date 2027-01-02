@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import { decryptBackupBytes } from '../scripts/backup-crypto.js';
 import {
   createBackup,
   encryptPlaintextBackup,
+  recoverProductionData,
   REPO_ROOT,
   restoreBackup,
   verifyBackup,
@@ -73,6 +75,7 @@ describe('Backup and restore (e2e)', () => {
       })),
     });
     writeEvidence(getEvidenceDir(), scanId, 'page.json', '{"ok":true}');
+    writeEvidence(getEvidenceDir(), scanId, 'lost.json', '{"lost":true}');
     writeEvidence(getEvidenceQuarantineDir(), 'batch/orphan', 'old.txt', 'quarantined');
   });
 
@@ -94,7 +97,7 @@ describe('Backup and restore (e2e)', () => {
     expect(manifest.formatVersion).toBe(2);
     expect(manifest.encryption).toBe('aes-256-gcm');
     expect(manifest.scanCount).toBe(1);
-    expect(manifest.missingEvidence).toEqual([`${scanId}/lost.json`]);
+    expect(manifest.missingEvidence).toEqual([]);
     expect(readFileSync(resolve(directory, 'prevue.db')).subarray(0, 16).toString('utf8')).not.toBe(
       'SQLite format 3\0',
     );
@@ -103,6 +106,9 @@ describe('Backup and restore (e2e)', () => {
     restoreBackup({ backup: directory, target, liveDataDir: getPrevueDataDir() });
     expect(readFileSync(resolve(target, 'evidence', scanId, 'page.json'), 'utf8')).toBe(
       '{"ok":true}',
+    );
+    expect(readFileSync(resolve(target, 'evidence', scanId, 'lost.json'), 'utf8')).toBe(
+      '{"lost":true}',
     );
     expect(readFileSync(resolve(target, 'evidence-quarantine/batch/orphan/old.txt'), 'utf8')).toBe(
       'quarantined',
@@ -225,6 +231,51 @@ describe('Backup and restore (e2e)', () => {
     const target = resolve(workDir, 'damaged');
     expect(() => restoreBackup({ backup: directory, target, liveDataDir })).toThrow('damaged');
     expect(existsSync(target)).toBe(false);
+  });
+
+  it('refuses a backup or restore when evidence listed in the database is missing', () => {
+    const missingPath = resolve(getEvidenceDir(), scanId, 'lost.json');
+    rmSync(missingPath, { force: true });
+    try {
+      expect(() => backup()).toThrow('Evidence listed in the database is missing');
+      expect(backups()).toEqual([]);
+    } finally {
+      writeEvidence(getEvidenceDir(), scanId, 'lost.json', '{"lost":true}');
+    }
+
+    const { directory } = backup();
+    const manifest = JSON.parse(readFileSync(resolve(directory, 'manifest.json'), 'utf8')) as {
+      missingEvidence: string[];
+    };
+    manifest.missingEvidence = [`${scanId}/lost.json`];
+    writeFileSync(resolve(directory, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    expect(() => verifyBackup(directory)).toThrow('incomplete');
+    expect(() =>
+      restoreBackup({
+        backup: directory,
+        target: resolve(workDir, 'incomplete'),
+        liveDataDir: getPrevueDataDir(),
+      }),
+    ).toThrow('incomplete');
+  });
+
+  it('recovers production data by moving the failed copy aside', () => {
+    const { directory } = backup();
+    const productionDir = resolve(workDir, 'production-data');
+    cpSync(getPrevueDataDir(), productionDir, { recursive: true });
+    writeFileSync(resolve(productionDir, 'marker.txt'), 'failed-migration');
+
+    const recovered = recoverProductionData({ backup: directory, liveDataDir: productionDir });
+    expect(recovered.liveDataDir).toBe(productionDir);
+    expect(recovered.failedDir).not.toBeNull();
+    expect(readFileSync(resolve(recovered.failedDir ?? '', 'marker.txt'), 'utf8')).toBe(
+      'failed-migration',
+    );
+    expect(existsSync(resolve(productionDir, 'marker.txt'))).toBe(false);
+    expect(readFileSync(resolve(productionDir, 'evidence', scanId, 'page.json'), 'utf8')).toBe(
+      '{"ok":true}',
+    );
+    expect(existsSync(resolve(getPrevueDataDir(), 'prevue.db'))).toBe(true);
   });
 
   it('works through the command-line scripts', () => {

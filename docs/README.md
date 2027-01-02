@@ -15,3 +15,5 @@ This folder holds project documentation. Application source lives in `apps/web` 
 - Product flow: enter a URL, run a scan, review findings and evidence, export a report
 
 Copy `.env.example` to `.env` in each app when local overrides are needed. Do not commit `.env` files.
+
+Public HTTPS demo preparation: `docs/deployment.md`.

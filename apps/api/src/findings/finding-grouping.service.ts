@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { visibleFindingComparisonWhere } from './findings-list-where.js';
 import { findingAffectedUrl } from './handoff.js';
 import {
   affectedUrls,
@@ -27,7 +28,7 @@ export class FindingGroupingService {
       return [];
     }
     const findings = await this.prisma.finding.findMany({
-      where: { scanId: { in: scanIds }, NOT: { comparison: 'resolved' } },
+      where: { scanId: { in: scanIds }, ...visibleFindingComparisonWhere() },
       select: {
         id: true,
         scanId: true,

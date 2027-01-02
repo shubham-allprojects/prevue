@@ -47,7 +47,9 @@ Validation failures return `400`. Missing records return `404`. Conflicting scan
 
 ## Environment
 
-Copy `.env.example` to `.env`. `PORT` must be an integer from 1 to 65535. `HOST` must be localhost, `127.0.0.1` or `::1`. Database and evidence files stay inside `PREVUE_DATA_DIR`.
+Copy `.env.example` to `.env`. `PORT` must be an integer from 1 to 65535. `HOST` must be localhost, `127.0.0.1` or `::1`. Local database and evidence files stay inside `PREVUE_DATA_DIR`. Public mode may use an absolute data folder outside the repository.
+
+`IS_LOCAL=true` enables AI Advanced Scan. Any other value, including unset, disables it. `GET /owner` returns that choice as `aiScanEnabled`. Public mode also disables AI scans.
 
 ## Migrations
 
@@ -58,9 +60,13 @@ pnpm prisma:generate
 pnpm exec prisma migrate deploy
 ```
 
+API start commands run `scripts/migrate-safe.ts` first. When a database already exists and migrations are pending, Prevue creates and verifies a backup, then migrates. If that migration fails, the verified backup is restored and the failed data folder is kept.
+
 Take a backup before migrating. The migration `20270101170000_drop_finding_analysis` drops the unused `FindingAnalysis` table. The migration `20270102010000_database_integrity` rebuilds tables to add CHECK constraints, the `Scan.standardScanId` foreign key, required discovered-element routes, integer AI costs, a stored `historyAt` sort column, and finding search indexes. Prisma does not reverse those changes. The following migration `20270102020000_history_sort_index` adds the covering index used by scan history order. To recover, restore a backup taken before the migration. After restore, switch `PREVUE_DATA_DIR` and `DATABASE_URL` to the restored copy as printed by the restore command.
 
 ## Backup and restore
+
+A backup fails when the database lists an evidence file that is missing on disk.
 
 From the repository root, with no scan queued or running:
 
@@ -71,7 +77,7 @@ pnpm run restore --from "path-to-backup-folder"
 
 Restore writes a new folder under `restored-data` and never replaces `data`.
 
-Prevue does not take automatic backups. The recovery point is the last successful backup. The recovery time is the time to restore that backup and point Prevue at the restored folder. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. New backups are encrypted with AES-256-GCM using `PREVUE_BACKUP_KEY` or `~/.prevue-backup-key`. Keep that key separately from the backups. Older unencrypted backups still restore. Encrypt or replace those leftover folders before relying on them. Keep backups on a private disk.
+Local start takes a verified backup only when migrations are pending. The public deployment timer also runs the same encrypted backup once a day. The recovery point is the last successful backup. The recovery time is the time to restore that backup and point Prevue at the restored folder. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. New backups are encrypted with AES-256-GCM using `PREVUE_BACKUP_KEY` or `~/.prevue-backup-key`. Keep that key separately from the backups. Older unencrypted backups still restore. Encrypt or replace those leftover folders before relying on them. Keep backups on a private disk.
 
 ## Retention
 

@@ -62,6 +62,9 @@ export function createSafeLookup(allowLoopback: boolean): LookupFunction {
 }
 
 export function allowLoopbackForUrl(url: string): boolean {
+  if (process.env.PREVUE_PUBLIC === '1') {
+    return false;
+  }
   try {
     return isLoopbackHostname(new URL(url).hostname);
   } catch {

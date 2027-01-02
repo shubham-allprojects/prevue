@@ -26,7 +26,11 @@ import {
   type FindingSummaryResponse,
 } from './findings-response.service.js';
 import { compareFindings } from './findings-compare.js';
-import { buildFindingListWhere, resolveFindingScanIds } from './findings-list-where.js';
+import {
+  buildFindingListWhere,
+  resolveFindingScanIds,
+  visibleFindingComparisonWhere,
+} from './findings-list-where.js';
 import { loadFindingRows, loadFindingSummaryRows } from './findings-row-loader.js';
 
 export type { FindingFilterOptions, FindingResponse, FindingSummaryResponse };
@@ -153,7 +157,7 @@ export class FindingsQueryService {
     const rows = await this.prisma.finding.findMany({
       where: {
         scanId: { in: scanIds },
-        NOT: { comparison: 'resolved' },
+        ...visibleFindingComparisonWhere(),
       },
       include: {
         scan: true,

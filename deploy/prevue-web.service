@@ -1,0 +1,20 @@
+[Unit]
+Description=Prevue web
+After=network.target prevue-api.service
+
+[Service]
+Type=simple
+User=prevue
+Group=prevue
+WorkingDirectory=/opt/prevue/current/apps/web
+EnvironmentFile=/etc/prevue/web.env
+ExecStart=/usr/bin/pnpm start -- --hostname 127.0.0.1 --port 3100
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/prevue/current/apps/web/.next
+
+[Install]
+WantedBy=multi-user.target

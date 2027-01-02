@@ -10,6 +10,9 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { BrowserTestingModule } from './browser-testing/browser-testing.module.js';
 import { localAccessMiddleware } from './common/local-access.js';
+import { opsEndpointsMiddleware } from './common/ops-endpoints.js';
+import { rateLimitMiddleware } from './common/rate-limit.js';
+import { requestContextMiddleware } from './common/request-context.js';
 import { securityHeadersMiddleware } from './common/security-headers.js';
 import { CrossLayerModule } from './cross-layer/cross-layer.module.js';
 import { DiscoveryModule } from './discovery/discovery.module.js';
@@ -60,6 +63,14 @@ import { SecurityTestingModule } from './security/security.module.js';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(securityHeadersMiddleware, localAccessMiddleware).forRoutes('{*path}');
+    consumer
+      .apply(
+        securityHeadersMiddleware,
+        requestContextMiddleware,
+        localAccessMiddleware,
+        opsEndpointsMiddleware,
+        rateLimitMiddleware,
+      )
+      .forRoutes('{*path}');
   }
 }

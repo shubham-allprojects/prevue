@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 const IS_DEV = process.env.NODE_ENV === 'development';
 const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 
-// Prevue has no login, so pages and the /backend API proxy only answer requests from this computer.
+// Local mode answers only this computer. Public mode also answers the configured HTTPS hostname.
 export function proxy(request: NextRequest): NextResponse {
   const path = request.nextUrl.pathname;
   const problem = findAccessProblem(request);
@@ -48,12 +48,12 @@ function findAccessProblem(request: NextRequest): string | null {
   if (host === '' && request.nextUrl.pathname.startsWith('/_next/')) {
     return null;
   }
-  if (!LOOPBACK_HOST.test(host)) {
+  if (!isAllowedHost(host)) {
     return 'Host is not allowed.';
   }
 
   const origin = request.headers.get('origin');
-  if (origin !== null && (!URL.canParse(origin) || new URL(origin).host !== host.toLowerCase())) {
+  if (origin !== null && (!URL.canParse(origin) || !originMatchesHost(origin, host))) {
     return 'Origin is not allowed.';
   }
 
@@ -65,6 +65,29 @@ function findAccessProblem(request: NextRequest): string | null {
     return 'Cross-site requests are not allowed.';
   }
   return null;
+}
+
+function isAllowedHost(host: string): boolean {
+  if (LOOPBACK_HOST.test(host)) {
+    return true;
+  }
+  if (process.env.PREVUE_PUBLIC !== '1') {
+    return false;
+  }
+  const publicHost = process.env.PREVUE_PUBLIC_HOST?.trim().toLowerCase() ?? '';
+  const hostname = host.split(':')[0]?.toLowerCase() ?? '';
+  return publicHost !== '' && hostname === publicHost;
+}
+
+function originMatchesHost(origin: string, host: string): boolean {
+  const originUrl = new URL(origin);
+  if (originUrl.host.toLowerCase() === host.toLowerCase()) {
+    return true;
+  }
+  // Browsers omit :443 on HTTPS origins.
+  return (
+    originUrl.protocol === 'https:' && originUrl.hostname === host.split(':')[0]?.toLowerCase()
+  );
 }
 
 function reject(message: string): NextResponse {

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { isInside } from '../src/database/storage-paths.ts';
+import { getPrevueDataDir, isInside } from '../src/database/storage-paths.ts';
 import { decryptBackupBytes, encryptBackupBytes } from './backup-crypto.ts';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '../../..');
@@ -43,6 +43,8 @@ export type BackupOptions = {
   dataDir: string;
   databasePath: string;
   destination: string;
+  // Pre-migration backups run after the API has stopped, so interrupted scans may still be marked active.
+  allowInterruptedScans?: boolean;
   // Lets tests change the source data in the middle of a backup.
   afterSnapshot?: (attempt: number) => void;
 };
@@ -97,6 +99,14 @@ export function verifyBackup(directory: string): BackupManifest {
   if (!manifest.files.some((file) => file.path === DATABASE_FILE)) {
     throw new BackupError('This backup does not contain the Prevue database.');
   }
+  if (!Array.isArray(manifest.missingEvidence)) {
+    throw new BackupError('This backup is missing its evidence integrity record.');
+  }
+  if (manifest.missingEvidence.length > 0) {
+    throw new BackupError(
+      `This backup is incomplete because evidence listed in the database is missing: ${manifest.missingEvidence.join(', ')}`,
+    );
+  }
   for (const file of manifest.files) {
     const path = resolve(directory, file.path);
     if (!isInside(directory, path)) {
@@ -115,6 +125,7 @@ export function verifyBackup(directory: string): BackupManifest {
       if (result.integrity_check !== 'ok') {
         throw new BackupError('The database in this backup failed its integrity check.');
       }
+      assertEvidencePresent(database, manifest.files);
     } finally {
       database.close();
     }
@@ -228,7 +239,7 @@ function copyConsistently(
       .get() as {
       total: number;
     };
-    if (active.total > 0) {
+    if (active.total > 0 && options.allowInterruptedScans !== true) {
       throw new BackupError(
         'A scan is queued or running. Wait for it to finish, or pause it, then back up again.',
       );
@@ -270,6 +281,11 @@ function copyConsistently(
     }
 
     const described = describeSnapshot(snapshotPath, files);
+    if (described.missingEvidence.length > 0) {
+      throw new BackupError(
+        `Evidence listed in the database is missing: ${described.missingEvidence.join(', ')}`,
+      );
+    }
     const encryptedFiles = files.map((file) =>
       encryptStoredFile(resolve(partial, file.path), file.path),
     );
@@ -411,6 +427,72 @@ function hashFile(path: string): string {
 function assertOutsideRepo(destination: string): void {
   if (isInside(REPO_ROOT, destination)) {
     throw new BackupError('Choose a backup destination outside the Prevue project folder.');
+  }
+}
+
+function assertEvidencePresent(database: DatabaseSync, files: FileEntry[]): void {
+  const evidence = database.prepare('SELECT relativePath FROM Evidence').all() as Array<{
+    relativePath: string;
+  }>;
+  const copied = new Set(files.map((file) => file.path));
+  const missing = evidence
+    .map((row) => row.relativePath)
+    .filter((path) => !copied.has(`evidence/${path.replaceAll('\\', '/')}`));
+  if (missing.length > 0) {
+    throw new BackupError(
+      `This backup is incomplete because evidence listed in the database is missing: ${missing.join(', ')}`,
+    );
+  }
+}
+
+// Restores a verified backup into the live data folder only after moving the current data aside.
+export function recoverProductionData(options: { backup: string; liveDataDir: string }): {
+  failedDir: string | null;
+  liveDataDir: string;
+} {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const restoredDir = `${options.liveDataDir}.restored-${stamp}`;
+  restoreBackup({
+    backup: options.backup,
+    target: restoredDir,
+    liveDataDir: options.liveDataDir,
+  });
+
+  let failedDir: string | null = null;
+  if (existsSync(options.liveDataDir)) {
+    failedDir = `${options.liveDataDir}.failed-${stamp}`;
+    if (existsSync(failedDir)) {
+      throw new BackupError(`A previous recovery folder already exists at ${failedDir}.`);
+    }
+    renameSync(options.liveDataDir, failedDir);
+  }
+
+  try {
+    renameSync(restoredDir, options.liveDataDir);
+  } catch (error) {
+    if (failedDir !== null && existsSync(failedDir) && !existsSync(options.liveDataDir)) {
+      renameSync(failedDir, options.liveDataDir);
+    }
+    throw error;
+  }
+
+  return { failedDir, liveDataDir: options.liveDataDir };
+}
+
+export function isApiLockHeld(dataDir = getPrevueDataDir()): boolean {
+  const lockPath = resolve(dataDir, 'prevue-api.lock');
+  if (!existsSync(lockPath)) {
+    return false;
+  }
+  const handle = new DatabaseSync(lockPath, { timeout: 100 });
+  try {
+    handle.exec('BEGIN EXCLUSIVE');
+    handle.exec('ROLLBACK');
+    return false;
+  } catch {
+    return true;
+  } finally {
+    handle.close();
   }
 }
 

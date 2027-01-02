@@ -20,7 +20,7 @@ export function normalizeScanUrl(value: string): { url: string } | { error: stri
     if (parsed.username !== '' || parsed.password !== '') {
       return { error: 'URL must not include a username or password.' };
     }
-    if (isBlockedLiteralIpv4(parsed.hostname)) {
+    if (isBlockedLiteralIpv4(parsed.hostname) || isBlockedPublicHostname(parsed.hostname)) {
       return { error: 'URL must not target a private or reserved address.' };
     }
     if (!isUsableHostname(parsed.hostname)) {
@@ -63,6 +63,20 @@ function isUsableHostname(hostname: string): boolean {
   return hostname.includes('.') && /^[a-z0-9.-]+$/i.test(hostname);
 }
 
+function isBlockedPublicHostname(hostname: string): boolean {
+  if (process.env.NEXT_PUBLIC_PREVUE_PUBLIC !== '1') {
+    return false;
+  }
+  const normalized = hostname.toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '[::1]' ||
+    normalized === '::1' ||
+    normalized.endsWith('.localhost')
+  );
+}
+
 function isBlockedLiteralIpv4(hostname: string): boolean {
   if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {
     return false;
@@ -73,7 +87,7 @@ function isBlockedLiteralIpv4(hostname: string): boolean {
   }
   const [first, second] = octets;
   if (first === 127) {
-    return false;
+    return process.env.NEXT_PUBLIC_PREVUE_PUBLIC === '1';
   }
   return (
     first === 0 ||

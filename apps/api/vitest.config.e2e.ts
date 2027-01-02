@@ -17,6 +17,7 @@ export default defineConfig({
       PREVUE_DATA_DIR: runDir,
       DATABASE_URL: `file:${resolve(runDir, 'unassigned.db').replaceAll('\\', '/')}`,
       OPENAI_API_KEY: '',
+      IS_LOCAL: 'true',
       PREVUE_BACKUP_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     },
     testTimeout: 300000,
