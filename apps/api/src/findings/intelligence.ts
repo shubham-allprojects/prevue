@@ -63,6 +63,9 @@ const MEDIUM_CHECKS = new Set([
   'ui.covered',
   'ui.offscreen',
   'perf.long_task',
+  'perf.load',
+  'perf.slow_resource',
+  'perf.browser_difference',
 ]);
 
 const SECURITY_CRITICAL_CHECKS = new Set(['sec.sensitive.private_key']);
@@ -217,7 +220,7 @@ export function buildRootCause(input: {
   }
   if (input.checkId.startsWith('perf.')) {
     assumptions.push(
-      'These values are laboratory measurements from Lighthouse and Chrome DevTools Protocol. They are not real-user performance.',
+      'These values are laboratory measurements from Lighthouse, Chrome DevTools Protocol, or the browser Performance API. They are not real-user performance.',
     );
   }
   if (input.checkId.startsWith('sec.')) {

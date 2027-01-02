@@ -15,6 +15,7 @@ export type CheckSnapshot = {
   checkId: string;
   target: string;
   outcome: string;
+  browser?: string;
 };
 
 export type InventoryChange = {
@@ -140,7 +141,10 @@ export function detectNewlyBrokenInteractions(
   addedRoutes: string[],
 ): BrokenInteraction[] {
   const baselineByKey = new Map(
-    baseline.map((item) => [`${item.checkId}::${normalizeTarget(item.target)}`, item]),
+    baseline.map((item) => [
+      `${item.checkId}::${item.browser ?? ''}::${normalizeTarget(item.target)}`,
+      item,
+    ]),
   );
   const added = new Set(addedRoutes);
   const broken: BrokenInteraction[] = [];
@@ -149,7 +153,9 @@ export function detectNewlyBrokenInteractions(
     if (result.outcome !== 'fail' && result.outcome !== 'error') {
       continue;
     }
-    const previous = baselineByKey.get(`${result.checkId}::${normalizeTarget(result.target)}`);
+    const previous = baselineByKey.get(
+      `${result.checkId}::${result.browser ?? ''}::${normalizeTarget(result.target)}`,
+    );
     if (previous !== undefined && (previous.outcome === 'fail' || previous.outcome === 'error')) {
       continue;
     }

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Page } from 'playwright';
 import { persistEvidenceFile } from '../browser/evidence-store.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -143,12 +144,16 @@ export class AiFindingStore {
       });
     }
 
+    const browser = readScanBrowser(
+      (await this.prisma.scan.findUnique({ where: { id: input.scanId } }))?.configSnapshot ?? '',
+    );
     await this.prisma.testResult.upsert({
       where: {
-        scanId_checkId_target: {
+        scanId_checkId_target_browser: {
           scanId: input.scanId,
           checkId: 'ai.explore',
           target: resultTarget,
+          browser,
         },
       },
       update: { outcome: reproduced.confirmed ? 'fail' : 'potential_issue' },
@@ -157,6 +162,7 @@ export class AiFindingStore {
         checkId: 'ai.explore',
         target: resultTarget,
         outcome: reproduced.confirmed ? 'fail' : 'potential_issue',
+        browser,
       },
     });
     return true;

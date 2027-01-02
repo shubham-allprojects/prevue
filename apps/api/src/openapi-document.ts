@@ -127,7 +127,6 @@ export const openApiDocument = {
                 properties: {
                   applicationId: { type: 'string' },
                   mode: { type: 'string', enum: ['standard', 'ai_advanced'] },
-                  browser: { type: 'string', enum: ['chromium', 'firefox', 'webkit'] },
                   maxPages: { type: 'integer' },
                   maxDepth: { type: 'integer' },
                   navigationTimeoutMs: { type: 'integer' },
@@ -170,7 +169,7 @@ export const openApiDocument = {
         responses: {
           '200': {
             description:
-              'Status view returns a summary. Full view returns scan details with paginated routes, elements and test results.',
+              'Status view returns a summary, including detected, executed, and unavailable browsers. Full view returns scan details with paginated routes, elements and test results.',
           },
           '404': errorResponse,
         },

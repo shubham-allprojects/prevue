@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { persistEvidenceFile } from '../browser/evidence-store.js';
+import { createTestResult } from '../scans/test-result-store.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type TestOutcome } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -205,15 +206,7 @@ export class CrossLayerService {
     target: string,
     outcome: TestOutcome,
   ): Promise<void> {
-    try {
-      await this.prisma.testResult.create({
-        data: { scanId, checkId, target, outcome },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await createTestResult(this.prisma, { scanId, checkId, target, outcome });
   }
 
   private readJson(relativePath: string): Record<string, unknown> | null {

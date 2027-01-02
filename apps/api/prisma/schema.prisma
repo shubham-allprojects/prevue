@@ -161,10 +161,11 @@ model TestResult {
   checkId   String
   target    String
   outcome   TestOutcome
+  browser   String      @default("chromium")
   createdAt DateTime    @default(now())
   scan      Scan        @relation(fields: [scanId], references: [id], onDelete: Cascade, onUpdate: Cascade)
 
-  @@unique([scanId, checkId, target])
+  @@unique([scanId, checkId, target, browser])
   @@index([scanId, outcome])
 }
 

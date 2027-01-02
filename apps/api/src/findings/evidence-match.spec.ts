@@ -34,4 +34,21 @@ describe('finding evidence matching', () => {
       ),
     ).toBe(true);
   });
+
+  it('matches browser-prefixed observation files to the original finding', () => {
+    expect(
+      evidenceMatchesFinding(
+        'scan/chromium-ui.broken_image-http_127.0.0.1_61452_ui.broken_image.json',
+        'ui.broken_image',
+        'http://127.0.0.1:61452/#ui.broken_image',
+      ),
+    ).toBe(true);
+    expect(
+      evidenceMatchesFinding(
+        'scan/chromium-console.error-http_127.0.0.1_61452_.json',
+        'console.error',
+        'http://127.0.0.1:61452/',
+      ),
+    ).toBe(true);
+  });
 });

@@ -1,5 +1,6 @@
 import { Badge } from '@/components/ui/badge';
 import type { ScanSummary } from '@/lib/api-types';
+import { compactFailureReason } from '@/lib/compact-failure-reason';
 
 export function ScanHealthSummary({ scan }: { scan: ScanSummary }) {
   const health = scan.health;
@@ -14,7 +15,9 @@ export function ScanHealthSummary({ scan }: { scan: ScanSummary }) {
     );
   }
   if (!health.available || !health.label) {
-    return <p className="text-sm text-muted-foreground">{health.explanation}</p>;
+    return (
+      <p className="text-sm text-muted-foreground">{compactFailureReason(health.explanation)}</p>
+    );
   }
 
   return (

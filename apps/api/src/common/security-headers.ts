@@ -12,10 +12,15 @@ const SECURITY_HEADERS = {
 };
 
 export function securityHeadersMiddleware(
-  _request: Request,
+  request: Request,
   response: Response,
   next: NextFunction,
 ): void {
   response.set(SECURITY_HEADERS);
+  const forwarded = request.headers['x-forwarded-proto'];
+  const proto = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (process.env.PREVUE_PUBLIC === '1' && proto === 'https') {
+    response.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   next();
 }

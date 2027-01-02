@@ -26,7 +26,14 @@ import { ScanCancelledSignal, ScanControl } from './scan-control.js';
 import { describeFailure, failureReason } from './scan-failure.js';
 import { readCheckpoint, stageCompleted, writeCheckpoint } from './scan-orchestration.js';
 import { nextProgressPercent, stageProgress } from './scan-progress.js';
-import { readScanBrowser } from '../browser/scan-browser.js';
+import { readScanBrowser, readScanBrowserPlan } from '../browser/scan-browser.js';
+import {
+  detectAndStoreBrowserPlan,
+  markBrowserExecuted,
+  markBrowserFailed,
+  setActiveScanBrowser,
+} from '../browser/scan-browser-plan.js';
+import { CrossBrowserCompareService } from '../browser-testing/cross-browser-compare.js';
 import { isAiScanEnabled, isPublicMode, PUBLIC_SCAN_DURATION_MS } from '../common/public-mode.js';
 import { classifyRetryableFailure, maxAutomaticRetries, retryDelayMs } from './scan-retry.js';
 
@@ -70,6 +77,7 @@ export class ScanExecutionService {
     private readonly securityTestingService: SecurityTestingService,
     private readonly scanControl: ScanControl,
     private readonly aiScanService: AiScanService,
+    private readonly crossBrowserCompare: CrossBrowserCompareService,
   ) {}
 
   attach(host: ScanExecutionHost): void {
@@ -90,10 +98,10 @@ export class ScanExecutionService {
           status: 'running',
           currentStage:
             current?.currentStage === 'queued' || current?.currentStage == null
-              ? 'discovery'
+              ? 'browsers'
               : current.currentStage,
           progressPercent:
-            current?.progressPercent && current.progressPercent > 0 ? current.progressPercent : 5,
+            current?.progressPercent && current.progressPercent > 0 ? current.progressPercent : 2,
           startedAt: current?.startedAt ?? new Date(),
           failureReason: null,
           finishedAt: null,
@@ -411,14 +419,14 @@ export class ScanExecutionService {
         data: {
           targetApplicationId: aiScan.targetApplicationId,
           status: 'running',
-          currentStage: 'discovery',
-          progressPercent: 5,
+          currentStage: 'browsers',
+          progressPercent: 2,
           historyAt: new Date(),
           startedAt: new Date(),
           configSnapshot: JSON.stringify({
             kind: 'scan',
             mode: 'standard',
-            stage: 'discovery',
+            stage: 'browsers',
             browser: readScanBrowser(aiScan.configSnapshot),
             openApiUrl: apiOptions.openApiUrl,
             apiBaseUrl: apiOptions.apiBaseUrl,
@@ -480,6 +488,16 @@ export class ScanExecutionService {
     };
 
     await this.scanControl.checkpoint(displayScanId);
+    if (!stageCompleted(await snapshot(), 'browsers')) {
+      await this.advanceStage(scanId, 'browsers', scale(2), displayScanId);
+      const plan = await detectAndStoreBrowserPlan(this.prisma, scanId);
+      if (plan.available.length === 0) {
+        const reasons = plan.unavailable.map((item) => item.reason).join(' ');
+        throw new Error(`No supported browser could be launched. ${reasons}`.trim());
+      }
+      await this.markStageComplete(scanId, 'browsers');
+    }
+
     if (!stageCompleted(await snapshot(), 'discovery')) {
       await refreshLimits();
       await this.advanceStage(scanId, 'discovery', scale(5), displayScanId);
@@ -495,42 +513,98 @@ export class ScanExecutionService {
       await this.markStageComplete(scanId, 'discovery');
     }
 
-    if (!stageCompleted(await snapshot(), 'browser')) {
-      await refreshLimits();
-      await this.advanceStage(scanId, 'browser', scale(50), displayScanId);
-      await this.browserTestingService.execute(
-        scanId,
-        new URL(startUrl).origin,
-        stageLimits,
-        async (completed, total) => {
-          const percent = stageProgress(scale(50), scale(80), completed, total);
-          await this.persistProgress(scanId, 'browser', percent);
-          if (displayScanId !== scanId) {
-            await this.persistProgress(displayScanId, 'browser', percent);
-          }
-          await this.scanControl.checkpoint(displayScanId);
-        },
-      );
-      await this.markStageComplete(scanId, 'browser');
+    const browserPlan = readScanBrowserPlan(await snapshot());
+    const browsers = browserPlan?.available ?? [readScanBrowser(await snapshot())];
+    for (const [index, browser] of browsers.entries()) {
+      if (
+        browserPlan?.executed.includes(browser) ||
+        browserPlan?.failed.some((item) => item.browser === browser)
+      ) {
+        continue;
+      }
+      await setActiveScanBrowser(this.prisma, scanId, browser);
+      const browserStart = 50 + Math.round((index / Math.max(browsers.length, 1)) * 30);
+      const browserEnd = 50 + Math.round(((index + 1) / Math.max(browsers.length, 1)) * 30);
+      try {
+        if (!stageCompleted(await snapshot(), `browser:${browser}`)) {
+          await refreshLimits();
+          await this.advanceStage(scanId, 'browser', scale(browserStart), displayScanId);
+          await this.browserTestingService.execute(
+            scanId,
+            new URL(startUrl).origin,
+            stageLimits,
+            async (completed, total) => {
+              const percent = stageProgress(
+                scale(browserStart),
+                scale(browserStart + Math.round((browserEnd - browserStart) * 0.7)),
+                completed,
+                total,
+              );
+              await this.persistProgress(scanId, 'browser', percent);
+              if (displayScanId !== scanId) {
+                await this.persistProgress(displayScanId, 'browser', percent);
+              }
+              await this.scanControl.checkpoint(displayScanId);
+            },
+          );
+          await this.markStageComplete(scanId, `browser:${browser}`);
+        }
+
+        if (!stageCompleted(await snapshot(), `accessibility:${browser}`)) {
+          await refreshLimits();
+          await this.advanceStage(scanId, 'accessibility', scale(browserEnd - 2), displayScanId);
+          await this.accessibilityTestingService.execute(
+            scanId,
+            new URL(startUrl).origin,
+            stageLimits,
+            async (completed, total) => {
+              const percent = stageProgress(
+                scale(browserEnd - 2),
+                scale(browserEnd),
+                completed,
+                total,
+              );
+              await this.persistProgress(scanId, 'accessibility', percent);
+              if (displayScanId !== scanId) {
+                await this.persistProgress(displayScanId, 'accessibility', percent);
+              }
+              await this.scanControl.checkpoint(displayScanId);
+            },
+          );
+          await this.markStageComplete(scanId, `accessibility:${browser}`);
+        }
+        await markBrowserExecuted(this.prisma, scanId, browser);
+      } catch (error) {
+        if (this.isCancellationError(error) || this.scanControl.isCancelled()) {
+          throw error;
+        }
+        const reason =
+          error instanceof Error
+            ? (error.message.split('\n')[0] ?? 'Browser execution failed.')
+            : 'Browser execution failed.';
+        await markBrowserFailed(this.prisma, scanId, browser, reason);
+      }
     }
 
-    if (!stageCompleted(await snapshot(), 'accessibility')) {
-      await refreshLimits();
-      await this.advanceStage(scanId, 'accessibility', scale(80), displayScanId);
-      await this.accessibilityTestingService.execute(
-        scanId,
-        new URL(startUrl).origin,
-        stageLimits,
-        async (completed, total) => {
-          const percent = stageProgress(scale(80), scale(85), completed, total);
-          await this.persistProgress(scanId, 'accessibility', percent);
-          if (displayScanId !== scanId) {
-            await this.persistProgress(displayScanId, 'accessibility', percent);
-          }
-          await this.scanControl.checkpoint(displayScanId);
-        },
-      );
-      await this.markStageComplete(scanId, 'accessibility');
+    const finishedPlan = readScanBrowserPlan(await snapshot());
+    if ((finishedPlan?.executed.length ?? 0) === 0) {
+      const reasons = [
+        ...new Set(
+          [...(finishedPlan?.unavailable ?? []), ...(finishedPlan?.failed ?? [])].map(
+            (item) => item.reason,
+          ),
+        ),
+      ].join(' ');
+      throw new Error(`No browser completed the scan. ${reasons}`.trim());
+    }
+    await this.markStageComplete(scanId, 'browser');
+    await this.markStageComplete(scanId, 'accessibility');
+    await setActiveScanBrowser(this.prisma, scanId, null);
+
+    if (!stageCompleted(await snapshot(), 'comparison')) {
+      await this.advanceStage(scanId, 'comparison', scale(84), displayScanId);
+      await this.crossBrowserCompare.execute(scanId);
+      await this.markStageComplete(scanId, 'comparison');
     }
 
     if (!stageCompleted(await snapshot(), 'performance')) {

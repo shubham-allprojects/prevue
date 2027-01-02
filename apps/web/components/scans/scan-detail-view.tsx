@@ -9,10 +9,12 @@ import { PageNav, scanPageNavItems } from '@/components/layout/page-nav';
 import { FindingPanelSkeleton } from '@/components/loading/finding-panel-skeleton';
 import { ScanDetailBodySkeleton } from '@/components/loading/scan-detail-skeleton';
 import { ScanActions } from '@/components/scans/scan-actions';
+import { ScanBrowsers } from '@/components/scans/scan-browsers';
 import { ScanDetailDialogs } from '@/components/scans/scan-detail-dialogs';
 import { ScanDetailHeader } from '@/components/scans/scan-detail-header';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
 import { ScanHealthSummary } from '@/components/scans/scan-health-summary';
+import { ScanPerformance } from '@/components/scans/scan-performance';
 import { ScanNotices } from '@/components/scans/scan-notices';
 import { ScanProgress } from '@/components/scans/scan-progress';
 import { Button } from '@/components/ui/button';
@@ -168,7 +170,10 @@ export function ScanDetailView() {
             finishedAt={scan.finishedAt}
             createdAt={scan.createdAt}
             aiUsage={scan.mode === 'ai_advanced' ? scan.aiUsage : null}
+            currentBrowser={scan.browsers?.current ?? null}
           />
+
+          <ScanBrowsers scan={scan} />
 
           <ScanHealthSummary scan={scan} />
 
@@ -181,6 +186,8 @@ export function ScanDetailView() {
               onOpenFinding={openFinding}
             />
           </section>
+
+          <ScanPerformance scan={scan} />
         </div>
       ) : null}
 

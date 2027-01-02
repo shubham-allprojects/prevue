@@ -129,7 +129,25 @@ export class FindingsService {
     const existingFingerprints = new Set(existing.map((finding) => finding.fingerprint));
     const evidenceContext = await this.findingsResponse.loadScanEvidenceContext(scanId);
 
+    const grouped = new Map<string, typeof results>();
     for (const result of results) {
+      const key = `${result.checkId}\0${result.target}`;
+      const list = grouped.get(key) ?? [];
+      list.push(result);
+      grouped.set(key, list);
+    }
+
+    for (const group of grouped.values()) {
+      const outcomes = new Set(group.map((item) => item.outcome));
+      const browsers = new Set(group.map((item) => item.browser));
+      if (browsers.size > 1 && outcomes.size > 1) {
+        continue;
+      }
+      const result =
+        group.find((item) => ACTIONABLE_OUTCOMES.has(item.outcome)) ?? group[0];
+      if (result === undefined) {
+        continue;
+      }
       if (!ACTIONABLE_OUTCOMES.has(result.outcome)) {
         continue;
       }
@@ -201,9 +219,17 @@ export class FindingsService {
       include: { evidence: true },
     });
     const results = await this.prisma.testResult.findMany({ where: { scanId } });
-    const resultByFingerprint = new Map(
-      results.map((result) => [fingerprintFor(result.checkId, result.target), result]),
-    );
+    const resultByFingerprint = new Map<string, (typeof results)[number]>();
+    for (const result of results) {
+      const fingerprint = fingerprintFor(result.checkId, result.target);
+      const current = resultByFingerprint.get(fingerprint);
+      if (
+        current === undefined ||
+        this.outcomeRank(result.outcome) > this.outcomeRank(current.outcome)
+      ) {
+        resultByFingerprint.set(fingerprint, result);
+      }
+    }
     const evidenceContext = await this.findingsResponse.loadScanEvidenceContext(scanId);
 
     for (const finding of findings) {
@@ -355,6 +381,10 @@ export class FindingsService {
       'ui.covered': 'A control is covered by another element',
       'ui.offscreen': 'A control is positioned outside the viewport',
       'perf.long_task': 'A long JavaScript task blocked the page',
+      'perf.load': 'The page load was slow',
+      'perf.slow_resource': 'A page resource loaded slowly',
+      'perf.browser_difference': 'Browsers reported different performance measurements',
+      'compat.browser': 'Browsers disagreed on the same check',
       'sec.dom.javascript_url': 'A link uses a javascript: URL',
       'sec.dom.reflected_query': 'A query value is reflected into page HTML',
       'sec.dom.unsafe_blank': 'A new-tab link is missing noopener or noreferrer',
@@ -370,6 +400,22 @@ export class FindingsService {
       return `${checkId} reported a potential issue for ${target}.`;
     }
     return `${checkId} failed for ${target}.`;
+  }
+
+  private outcomeRank(outcome: string): number {
+    if (outcome === 'fail' || outcome === 'error') {
+      return 4;
+    }
+    if (outcome === 'potential_issue') {
+      return 3;
+    }
+    if (outcome === 'untested') {
+      return 2;
+    }
+    if (outcome === 'skipped') {
+      return 1;
+    }
+    return 0;
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {

@@ -1,3 +1,5 @@
+import { compactFailureReason } from '../scans/scan-failure.js';
+
 export type CheckCounts = {
   total: number;
   passed: number;
@@ -61,7 +63,7 @@ export function assessReadiness(input: {
     blockers.push(
       input.failureReason === null || input.failureReason.length === 0
         ? 'The scan failed before a complete assessment could be produced.'
-        : `The scan failed: ${input.failureReason}`,
+        : `The scan failed: ${compactFailureReason(input.failureReason)}`,
     );
   }
   if (input.scanStatus === 'cancelled') {

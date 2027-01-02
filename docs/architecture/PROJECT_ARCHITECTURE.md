@@ -37,7 +37,7 @@ The browser never talks to Playwright, SQLite, or the target application. The Ne
 - One Next.js app and one NestJS app in the existing monorepo.
 - One SQLite database file owned by the API.
 - One local evidence directory owned by the API.
-- Playwright launched by the API for browser work. New scans from the home form use Chromium. The API can also select Firefox or WebKit.
+- Playwright launched by the API for browser work. Prevue launches Chromium, Firefox, and WebKit, then scans with every browser that starts.
 - No authentication, Redis, Kafka, or Docker requirement.
 - AI remains optional and disabled unless configured.
 
@@ -193,7 +193,7 @@ AI Advanced Scan may add its own findings after reproduction. It does not replac
 
 - Authentication and multi-user tenancy
 - Microservices, Redis, Kafka, Docker as a runtime requirement
-- A browser picker on the home form
+- Manual browser selection
 - Authenticated target flows
 - Visual regression baselines
 - CI plugins and hosted execution

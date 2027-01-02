@@ -7,6 +7,7 @@ import {
 import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { readScanBrowser } from '../browser/scan-browser.js';
+import { browserEvidenceName, createTestResult } from '../scans/test-result-store.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -58,7 +59,14 @@ export class AccessibilityTestingService {
     let completed = 0;
 
     try {
-      const completedUrls = await readCompletedPageSet(this.prisma, scanId, 'accessibility');
+      const browser = readScanBrowser(
+        (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+      );
+      const completedUrls = await readCompletedPageSet(
+        this.prisma,
+        scanId,
+        `accessibility:${browser}`,
+      );
       for (const route of routes) {
         this.assertActive(startedAt, limits.executionTimeoutMs);
         if (completedUrls.has(route.url)) {
@@ -69,7 +77,7 @@ export class AccessibilityTestingService {
           continue;
         }
         await this.auditRoute(scanId, page, route.url, origin, limits);
-        await persistCompletedPage(this.prisma, scanId, 'accessibility', route.url);
+        await persistCompletedPage(this.prisma, scanId, `accessibility:${browser}`, route.url);
         completed += 1;
         if (onProgress) {
           await onProgress(completed, total);
@@ -201,6 +209,23 @@ export class AccessibilityTestingService {
         if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
           throw error;
         }
+        const existing = await this.prisma.finding.findUnique({
+          where: { scanId_fingerprint: { scanId, fingerprint } },
+        });
+        if (existing !== null) {
+          if (evidenceId !== null) {
+            await this.prisma.evidence.updateMany({
+              where: { id: evidenceId, findingId: null },
+              data: { findingId: existing.id },
+            });
+          }
+          if (screenshotPath !== null) {
+            await this.prisma.evidence.updateMany({
+              where: { scanId, relativePath: screenshotPath, findingId: null },
+              data: { findingId: existing.id },
+            });
+          }
+        }
       }
     }
   }
@@ -217,7 +242,12 @@ export class AccessibilityTestingService {
     const stored = await persistEvidenceFile(this.prisma, {
       scanId,
       type: 'screenshot',
-      fileName: `a11y-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
+      fileName: `${browserEvidenceName(
+        readScanBrowser(
+          (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+        ),
+        `a11y-${routeUrl.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 70)}`,
+      )}.png`,
       contents: image,
       contentType: 'image/png',
     });
@@ -232,7 +262,12 @@ export class AccessibilityTestingService {
     const stored = await persistEvidenceFile(this.prisma, {
       scanId,
       type: 'snapshot',
-      fileName: `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.json`,
+      fileName: `${browserEvidenceName(
+        readScanBrowser(
+          (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+        ),
+        name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 70),
+      )}.json`,
       contents: Buffer.from(JSON.stringify(payload), 'utf8'),
       contentType: 'application/json',
     });
@@ -245,15 +280,7 @@ export class AccessibilityTestingService {
     target: string,
     outcome: 'pass' | 'fail' | 'error' | 'potential_issue' | 'untested',
   ): Promise<void> {
-    try {
-      await this.prisma.testResult.create({
-        data: { scanId, checkId, target, outcome },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await createTestResult(this.prisma, { scanId, checkId, target, outcome });
   }
 
   private async allowedOriginsForScan(scanId: string, origin: string): Promise<string[]> {

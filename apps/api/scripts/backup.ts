@@ -16,7 +16,11 @@ try {
     },
   });
   const destination = resolve(
-    values.dest ?? (process.env.PREVUE_BACKUP_DIR?.trim() || resolve(homedir(), 'PrevueBackups')),
+    values.dest ??
+      (process.env.PREVUE_BACKUP_DIR?.trim() ||
+        (process.env.PREVUE_PUBLIC === '1'
+          ? '/var/backups/prevue'
+          : resolve(homedir(), 'PrevueBackups'))),
   );
   const preMigrate = values['pre-migrate'] === true;
   if (preMigrate && isApiLockHeld()) {

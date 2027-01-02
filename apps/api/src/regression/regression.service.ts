@@ -354,6 +354,7 @@ export class RegressionTestingService {
                 selectorHint: element.selectorHint,
               }),
         outcome: result.outcome,
+        browser: result.browser,
       };
     });
   }

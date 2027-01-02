@@ -1,3 +1,4 @@
+import { compactFailureReason } from '../scans/scan-failure.js';
 import type { ReportFinding, ScanReportResponse } from './report.types.js';
 
 export type HtmlReportEvidence = ReportFinding['evidence'][number] & {
@@ -57,7 +58,7 @@ export function renderReportHtml(report: HtmlScanReport | ScanReportResponse): s
     <li>Findings: ${report.counts.findings}</li>
   </ul>
   ${renderHealth(report)}
-  ${report.failureReason ? `<p>The scan did not complete: ${escapeHtml(report.failureReason)}</p>` : ''}
+  ${report.failureReason ? `<p>The scan did not complete: ${escapeHtml(compactFailureReason(report.failureReason))}</p>` : ''}
   <h2>Problems</h2>
   ${problemCount === 0 ? '<p>No problems were recorded.</p>' : findingSections}
 </body>

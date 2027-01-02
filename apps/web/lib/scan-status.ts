@@ -29,7 +29,9 @@ export function scanStageLabel(stage: string | null, status: string): string {
   if (status === 'paused') return 'Paused';
   if (status === 'queued' || stage === 'queued') return 'Waiting to start';
   if (!stage) return scanStatusLabel(status);
+  if (stage === 'browsers') return 'Detecting browsers';
   if (stage === 'cross_layer') return 'Checking workflows';
+  if (stage === 'comparison') return 'Comparing browsers';
   if (stage === 'ai_explore') return 'AI exploratory testing';
   if (stage === 'completed' || stage === 'failed' || stage === 'cancelled') {
     return scanStatusLabel(stage);

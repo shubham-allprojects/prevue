@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TargetUrlValidationError } from '../applications/target-url.js';
 import { persistEvidenceFile } from '../browser/evidence-store.js';
+import { createTestResult } from '../scans/test-result-store.js';
 import { REDACTED_PREFIX, redactAndTruncate } from '../security/redact.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import { Prisma, type FindingSeverity } from '../generated/prisma/client.js';
@@ -400,15 +401,7 @@ export class ApiTestingService {
     target: string,
     outcome: 'pass' | 'fail' | 'untested',
   ): Promise<void> {
-    try {
-      await this.prisma.testResult.create({
-        data: { scanId, checkId, target, outcome },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await createTestResult(this.prisma, { scanId, checkId, target, outcome });
   }
 
   private async storeExchange(

@@ -178,7 +178,18 @@ export class PageQualityChecks {
   private async checkKeyboard(scanId: string, page: Page, routeUrl: string): Promise<void> {
     const reachable = new Set<string>();
     let missingFocus: string | null = null;
-    await page.locator('body').click({ position: { x: 1, y: 1 }, timeout: 1000 }).catch(() => undefined);
+    // Focusing the document starts Tab from the top without activating a control under the pointer.
+    await page
+      .evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        if (!document.body.hasAttribute('tabindex')) {
+          document.body.setAttribute('tabindex', '-1');
+        }
+        document.body.focus();
+      })
+      .catch(() => undefined);
     for (let step = 0; step < 40; step += 1) {
       await page.keyboard.press('Tab');
       const focused = await page.evaluate(() => {

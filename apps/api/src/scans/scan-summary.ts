@@ -1,6 +1,8 @@
 import { microsToUsd } from '../ai-scan/ai-money.js';
 import { parseScanMode } from '../ai-scan/ai-scan.types.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import { readScanBrowserPlan } from '../browser/scan-browser.js';
+import { readPerformanceSummary } from '../performance/native-metrics.js';
 import { readCheckpoint } from './scan-orchestration.js';
 import { estimateRemainingSeconds, historyFromCompletedScans } from './scan-remaining-time.js';
 import type { ScanSummary } from './scan-types.js';
@@ -49,6 +51,8 @@ export function toScanSummary(
     standardScanId: scan.standardScanId ?? checkpoint.standardScanId,
     reusedStandardScan: checkpoint.reusedStandardScan,
     retryable: scan.status === 'failed',
+    browsers: readScanBrowserPlan(scan.configSnapshot ?? ''),
+    performance: readPerformanceSummary(scan.configSnapshot ?? ''),
     estimatedRemainingSeconds: null,
     aiUsage:
       usage == null

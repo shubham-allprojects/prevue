@@ -37,6 +37,10 @@ export const EXPECTED_BY_CHECK: Record<string, string> = {
   'ui.covered': 'Interactive controls should not be covered by other elements.',
   'ui.offscreen': 'Interactive controls should remain inside the viewport.',
   'perf.long_task': 'JavaScript tasks should not block the page for 200ms or more.',
+  'perf.load': 'The page should finish loading without a prolonged laboratory navigation.',
+  'perf.slow_resource': 'Page resources should load without a prolonged laboratory delay.',
+  'perf.browser_difference':
+    'Equivalent browser-native performance measurements should not differ sharply across browsers.',
   'input.interaction': 'Visible inputs should accept interaction.',
   'element.untested': 'Discovered interactive elements should be exercised by the scan.',
   'api.unreachable': 'The API endpoint should be reachable.',

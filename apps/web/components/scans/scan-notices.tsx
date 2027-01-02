@@ -1,5 +1,6 @@
 import { ErrorState } from '@/components/ui/error-state';
 import type { ScanSummary } from '@/lib/api-types';
+import { compactFailureReason } from '@/lib/compact-failure-reason';
 
 export function ScanNotices({ scan }: { scan: ScanSummary }) {
   return (
@@ -11,7 +12,10 @@ export function ScanNotices({ scan }: { scan: ScanSummary }) {
       ) : null}
 
       {scan.failureReason ? (
-        <ErrorState title="Scan did not complete" description={scan.failureReason} />
+        <ErrorState
+          title="Scan did not complete"
+          description={compactFailureReason(scan.failureReason)}
+        />
       ) : null}
 
       {scan.aiUsage?.stoppedReason && scan.aiUsage.stoppedReason !== 'cancelled' ? (

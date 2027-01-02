@@ -52,6 +52,9 @@ export function getPrevueDataDir(): string {
   if (!allowsExternalDataDir() && !isInside(repoRoot(), dataDir)) {
     throw new Error('PREVUE_DATA_DIR must stay inside the Prevue repository.');
   }
+  if (process.env.PREVUE_PUBLIC === '1' && isInside(repoRoot(), dataDir)) {
+    throw new Error('PREVUE_DATA_DIR must stay outside the Prevue repository in public mode.');
+  }
 
   return dataDir;
 }

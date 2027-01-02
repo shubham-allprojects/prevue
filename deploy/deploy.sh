@@ -16,7 +16,7 @@ if [[ -z "$SHA" ]]; then
   exit 1
 fi
 
-mkdir -p "$RELEASES" "$SHARED_DATA" "$BACKUP_DIR" "$APP_ROOT/bin"
+mkdir -p "$RELEASES" "$SHARED_DATA" "$BACKUP_DIR" "$APP_ROOT/bin" "$APP_ROOT/ms-playwright"
 TARGET="$RELEASES/$SHA"
 PREVIOUS=""
 if [[ -L "$APP_ROOT/current" ]]; then
@@ -35,8 +35,31 @@ set -a
 source /etc/prevue/api.env
 source /etc/prevue/web.env
 set +a
+require_env() {
+  local name="$1"
+  if [[ -z "${!name:-}" ]]; then
+    echo "$name must be set in the production environment files."
+    exit 1
+  fi
+}
+require_env NODE_ENV
+require_env PREVUE_PUBLIC
+require_env PREVUE_PUBLIC_HOST
+require_env PREVUE_WEB_ORIGIN
+require_env PREVUE_DATA_DIR
+require_env DATABASE_URL
+require_env PREVUE_BACKUP_DIR
+require_env PREVUE_BACKUP_KEY
+require_env PREVUE_TRUSTED_PROXY
+require_env PLAYWRIGHT_BROWSERS_PATH
+if [[ "${NODE_ENV}" != "production" || "${PREVUE_PUBLIC}" != "1" || "${IS_LOCAL:-false}" == "true" ]]; then
+  echo "Public production requires NODE_ENV=production, PREVUE_PUBLIC=1, and IS_LOCAL=false."
+  exit 1
+fi
 pnpm install --frozen-lockfile
 pnpm --filter @prevue/api exec prisma generate
+pnpm --filter @prevue/api exec playwright install chromium firefox webkit
+chown -R prevue:prevue "$PLAYWRIGHT_BROWSERS_PATH" || true
 pnpm --filter @prevue/web build
 pnpm --filter @prevue/api build
 
@@ -108,12 +131,25 @@ ln -sfn "$TARGET" "$APP_ROOT/current"
 install -m 755 "$TARGET/deploy/deploy.sh" "$APP_ROOT/bin/deploy.sh"
 start_services
 
-if ! curl -fsS http://127.0.0.1:3101/health >/dev/null; then
+wait_for() {
+  local url="$1"
+  shift
+  local attempt
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    if curl -fsS "$@" "$url" >/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+if ! wait_for http://127.0.0.1:3101/health; then
   echo "API health check failed."
   rollback
   exit 1
 fi
-if ! curl -fsS -H "Host: ${PREVUE_PUBLIC_HOST}" http://127.0.0.1:3100/ >/dev/null; then
+if ! wait_for http://127.0.0.1:3100/ -H "Host: ${PREVUE_PUBLIC_HOST}" -H "X-Forwarded-Proto: https"; then
   echo "Web health check failed."
   rollback
   exit 1

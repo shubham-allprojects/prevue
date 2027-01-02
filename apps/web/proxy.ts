@@ -32,6 +32,12 @@ export function proxy(request: NextRequest): NextResponse {
   headers.set('x-nonce', nonce);
   const response = problem === null ? NextResponse.next({ request: { headers } }) : reject(problem);
   response.headers.set('Content-Security-Policy', policy);
+  if (
+    process.env.PREVUE_PUBLIC === '1' &&
+    (request.headers.get('x-forwarded-proto') === 'https' || request.nextUrl.protocol === 'https:')
+  ) {
+    response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   return response;
 }
 

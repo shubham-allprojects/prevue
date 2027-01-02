@@ -130,7 +130,7 @@ export class PlaywrightSession {
         });
       } catch (error) {
         const detail = error instanceof Error ? error.message.split('\n')[0] : 'launch failed';
-        throw new Error(`${this.browserName} could not be launched. ${detail}`);
+        throw new Error(`${this.browserName} could not be launched. ${detail}`, { cause: error });
       }
       if (this.browser === null || !this.browser.isConnected()) {
         throw new Error(`${this.browserName} could not be launched. The browser disconnected during startup.`);

@@ -24,10 +24,14 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { notConfiguredHttpError } from '../ai-scan/ai-scan.errors.js';
 import { AiScanService } from '../ai-scan/ai-scan.service.js';
-import { parseScanBrowser, readScanBrowser } from '../browser/scan-browser.js';
 import { parseScanMode, type ScanMode } from '../ai-scan/ai-scan.types.js';
 import { isOpenAiConfigured } from '../openai/openai-config.js';
-import { selectReusableStandardScan, writeCheckpoint } from './scan-orchestration.js';
+import {
+  readCheckpoint,
+  selectReusableStandardScan,
+  writeCheckpoint,
+} from './scan-orchestration.js';
+import { readScanBrowserPlan, writeBrowserPlan } from '../browser/scan-browser.js';
 import { CreateScanDto } from './dto/create-scan.dto.js';
 import type { GetScanDto, ListScansDto } from './dto/list-scans.dto.js';
 import {
@@ -53,6 +57,31 @@ import { PublicScanQuotaService } from './public-scan-quota.service.js';
 export type { PaginatedScans, ScanDetails, ScanSummary } from './scan-types.js';
 import { describeFailure, failureReason } from './scan-failure.js';
 import { ACTIVE_SCAN_STATUSES, isActiveScanStatus, isTerminalScanStatus } from './scan-progress.js';
+
+function prepareRetrySnapshot(configSnapshot: string, limits: DiscoveryLimits): string {
+  const plan = readScanBrowserPlan(configSnapshot);
+  const failedBrowsers = plan?.failed.map((item) => item.browser) ?? [];
+  let next = configSnapshot;
+  if (plan !== null && failedBrowsers.length > 0) {
+    next = writeBrowserPlan(next, { ...plan, failed: [], current: null });
+  }
+  const checkpoint = readCheckpoint(next);
+  const drop = new Set(
+    failedBrowsers.flatMap((browser) => [`browser:${browser}`, `accessibility:${browser}`]),
+  );
+  next = writeCheckpoint(next, {
+    retryCount: 0,
+    completedStages: checkpoint.completedStages.filter(
+      (stage) => !drop.has(stage) && stage !== 'browser' && stage !== 'accessibility',
+    ),
+  });
+  try {
+    const parsed = JSON.parse(next) as Record<string, unknown>;
+    return JSON.stringify({ ...parsed, ...limits });
+  } catch {
+    return next;
+  }
+}
 
 const INTERRUPTED_REASON = 'Scan was interrupted because the API process stopped.';
 const PAUSE_WAIT_MS = 60000;
@@ -170,17 +199,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     }
 
     const limits = this.resolveScanLimits(dto, mode);
-    const parentScan =
-      dto.parentScanId === undefined
-        ? null
-        : await this.prisma.scan.findUnique({
-            where: { id: dto.parentScanId },
-            select: { configSnapshot: true },
-          });
-    const browser =
-      dto.browser === undefined && parentScan !== null
-        ? readScanBrowser(parentScan.configSnapshot)
-        : parseScanBrowser(dto.browser);
+    const browser = 'chromium';
 
     const reusableStandard =
       mode === 'ai_advanced' ? await this.findReusableStandardScan(application.id, startUrl) : null;
@@ -209,7 +228,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
               kind: 'scan',
               mode,
               browser,
-              stage: 'discovery',
+              stage: 'browsers',
               openApiUrl,
               apiBaseUrl: application.apiBaseUrl,
               baseUrl: startUrl,
@@ -338,9 +357,18 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
 
     const application = await this.applicationsService.findOne(scan.targetApplicationId);
     const startUrl = await this.validateStartUrl(application.baseUrl);
-    const limits = readScanLimits(scan.configSnapshot);
     const mode = parseScanMode(scan.configSnapshot);
     this.assertAiScanAllowed(mode);
+    const storedLimits = readScanLimits(scan.configSnapshot);
+    const currentLimits = this.resolveScanLimits({}, mode);
+    const limits = {
+      ...storedLimits,
+      executionTimeoutMs: Math.max(
+        storedLimits.executionTimeoutMs,
+        currentLimits.executionTimeoutMs,
+      ),
+    };
+    const retrySnapshot = prepareRetrySnapshot(scan.configSnapshot, limits);
     let storedOpenApiUrl: string | undefined;
     try {
       storedOpenApiUrl = (JSON.parse(scan.configSnapshot) as { openApiUrl?: string }).openApiUrl;
@@ -371,7 +399,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
             currentStage: scan.currentStage === 'failed' ? 'queued' : scan.currentStage,
             failureReason: null,
             finishedAt: null,
-            configSnapshot: writeCheckpoint(scan.configSnapshot, { retryCount: 0 }),
+            configSnapshot: retrySnapshot,
           },
         });
         await this.publicScanQuota.recordStart(clientIp, id, tx);

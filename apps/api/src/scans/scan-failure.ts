@@ -14,12 +14,22 @@ export function isDatabaseError(error: unknown): boolean {
   );
 }
 
+export function compactFailureReason(reason: string): string {
+  const sentences = reason
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  return [...new Set(sentences)].join(' ');
+}
+
 // The reason shown to the user. Database errors can contain queries and file paths, so those stay out of it.
 export function failureReason(error: unknown, fallback: string): string {
   if (isDatabaseError(error)) {
     return DATABASE_FAILURE;
   }
-  return error instanceof Error ? redactAndTruncate(error.message, MAX_LOG_LENGTH) : fallback;
+  return error instanceof Error
+    ? redactAndTruncate(compactFailureReason(error.message), MAX_LOG_LENGTH)
+    : fallback;
 }
 
 // One log-safe line. Prisma puts the cause last, after the query it was running.

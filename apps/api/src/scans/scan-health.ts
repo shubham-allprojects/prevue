@@ -1,3 +1,5 @@
+import { compactFailureReason } from './scan-failure.js';
+
 export type ScanHealthState = 'looks_good' | 'issues_found' | 'critical_issues_found';
 
 export type ScanHealthSummary = {
@@ -93,7 +95,10 @@ function shortFailureReason(failureReason: string | null): string | null {
     return null;
   }
   const firstLine = failureReason.split(/\r?\n/, 1)[0]?.trim() ?? '';
-  return firstLine.length > 0 ? firstLine : null;
+  if (firstLine.length === 0) {
+    return null;
+  }
+  return compactFailureReason(firstLine);
 }
 
 function unavailableHealth(status: string, failureReason: string | null): ScanHealthSummary {

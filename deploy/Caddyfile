@@ -1,5 +1,7 @@
 # Replace prevue.example.com with the real public hostname before starting Caddy.
-# Caddy obtains and renews Let's Encrypt certificates after DNS points at this server.
+# A bare hostname makes Caddy obtain and renew Let's Encrypt certificates, and
+# redirect HTTP to HTTPS, after DNS points at this server. Do not add a separate
+# http:// site here: that can block the ACME challenge used for those certificates.
 prevue.example.com {
 	encode gzip
 	header {
@@ -7,6 +9,7 @@ prevue.example.com {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 	}
 
 	request_body {

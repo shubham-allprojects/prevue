@@ -21,6 +21,13 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
+function browserLabel(browser: string): string {
+  if (browser === 'firefox') return 'Firefox';
+  if (browser === 'webkit') return 'WebKit';
+  if (browser === 'chromium') return 'Chromium';
+  return browser;
+}
+
 function progressTone(status: string): string {
   if (status === 'completed') return 'bg-success';
   if (status === 'failed') return 'bg-destructive';
@@ -119,6 +126,7 @@ export function ScanProgress({
   finishedAt = null,
   createdAt = null,
   aiUsage,
+  currentBrowser = null,
 }: {
   status: string;
   currentStage: string | null;
@@ -133,6 +141,7 @@ export function ScanProgress({
     findingsDiscovered: number;
     currentActivity: string | null;
   } | null;
+  currentBrowser?: string | null;
 }) {
   const rawPercent = clampPercent(progressPercent);
   const percent = status === 'completed' ? rawPercent : Math.min(rawPercent, 99);
@@ -159,7 +168,10 @@ export function ScanProgress({
         <div className="min-w-0">
           <p className="text-sm font-medium">{label}</p>
           {active ? (
-            <p className="text-xs text-muted-foreground">{scanStatusLabel(status)}</p>
+            <p className="text-xs text-muted-foreground">
+              {scanStatusLabel(status)}
+              {currentBrowser ? ` · ${browserLabel(currentBrowser)}` : ''}
+            </p>
           ) : null}
         </div>
         <p className="text-sm font-medium tabular-nums" aria-live="polite">
@@ -191,6 +203,11 @@ export function ScanProgress({
           />
         </svg>
       </div>
+      {active ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Scanning may take several minutes. Please wait while we finish checking this site.
+        </p>
+      ) : null}
       <ScanRemainingTime
         status={status}
         estimatedRemainingSeconds={estimatedRemainingSeconds ?? null}

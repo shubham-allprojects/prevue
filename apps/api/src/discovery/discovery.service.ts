@@ -11,6 +11,7 @@ import {
   writeCheckpoint,
 } from '../scans/scan-orchestration.js';
 import { readScanBrowser } from '../browser/scan-browser.js';
+import { browserEvidenceName, createTestResult } from '../scans/test-result-store.js';
 import { DiscoveryCrawler, type DiscoveredRouteDraft } from './discovery-crawler.js';
 import type { DiscoveryLimits } from './discovery-limits.js';
 
@@ -140,20 +141,12 @@ export class DiscoveryService {
     if (route.recoveredNavigation === undefined) {
       return;
     }
-    try {
-      await this.prisma.testResult.create({
-        data: {
-          scanId,
-          checkId: 'runtime.navigation_recovered',
-          target: route.url,
-          outcome: 'potential_issue',
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await createTestResult(this.prisma, {
+      scanId,
+      checkId: 'runtime.navigation_recovered',
+      target: route.url,
+      outcome: 'potential_issue',
+    });
 
     const recovered = route.recoveredNavigation;
     const observation = `Opening ${route.url} failed once (${recovered.failure}) and succeeded on attempt ${recovered.attempts}. The first failure was kept.`;
@@ -161,7 +154,7 @@ export class DiscoveryService {
     await persistEvidenceFile(this.prisma, {
       scanId,
       type: 'correlation',
-      fileName: `runtime.navigation_recovered-${targetName}.json`,
+      fileName: `${browserEvidenceName(readScanBrowser((await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? ''), `runtime.navigation_recovered-${targetName}`)}.json`,
       contents: Buffer.from(
         JSON.stringify({
           checkId: 'runtime.navigation_recovered',

@@ -239,7 +239,7 @@ describe('Accessibility testing (e2e)', () => {
   }
 
   async function waitForStage(id: string, stage: string): Promise<void> {
-    const deadline = Date.now() + 25000;
+    const deadline = Date.now() + 90000;
     while (Date.now() < deadline) {
       const body = await readScanDetails<ScanBody>(app, id);
       if (

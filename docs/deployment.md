@@ -40,14 +40,14 @@ Production starts with a fresh database. Do not copy a local `data` folder, scan
 1. Install Node.js 24, pnpm 12, Caddy, and Playwright Chromium dependencies.
 2. Create a `prevue` user and the directories above.
 3. Copy `deploy/api.env.example` and `deploy/web.env.example` to `/etc/prevue/` and replace the example hostname.
-4. Set `PREVUE_BACKUP_KEY` in `/etc/prevue/api.env`.
+4. Set `PREVUE_BACKUP_KEY` in `/etc/prevue/api.env`. Keep `IS_LOCAL=false`, `NODE_ENV=production`, and `PREVUE_PUBLIC=1`.
 5. Install the systemd units and timer from `deploy/`.
 6. Copy `deploy/deploy.sh` to `/opt/prevue/bin/deploy.sh` and make it executable.
 7. Point DNS at the VM, then copy `deploy/Caddyfile` to `/etc/caddy/Caddyfile` with the real hostname.
 8. Start `prevue-api`, `prevue-web`, `prevue-backup.timer`, and Caddy.
 9. Build the web app with `/etc/prevue/web.env` loaded so `NEXT_PUBLIC_PREVUE_PUBLIC=1` is included in the browser bundle.
 
-Caddy obtains Let's Encrypt certificates only after a real domain and server exist.
+Caddy obtains Let's Encrypt certificates only after a real domain and server exist. A hostname site also redirects HTTP to HTTPS. The API refuses to start in public mode unless production env, HTTPS origin, external data and backup folders, backup key, and trusted proxy are set. Deploy installs Playwright Chromium, Firefox, and WebKit into `/opt/prevue/ms-playwright`.
 
 ## Backup and restore
 
@@ -88,3 +88,4 @@ If those secrets are missing, the workflow skips deployment. The workflow runs `
 - Create the Oracle VM, DNS name, and SSH deploy key.
 - Put the real hostname into Caddy, the env files, and GitHub Secrets.
 - Open only ports 22, 80, and 443 on the VM firewall.
+- Confirm Caddy issued a Let's Encrypt certificate and that HTTP redirects to HTTPS.

@@ -45,6 +45,7 @@ export async function gotoWithRecovery(
   timeoutMs: number,
 ): Promise<NavigationRecovery> {
   let lastMessage = 'Navigation failed.';
+  let firstError: unknown;
   for (let attempt = 1; attempt <= MAX_NAVIGATION_ATTEMPTS; attempt += 1) {
     try {
       const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
@@ -56,13 +57,34 @@ export async function gotoWithRecovery(
       };
     } catch (error) {
       lastMessage = failureMessage(error);
+      if (attempt === 1) {
+        firstError = error;
+      }
       if (!isRecoverableBrowserFailure(error) || attempt === MAX_NAVIGATION_ATTEMPTS) {
+        // A retry can abort the still-pending first navigation. Keep the original timeout.
+        if (
+          attempt > 1 &&
+          firstError !== undefined &&
+          /timeout|timed out/i.test(failureMessage(firstError)) &&
+          /err_aborted/i.test(lastMessage)
+        ) {
+          throw firstError;
+        }
         throw error;
       }
+      await stopPendingNavigation(page);
       await page.waitForTimeout(400).catch(() => undefined);
     }
   }
   throw new Error(lastMessage);
+}
+
+async function stopPendingNavigation(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      window.stop();
+    })
+    .catch(() => undefined);
 }
 
 // Retries only safe, repeatable actions. Destructive or state-changing work must pass retry: false.

@@ -8,6 +8,10 @@ export function evidenceFileName(relativePath: string): string {
   return separator >= 0 ? normalized.slice(separator + 1) : normalized;
 }
 
+export function unprefixedEvidenceFileName(relativePath: string): string {
+  return evidenceFileName(relativePath).replace(/^(chromium|firefox|webkit)-/, '');
+}
+
 export function httpUrlFromTarget(target: string): string | null {
   const match = target.match(/https?:\/\/[^\s#]+/);
   return match?.[0] ?? null;
@@ -18,7 +22,7 @@ export function evidenceMatchesFinding(
   checkId: string,
   target: string,
 ): boolean {
-  const file = evidenceFileName(relativePath);
+  const file = unprefixedEvidenceFileName(relativePath);
   const checkToken = sanitizeToken(checkId);
   const targetToken = sanitizeToken(target);
   const routeUrl = httpUrlFromTarget(target);

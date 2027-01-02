@@ -9,7 +9,7 @@ const DEFAULT_LIMITS: DiscoveryLimits = {
   maxPages: 20,
   maxDepth: 3,
   navigationTimeoutMs: 10000,
-  executionTimeoutMs: 60000,
+  executionTimeoutMs: 300000,
 };
 
 const MAX_LIMITS: DiscoveryLimits = {

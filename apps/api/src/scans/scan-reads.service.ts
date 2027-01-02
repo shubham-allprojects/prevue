@@ -6,6 +6,8 @@ import { FindingGroupingService } from '../findings/finding-grouping.service.js'
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { GetScanDto, ListScansDto } from './dto/list-scans.dto.js';
 import { ScanControl } from './scan-control.js';
+import { readScanBrowserPlan } from '../browser/scan-browser.js';
+import { readPerformanceSummary } from '../performance/native-metrics.js';
 import { readCheckpoint } from './scan-orchestration.js';
 import { ACTIVE_SCAN_STATUSES } from './scan-progress.js';
 import { countGroupedProblemsForScans } from './scan-problem-counts.js';
@@ -149,8 +151,20 @@ export class ScanReadsService {
         select: { id: true },
       }),
     ]);
+    let browsers = summary.browsers ?? null;
+    let performance = summary.performance ?? null;
+    if ((browsers === null || performance === null) && scan.standardScanId !== null) {
+      const standard = await this.prisma.scan.findUnique({
+        where: { id: scan.standardScanId },
+        select: { configSnapshot: true },
+      });
+      browsers = browsers ?? readScanBrowserPlan(standard?.configSnapshot ?? '');
+      performance = performance ?? readPerformanceSummary(standard?.configSnapshot ?? '');
+    }
     return {
       ...summary,
+      browsers,
+      performance,
       hasActiveScan: activeScan !== null || this.scanControl.activeScanId() !== null,
     };
   }

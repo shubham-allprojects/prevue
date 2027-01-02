@@ -2,9 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { persistEvidenceFile } from '../browser/evidence-store.js';
+import { createTestResult } from '../scans/test-result-store.js';
 import { getEvidenceDir } from '../database/storage-paths.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ScanControl } from '../scans/scan-control.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
@@ -412,15 +412,7 @@ export class SecurityTestingService {
     target: string,
     outcome: 'pass' | 'fail' | 'error' | 'potential_issue' | 'untested',
   ): Promise<void> {
-    try {
-      await this.prisma.testResult.create({
-        data: { scanId, checkId, target, outcome },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await createTestResult(this.prisma, { scanId, checkId, target, outcome });
   }
 
   private assertActive(startedAt: number, executionTimeoutMs: number): void {

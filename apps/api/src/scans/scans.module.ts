@@ -13,6 +13,7 @@ import { RegressionModule } from '../regression/regression.module.js';
 import { ReportsModule } from '../reports/reports.module.js';
 import { SecurityTestingModule } from '../security/security.module.js';
 import { ScanRetentionModule } from './scan-retention.module.js';
+import { CrossBrowserCompareService } from '../browser-testing/cross-browser-compare.js';
 import { ScanExecutionService } from './scan-execution.service.js';
 import { ScanReadsService } from './scan-reads.service.js';
 import { ScansController } from './scans.controller.js';
@@ -37,7 +38,13 @@ import { ScansService } from './scans.service.js';
     DiscoveryModule,
   ],
   controllers: [ScansController],
-  providers: [ScanReadsService, ScanExecutionService, PublicScanQuotaService, ScansService],
+  providers: [
+    ScanReadsService,
+    ScanExecutionService,
+    PublicScanQuotaService,
+    ScansService,
+    CrossBrowserCompareService,
+  ],
   exports: [ScansService],
 })
 export class ScansModule {}

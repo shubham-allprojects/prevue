@@ -23,6 +23,43 @@ export type ScanSummary = {
   hasActiveScan?: boolean;
   estimatedRemainingSeconds?: number | null;
   health?: ScanHealthSummary | null;
+  browsers?: {
+    detected: string[];
+    available: string[];
+    unavailable: Array<{ browser: string; reason: string }>;
+    executed: string[];
+    failed: Array<{ browser: string; reason: string }>;
+    current: string | null;
+  } | null;
+  performance?: {
+    browsers: Array<{
+      browser: string;
+      lighthouse: boolean;
+      native: boolean;
+      routes: Array<{
+        url: string;
+        metrics: Array<{
+          id: string;
+          value: number | null;
+          unit: string;
+          available: boolean;
+          status: 'measured' | 'unsupported' | 'unmeasured';
+        }>;
+        slowResources: Array<{
+          name: string;
+          initiatorType: string;
+          durationMs: number;
+          transferSize: number | null;
+        }>;
+      }>;
+    }>;
+    differences: Array<{
+      routeUrl: string;
+      metricId: string;
+      unit: string;
+      values: Array<{ browser: string; value: number }>;
+    }>;
+  } | null;
   aiUsage?: {
     model: string;
     inputTokens: number;

@@ -10,9 +10,9 @@ import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { readScanBrowser } from '../browser/scan-browser.js';
+import { browserEvidenceName, createTestResult } from '../scans/test-result-store.js';
 import { gotoWithRecovery, isDisconnectedFailure } from './browser-recovery.js';
 import { persistCompletedPage, readCompletedPageSet } from '../scans/scan-checkpoint-persist.js';
 import { redactAndTruncate } from '../security/redact.js';
@@ -105,7 +105,10 @@ export class BrowserTestingService implements BrowserElementHost {
     let completed = 0;
 
     try {
-      const completedUrls = await readCompletedPageSet(this.prisma, scanId, 'browser');
+      const browser = readScanBrowser(
+        (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+      );
+      const completedUrls = await readCompletedPageSet(this.prisma, scanId, `browser:${browser}`);
       for (const route of routes) {
         this.assertActive(startedAt, limits.executionTimeoutMs);
         if (completedUrls.has(route.url)) {
@@ -136,7 +139,7 @@ export class BrowserTestingService implements BrowserElementHost {
           });
           await this.testRoute(scanId, page, route, elements, origin, limits, startedAt);
         }
-        await persistCompletedPage(this.prisma, scanId, 'browser', route.url);
+        await persistCompletedPage(this.prisma, scanId, `browser:${browser}`, route.url);
         completed += 1;
         if (onProgress) {
           await onProgress(completed, total);
@@ -397,9 +400,8 @@ export class BrowserTestingService implements BrowserElementHost {
       });
 
       await this.pageQuality.inspect(scanId, page, route, limits);
-      if (page.url() !== evidence.loadedUrl) {
-        await this.reopenRoute(page, route, limits, evidence);
-      }
+      // Page-quality checks can change the document. Element checks need a fresh load.
+      await this.reopenRoute(page, route, limits, evidence);
 
       const routeElements = elements.filter((element) => element.routeId === route.id);
       for (const element of routeElements) {
@@ -585,7 +587,13 @@ export class BrowserTestingService implements BrowserElementHost {
     payload: unknown,
     maxNameLength = 80,
   ): Promise<void> {
-    const fileName = `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, maxNameLength)}.json`;
+    const browser = readScanBrowser(
+      (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+    );
+    const fileName = `${browserEvidenceName(
+      browser,
+      name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, Math.max(20, maxNameLength)),
+    )}.json`;
     await persistEvidenceFile(this.prisma, {
       scanId,
       type,
@@ -621,7 +629,12 @@ export class BrowserTestingService implements BrowserElementHost {
     const stored = await persistEvidenceFile(this.prisma, {
       scanId,
       type: 'screenshot',
-      fileName: `${name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80)}.png`,
+      fileName: `${browserEvidenceName(
+        readScanBrowser(
+          (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+        ),
+        name.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 70),
+      )}.png`,
       contents: image,
       contentType: 'image/png',
     });
@@ -646,20 +659,12 @@ export class BrowserTestingService implements BrowserElementHost {
   }
 
   async record(scanId: string, page: Page, result: CheckResultDraft): Promise<void> {
-    try {
-      await this.prisma.testResult.create({
-        data: {
-          scanId,
-          checkId: result.checkId,
-          target: result.target,
-          outcome: result.outcome,
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
-      }
-    }
+    await createTestResult(this.prisma, {
+      scanId,
+      checkId: result.checkId,
+      target: result.target,
+      outcome: result.outcome,
+    });
 
     if (result.outcome !== 'fail' && result.outcome !== 'potential_issue') {
       return;
@@ -694,7 +699,12 @@ export class BrowserTestingService implements BrowserElementHost {
     await persistEvidenceFile(this.prisma, {
       scanId,
       type: 'screenshot',
-      fileName: `${name}.png`,
+      fileName: `${browserEvidenceName(
+        readScanBrowser(
+          (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+        ),
+        name,
+      )}.png`,
       contents: image,
       contentType: 'image/png',
     });

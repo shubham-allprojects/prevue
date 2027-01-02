@@ -22,7 +22,6 @@ export function useStartScan({
       return apiSend('/scans', 'POST', isScanSummary, {
         applicationId: application.id,
         mode,
-        browser: 'chromium',
       });
     },
     onSuccess: async (scan) => {

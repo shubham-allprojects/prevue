@@ -62,6 +62,49 @@ function isScanHealth(value: unknown): boolean {
   );
 }
 
+function isBrowserFailureList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) => isObject(item) && typeof item.browser === 'string' && typeof item.reason === 'string',
+    )
+  );
+}
+
+function isScanBrowsers(value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return true;
+  }
+  return (
+    isObject(value) &&
+    isStringList(value.detected) &&
+    isStringList(value.available) &&
+    isBrowserFailureList(value.unavailable) &&
+    isStringList(value.executed) &&
+    isBrowserFailureList(value.failed) &&
+    isEmptyOr(value.current, 'string')
+  );
+}
+
+function isScanPerformance(value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return true;
+  }
+  return (
+    isObject(value) &&
+    Array.isArray(value.browsers) &&
+    Array.isArray(value.differences) &&
+    value.browsers.every(
+      (item) =>
+        isObject(item) &&
+        typeof item.browser === 'string' &&
+        typeof item.lighthouse === 'boolean' &&
+        typeof item.native === 'boolean' &&
+        Array.isArray(item.routes),
+    )
+  );
+}
+
 function isAiUsage(value: unknown): boolean {
   if (value === undefined || value === null) {
     return true;
@@ -90,7 +133,9 @@ export function isScanSummary(value: unknown): value is ScanSummary {
     (value.hasActiveScan === undefined ||
       value.hasActiveScan === null ||
       typeof value.hasActiveScan === 'boolean') &&
-    isAiUsage(value.aiUsage)
+    isAiUsage(value.aiUsage) &&
+    isScanBrowsers(value.browsers) &&
+    isScanPerformance(value.performance)
   );
 }
 

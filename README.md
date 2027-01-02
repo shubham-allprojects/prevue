@@ -54,7 +54,7 @@ The web app reads `apps/web/.env`. `NEXT_PUBLIC_API_URL` is the API origin, defa
 
 AI Advanced Scan is enabled only when `IS_LOCAL=true` in `apps/api/.env`. The API then reports `aiScanEnabled: true` from `GET /owner`, and the web app follows that value. When `IS_LOCAL` is false or unset, the AI Advanced Scan card stays visible and disabled.
 
-The home form starts Chromium scans. The API can also run a scan in Firefox or WebKit when `browser` is set on `POST /scans`.
+Prevue detects Chromium, Firefox, and WebKit by launching each browser. A scan then runs in every browser that started, and the scan page shows which browsers ran and why any browser was unavailable.
 
 ## Backup and restore
 
