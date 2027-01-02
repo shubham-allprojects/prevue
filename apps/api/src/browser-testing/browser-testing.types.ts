@@ -9,7 +9,10 @@ export type Observation = {
 export type CheckResultDraft = {
   checkId: string;
   target: string;
-} & ({ outcome: 'pass' | 'untested' } | ({ outcome: 'fail' } & Observation));
+} & (
+  | { outcome: 'pass' | 'untested' }
+  | ({ outcome: 'fail' | 'potential_issue' } & Observation)
+);
 
 export type RouteRecord = {
   id: string;

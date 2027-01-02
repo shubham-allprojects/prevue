@@ -5,6 +5,8 @@ import {
   TargetUrlValidationError,
 } from '../applications/target-url.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
+import type { ScanBrowser } from '../browser/scan-browser.js';
+import { gotoWithRecovery, isDisconnectedFailure } from '../browser-testing/browser-recovery.js';
 import { ScanControl } from '../scans/scan-control.js';
 import { scanTimedOut } from '../scans/scan-progress.js';
 import { shouldRethrowTransientFailure } from '../scans/scan-retry.js';
@@ -23,6 +25,7 @@ export type DiscoveredRouteDraft = {
   title: string | null;
   discoverySource: string;
   elements: DiscoveredElementDraft[];
+  recoveredNavigation?: { attempts: number; failure: string };
 };
 
 export class DiscoveryCancelledError extends Error {
@@ -70,6 +73,7 @@ export class DiscoveryCrawler {
     onRoute: (route: DiscoveredRouteDraft, links: string[]) => Promise<void>,
     resume?: { completedLinks: Record<string, string[]> },
     allowedOrigins: readonly string[] = [],
+    browser: ScanBrowser = 'chromium',
   ): Promise<void> {
     const startedAt = Date.now();
     const origin = new URL(startUrl).origin;
@@ -78,7 +82,7 @@ export class DiscoveryCrawler {
     const completedLinks = resume?.completedLinks ?? {};
 
     this.scanControl.throwIfCancelled();
-    await this.session.open(origin, { allowedOrigins });
+    await this.session.open(origin, { allowedOrigins, browser });
     this.scanControl.throwIfCancelled();
 
     try {
@@ -98,7 +102,7 @@ export class DiscoveryCrawler {
         const pageResult =
           storedLinks !== undefined
             ? { route: null, links: storedLinks }
-            : await this.inspectPage(next, origin, limits);
+            : await this.inspectPage(next, origin, limits, allowedOrigins, browser);
         if (pageResult.route !== null) {
           await onRoute(pageResult.route, pageResult.links);
         }
@@ -126,16 +130,24 @@ export class DiscoveryCrawler {
     item: QueueItem,
     origin: string,
     limits: DiscoveryLimits,
+    allowedOrigins: readonly string[],
+    browser: ScanBrowser,
+    recoveredDisconnect = false,
   ): Promise<{ route: DiscoveredRouteDraft; links: string[] }> {
     const page = this.session.requirePage();
     let httpStatus: number | null = null;
     let title: string | null = null;
+    let recoveredNavigation: DiscoveredRouteDraft['recoveredNavigation'];
 
     try {
-      const response = await page.goto(item.url, {
-        waitUntil: 'domcontentloaded',
-        timeout: limits.navigationTimeoutMs,
-      });
+      const recovery = await gotoWithRecovery(page, item.url, limits.navigationTimeoutMs);
+      if (recovery.recovered) {
+        recoveredNavigation = {
+          attempts: recovery.attempts,
+          failure: recovery.failure ?? 'transient navigation failure',
+        };
+      }
+      const response = recovery.response;
       httpStatus = response?.status() ?? null;
       const finalUrl = await this.validateNavigableUrl(page.url(), origin);
       if (finalUrl !== item.url) {
@@ -145,6 +157,24 @@ export class DiscoveryCrawler {
     } catch (error) {
       if (this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new DiscoveryCancelledError();
+      }
+      if (isDisconnectedFailure(error) && !recoveredDisconnect) {
+        await this.session.open(origin, { allowedOrigins, browser });
+        const retried = await this.inspectPage(
+          item,
+          origin,
+          limits,
+          allowedOrigins,
+          browser,
+          true,
+        );
+        if (retried.route !== null) {
+          retried.route.recoveredNavigation = {
+            attempts: 2,
+            failure: error instanceof Error ? error.message.split('\n')[0] : 'browser disconnected',
+          };
+        }
+        return retried;
       }
       if (item.source === 'seed' || shouldRethrowTransientFailure(error)) {
         throw error;
@@ -171,6 +201,7 @@ export class DiscoveryCrawler {
         title,
         discoverySource: item.source,
         elements,
+        recoveredNavigation,
       },
       links,
     };
@@ -199,7 +230,7 @@ export class DiscoveryCrawler {
 
   private async collectInteractiveElements(page: Page): Promise<DiscoveredElementDraft[]> {
     const elements = await page.$$eval(
-      'a[href], button, input, select, textarea, form, [role="button"]',
+      'a[href], button, input, select, textarea, form, summary, [role="button"], [role="tab"], [role="menuitem"], [role="switch"], [role="combobox"]',
       (nodes) => {
         const drafts: Array<{
           role: string;
@@ -259,6 +290,10 @@ export class DiscoveryCrawler {
           if (tag === 'a') {
             role = 'link';
           } else if (tag === 'button' || node.getAttribute('role') === 'button') {
+            role = 'button';
+          } else if (['tab', 'menuitem', 'switch'].includes(node.getAttribute('role') ?? '')) {
+            role = node.getAttribute('role') ?? 'button';
+          } else if (tag === 'summary' || node.getAttribute('role') === 'combobox') {
             role = 'button';
           } else if (tag === 'input' && ['button', 'submit', 'reset'].includes(inputType)) {
             role = 'button';

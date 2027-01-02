@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { Page } from 'playwright';
 import { registeredTrafficOrigins } from '../applications/target-url.js';
+import { gotoWithRecovery } from '../browser-testing/browser-recovery.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import { FindingsService } from '../findings/findings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -23,6 +25,10 @@ import { resolveAiScanLimits } from './ai-scan.limits.js';
 import { observationFingerprint, observePage } from './ai-scan.observe.js';
 import { microsToUsd, usdToMicros } from './ai-money.js';
 import { AiFindingStore } from './ai-finding-store.js';
+import { AiInsightStore } from './ai-scan.insight-store.js';
+import { executeSuggestedScenarios } from './ai-scan.scenario-runner.js';
+import { suggestScenarios } from './ai-scan.scenarios.js';
+import { mergeUnderstanding, understandWebsite } from './ai-scan.understand.js';
 import { AiScanPlanner } from './ai-scan.planner.js';
 import { isUnsafeLabel, syntheticValue } from './ai-scan.safety.js';
 import type {
@@ -47,6 +53,7 @@ export class AiScanService {
     private readonly findingsService: FindingsService,
     private readonly scanControl: ScanControl,
     private readonly findingStore: AiFindingStore,
+    private readonly insightStore: AiInsightStore,
   ) {}
 
   isBrowserOpen(): boolean {
@@ -127,9 +134,21 @@ export class AiScanService {
     try {
       const page = await this.playwright.open(origin, {
         allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+        browser: readScanBrowser(
+          (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+        ),
       });
       this.attachListeners(page, consoleErrors, network);
       await this.goto(page, startUrl);
+      const opening = await observePage(page, {
+        consoleErrors,
+        network,
+        lastAction: null,
+        maxChars: limits.observationChars,
+      });
+      let understanding = understandWebsite(opening);
+      await this.insightStore.saveUnderstanding(scanId, understanding);
+      await this.setActivity(scanId, `Understood ${understanding.purpose}`);
       if (!visited.has(page.url())) {
         visited.add(page.url());
         pagesExplored += 1;
@@ -219,7 +238,7 @@ export class AiScanService {
         });
         const fingerprint = observationFingerprint(observation);
         const cached = this.planner.cached(fingerprint);
-        const existing = await this.findingsService.findAll({ scanId });
+        const existing = await this.existingFindings(scanId);
         const planned = cached
           ? {
               action: cached,
@@ -231,6 +250,7 @@ export class AiScanService {
                 this.planner.plan({
                   origin,
                   observation,
+                  understanding,
                   existingFindingTitles: existing.map((finding) => finding.title),
                   recentActions: recorded.map(
                     (item) => `${item.action}:${item.elementName ?? item.url ?? ''}`,
@@ -311,6 +331,11 @@ export class AiScanService {
 
         const executed = await this.executeAction(page, origin, observation, action, recorded);
         lastAction = executed.summary;
+        if (consoleErrors.length > 0 || network.some((item) => item.failed && item.blocked !== true)) {
+          lastAction = `${executed.summary}. Investigate the recorded error before reporting.`;
+        }
+        understanding = mergeUnderstanding(understanding, observation);
+        await this.insightStore.saveUnderstanding(scanId, understanding);
         testsExecuted += 1;
         scriptedStep += 1;
         await this.prisma.aiScanUsage.update({
@@ -343,6 +368,27 @@ export class AiScanService {
         await onProgress?.(testsExecuted, limits.maxInteractions);
         await delay(INTERACTION_DELAY_MS);
       }
+
+      const closing = await observePage(page, {
+        consoleErrors,
+        network,
+        lastAction,
+        maxChars: limits.observationChars,
+      });
+      const scenarios = suggestScenarios(closing, understandWebsite(closing));
+      await this.insightStore.saveScenarios(scanId, closing.url, scenarios);
+      const relatedScan = await this.prisma.scan.findUnique({
+        where: { id: scanId },
+        select: { standardScanId: true },
+      });
+      await executeSuggestedScenarios({
+        prisma: this.prisma,
+        scanId,
+        standardScanId: relatedScan?.standardScanId ?? null,
+        page,
+        origin,
+        scenarios,
+      });
     } catch (error) {
       if (
         error instanceof AiScanCancelledError ||
@@ -448,7 +494,7 @@ export class AiScanService {
       return { tested: true, testsExecuted: 2, findingStored: false };
     }
 
-    const existing = await this.findingsService.findAll({ scanId: input.scanId });
+    const existing = await this.existingFindings(input.scanId);
     const stored = await this.findingStore.tryStoreFinding({
       scanId: input.scanId,
       startUrl: input.startUrl,
@@ -589,7 +635,7 @@ export class AiScanService {
   }
 
   private async goto(page: Page, url: string): Promise<void> {
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 10_000 });
+    await gotoWithRecovery(page, url, 10_000);
   }
 
   private isAllowedUrl(value: string, origin: string): boolean {
@@ -607,6 +653,19 @@ export class AiScanService {
       include: { targetApplication: true },
     });
     return registeredTrafficOrigins(origin, scan?.targetApplication.apiBaseUrl ?? null);
+  }
+
+  private async existingFindings(scanId: string) {
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      select: { standardScanId: true },
+    });
+    const own = await this.findingsService.findAll({ scanId });
+    if (scan?.standardScanId === null || scan?.standardScanId === undefined) {
+      return own;
+    }
+    const standard = await this.findingsService.findAll({ scanId: scan.standardScanId });
+    return [...standard, ...own];
   }
 
   private async persistExploration(

@@ -55,7 +55,7 @@ export async function observePage(
 
       const candidates = Array.from(
         document.querySelectorAll(
-          'a, button, input, textarea, select, [role="button"], [role="link"]',
+          'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"]',
         ),
       ).filter(isVisible);
 
@@ -103,6 +103,18 @@ export async function observePage(
         visibleText: (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, maxText),
         elements,
         forms,
+        dialogs: Array.from(document.querySelectorAll('[role="dialog"], dialog[open]'))
+          .map((dialog) => (dialog.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80))
+          .filter((text) => text.length > 0)
+          .slice(0, 4),
+        alerts: Array.from(document.querySelectorAll('[role="alert"], [aria-live]'))
+          .map((alert) => (alert.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80))
+          .filter((text) => text.length > 0)
+          .slice(0, 4),
+        selectedTabs: Array.from(document.querySelectorAll('[role="tab"][aria-selected="true"]'))
+          .map((tab) => (tab.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40))
+          .filter((text) => text.length > 0)
+          .slice(0, 6),
       };
     },
     { maxElements: MAX_ELEMENTS, maxText: MAX_RAW_TEXT },
@@ -124,6 +136,9 @@ export async function observePage(
       name: redactSecrets(form.name),
       fields: form.fields.map((field) => redactAndTruncate(field, MAX_FIELD_NAME)),
     })),
+    dialogs: snapshot.dialogs.map((item) => redactAndTruncate(item, 80)),
+    alerts: snapshot.alerts.map((item) => redactAndTruncate(item, 80)),
+    selectedTabs: snapshot.selectedTabs.map((item) => redactAndTruncate(item, 40)),
     consoleErrors: extras.consoleErrors.slice(-6),
     network: extras.network.slice(-8),
     lastAction: extras.lastAction,

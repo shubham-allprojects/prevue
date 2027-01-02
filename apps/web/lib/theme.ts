@@ -40,7 +40,7 @@ export function applyTheme(theme: Theme): ResolvedTheme {
   const root = document.documentElement;
 
   root.classList.toggle('dark', resolved === 'dark');
-  root.style.colorScheme = resolved;
+  root.style.removeProperty('color-scheme');
   root.dataset.theme = theme;
 
   return resolved;
@@ -54,4 +54,4 @@ export function persistTheme(theme: Theme): void {
   }
 }
 
-export const THEME_INIT_SCRIPT = `(function(){try{var k=${JSON.stringify(THEME_STORAGE_KEY)};var s=localStorage.getItem(k);var t=s==='light'||s==='dark'||s==='system'?s:'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.dataset.theme=t;}catch(e){}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var k=${JSON.stringify(THEME_STORAGE_KEY)};var s=localStorage.getItem(k);var t=s==='light'||s==='dark'||s==='system'?s:'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var r=document.documentElement;r.classList.toggle('dark',d);r.style.removeProperty('color-scheme');r.dataset.theme=t;}catch(e){}})();`;

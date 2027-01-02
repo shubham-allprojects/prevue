@@ -33,6 +33,12 @@ describe('security checks', () => {
         (result) => result.checkId === 'sec.headers.hsts_missing' && result.outcome === 'fail',
       ),
     ).toBe(true);
+    expect(
+      insecure.some(
+        (result) =>
+          result.checkId === 'sec.headers.referrer_missing' && result.outcome === 'potential_issue',
+      ),
+    ).toBe(true);
   });
 
   it('does not require HSTS or Secure cookies on HTTP targets', () => {

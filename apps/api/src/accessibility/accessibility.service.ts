@@ -6,6 +6,7 @@ import {
 } from '../applications/target-url.js';
 import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -48,6 +49,9 @@ export class AccessibilityTestingService {
     this.scanControl.throwIfCancelled();
     const page = await this.session.open(origin, {
       allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+      browser: readScanBrowser(
+        (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+      ),
     });
     this.scanControl.throwIfCancelled();
     const total = Math.max(routes.length, 1);

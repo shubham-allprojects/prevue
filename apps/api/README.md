@@ -24,7 +24,7 @@ List endpoints always return `{ items, page, limit, total }`. If `page` or `limi
 | GET    | `/openapi.json`                           | OpenAPI document                                                                                     |
 | POST   | `/applications`                           | Register a target. Body: `name`, `baseUrl`, optional `apiBaseUrl`                                    |
 | GET    | `/applications`                           | Page of applications                                                                                 |
-| POST   | `/scans`                                  | Start a scan. Body: `applicationId` and optional scan limits or `mode`                               |
+| POST   | `/scans`                                  | Start a scan. Body: `applicationId` and optional `mode`, `browser`, scan limits, or `openApiUrl`     |
 | GET    | `/scans`                                  | Page of visible scans. Optional `applicationId`                                                      |
 | GET    | `/scans/recycle-bin`                      | Page of recycled scans                                                                               |
 | GET    | `/scans/recycle-bin/count`                | Recycle-bin total and version                                                                        |
@@ -62,7 +62,7 @@ pnpm exec prisma migrate deploy
 
 API start commands run `scripts/migrate-safe.ts` first. When a database already exists and migrations are pending, Prevue creates and verifies a backup, then migrates. If that migration fails, the verified backup is restored and the failed data folder is kept.
 
-Take a backup before migrating. The migration `20270101170000_drop_finding_analysis` drops the unused `FindingAnalysis` table. The migration `20270102010000_database_integrity` rebuilds tables to add CHECK constraints, the `Scan.standardScanId` foreign key, required discovered-element routes, integer AI costs, a stored `historyAt` sort column, and finding search indexes. Prisma does not reverse those changes. The following migration `20270102020000_history_sort_index` adds the covering index used by scan history order. To recover, restore a backup taken before the migration. After restore, switch `PREVUE_DATA_DIR` and `DATABASE_URL` to the restored copy as printed by the restore command.
+Take a backup before migrating. The migration `20270101170000_drop_finding_analysis` drops the unused `FindingAnalysis` table. The migration `20270102010000_database_integrity` rebuilds tables to add CHECK constraints, the `Scan.standardScanId` foreign key, required discovered-element routes, integer AI costs, a stored `historyAt` sort column, and finding search indexes. Prisma does not reverse those changes. The following migration `20270102020000_history_sort_index` adds the covering index used by scan history order. `20270102030000_same_scan_constraints` adds triggers that keep related rows on the same scan and application. `20270102140000_scan_submission` stores public scan quotas. `20270102150000_rate_limit_bucket` stores public API rate-limit windows. `20270102183000_scan_submission_integrity` adds quota CHECK constraints and a `createdAt` index. To recover, restore a backup taken before the migration. After restore, switch `PREVUE_DATA_DIR` and `DATABASE_URL` to the restored copy as printed by the restore command.
 
 ## Backup and restore
 
@@ -75,7 +75,9 @@ pnpm run backup
 pnpm run restore --from "path-to-backup-folder"
 ```
 
-Restore writes a new folder under `restored-data` and never replaces `data`.
+Restore writes a new folder under `restored-data` and never replaces `data`. Periodically restore a backup, confirm the printed scan and evidence counts, then discard that copy. A backup that has never been restored is not a verified recovery.
+
+To replace live data in place, stop the API and run `pnpm --filter @prevue/api recover --from "<verified backup>"`. Recovery refuses to run while the API lock is held. The previous data folder is moved aside and kept. Use `restore` when you want a separate copy, and `recover` only when live data must be replaced.
 
 Local start takes a verified backup only when migrations are pending. The public deployment timer also runs the same encrypted backup once a day. The recovery point is the last successful backup. The recovery time is the time to restore that backup and point Prevue at the restored folder. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. New backups are encrypted with AES-256-GCM using `PREVUE_BACKUP_KEY` or `~/.prevue-backup-key`. Keep that key separately from the backups. Older unencrypted backups still restore. Encrypt or replace those leftover folders before relying on them. Keep backups on a private disk.
 

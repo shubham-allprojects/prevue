@@ -11,6 +11,10 @@ export class CreateScanDto {
   mode?: 'standard' | 'ai_advanced';
 
   @IsOptional()
+  @IsIn(['chromium', 'firefox', 'webkit'])
+  browser?: 'chromium' | 'firefox' | 'webkit';
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)

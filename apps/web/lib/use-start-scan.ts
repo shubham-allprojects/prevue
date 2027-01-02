@@ -19,7 +19,11 @@ export function useStartScan({
   return useMutation({
     mutationFn: async ({ url, mode }: { url: string; mode: 'standard' | 'ai_advanced' }) => {
       const application = await findOrCreateApplication(url);
-      return apiSend('/scans', 'POST', isScanSummary, { applicationId: application.id, mode });
+      return apiSend('/scans', 'POST', isScanSummary, {
+        applicationId: application.id,
+        mode,
+        browser: 'chromium',
+      });
     },
     onSuccess: async (scan) => {
       onStarted();

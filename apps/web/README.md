@@ -20,7 +20,9 @@ Copy `.env.example` to `.env` if `.env` is missing. The start script does this f
 
 The browser calls `/backend`, which Next.js forwards to that API origin.
 
-The Advanced Scan card follows `GET /owner`. When the API reports `aiScanEnabled: false`, the card stays visible, the button is disabled, and hovering the card shows why. Scan again and Retry Scan on an AI scan are disabled the same way.
+The AI Advanced Scan card follows `GET /owner`. When the API reports `aiScanEnabled: false`, the card stays visible, the button is disabled, and hovering the card shows why. Scan again and Retry Scan on an AI scan are disabled the same way.
+
+New scans started from the home form use Chromium. The form does not offer a browser choice.
 
 ## Supported browsers
 

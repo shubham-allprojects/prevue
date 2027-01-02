@@ -76,6 +76,7 @@ export type ScanReportResponse = {
   applicationName?: string;
   applicationUrl?: string;
   scanStatus: string;
+  browser?: string;
   failureReason: string | null;
   health?: ScanHealthSummary;
   verdict: string;

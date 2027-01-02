@@ -147,14 +147,22 @@ describe('AI Advanced Scan (e2e)', () => {
       source?: string;
       title: string;
       scanId: string;
+      classification: string;
+      severity: string;
       reproductionSteps: string[];
       evidence: Array<{ type: string }>;
     }>(app, '/findings', { scanId: finished.id });
     expect(
       findings.some((finding) => finding.source === 'standard' || finding.module !== 'ai'),
     ).toBe(true);
+    const scenarios = findings.filter((finding) => finding.title.startsWith('Suggested scenario:'));
+    expect(scenarios.length).toBeGreaterThan(0);
+    expect(scenarios.every((finding) => finding.classification === 'untested_area')).toBe(true);
+    expect(scenarios.every((finding) => finding.severity === 'informational')).toBe(true);
     const aiFinding = findings.find(
-      (finding) => finding.module === 'ai' || finding.source === 'ai',
+      (finding) =>
+        (finding.module === 'ai' || finding.source === 'ai') &&
+        !finding.title.startsWith('Suggested scenario:'),
     );
     if (aiFinding) {
       expect(aiFinding.title).toMatch(/invalid/i);

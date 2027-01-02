@@ -52,7 +52,9 @@ Both only accept connections from this computer.
 
 The web app reads `apps/web/.env`. `NEXT_PUBLIC_API_URL` is the API origin, default `http://localhost:3101`. It is not a secret. See `apps/web/README.md`.
 
-AI Advanced Scan is enabled only when `IS_LOCAL=true` in `apps/api/.env`. The API then reports `aiScanEnabled: true` from `GET /owner`, and the web app follows that value. When `IS_LOCAL` is false or unset, the Advanced Scan card stays visible and disabled.
+AI Advanced Scan is enabled only when `IS_LOCAL=true` in `apps/api/.env`. The API then reports `aiScanEnabled: true` from `GET /owner`, and the web app follows that value. When `IS_LOCAL` is false or unset, the AI Advanced Scan card stays visible and disabled.
+
+The home form starts Chromium scans. The API can also run a scan in Firefox or WebKit when `browser` is set on `POST /scans`.
 
 ## Backup and restore
 
@@ -81,6 +83,8 @@ Evidence folders without a matching scan are moved to `data/evidence-quarantine`
 backups include them.
 
 Prevue does not take automatic backups. The recovery point is the last successful backup. Restore time is the recovery time. Prevue never deletes backup folders. Remove old backups yourself when you no longer need them. Keep the backup key separately from the backup folders.
+
+Periodically restore a backup with `pnpm run restore --from "<backup>"`, confirm the printed scan and evidence counts, then discard that restored copy. A backup that has never been restored is not a verified recovery.
 
 Scan history keeps the newest 30 finished scans by default. Older finished scans stay in the recycle bin for 7 days, then Prevue deletes them with their evidence.
 

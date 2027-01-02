@@ -19,8 +19,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
-  // The development badge sits on top of mobile controls and blocks E2E clicks.
-  ...(process.env.PREVUE_E2E === '1' ? { devIndicators: false } : {}),
+  // Hide the Next.js development badge so it does not cover page controls.
+  devIndicators: false,
   turbopack: {
     rules: {
       '*.css': {

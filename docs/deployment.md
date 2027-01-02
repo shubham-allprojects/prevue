@@ -6,7 +6,7 @@ This document describes how to run Prevue as a public HTTPS demo on an Oracle Cl
 
 - Visitors open the HTTPS URL, enter a website URL, and start a Standard Scan.
 - There is no login, registration, or demo password.
-- AI Advanced Scan stays visible, but the button is disabled and the API rejects AI scan requests unless `IS_LOCAL` and `NEXT_PUBLIC_IS_LOCAL` are true.
+- AI Advanced Scan stays visible, but the button is disabled and the API rejects AI scan requests unless `IS_LOCAL=true`. The web app follows `GET /owner` `aiScanEnabled`.
 - The API listens only on `127.0.0.1:3101`. Caddy exposes HTTPS on ports 80 and 443, sends pages to Next.js, and sends `/backend/*` to the API.
 
 ## Public limits
@@ -53,7 +53,7 @@ Caddy obtains Let's Encrypt certificates only after a real domain and server exi
 
 The daily timer runs the existing encrypted backup command. Each backup writes a new folder and never overwrites an earlier backup.
 
-Restore never replaces live data:
+Periodically restore a backup into a separate folder, confirm the scan and evidence counts, then discard that copy. Restore never replaces live data:
 
 ```bash
 pnpm run restore --from "/var/backups/prevue/prevue-backup-<stamp>"

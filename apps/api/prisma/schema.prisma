@@ -256,6 +256,7 @@ model ScanSubmission {
 
   @@index([clientIp, createdAt])
   @@index([scanId])
+  @@index([createdAt])
 }
 
 // Public-demo API rate-limit windows. Survives process restarts.

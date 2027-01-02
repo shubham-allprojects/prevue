@@ -12,6 +12,8 @@ import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
+import { gotoWithRecovery, isDisconnectedFailure } from './browser-recovery.js';
 import { persistCompletedPage, readCompletedPageSet } from '../scans/scan-checkpoint-persist.js';
 import { redactAndTruncate } from '../security/redact.js';
 import { ScanControl } from '../scans/scan-control.js';
@@ -22,6 +24,14 @@ import {
   BrowserTestingTimeoutError,
 } from './browser-testing.errors.js';
 import { BrowserElementChecks } from './browser-element-checks.js';
+import { PageQualityChecks } from './page-quality-checks.js';
+import {
+  isHydrationError,
+  isIgnorableConsoleError,
+  isIgnorableFailedRequest,
+  isSlowApplicationRequest,
+  isUnhandledRejection,
+} from './runtime-filters.js';
 import { errorMessage, listObservation } from './browser-testing.helpers.js';
 import type {
   CheckResultDraft,
@@ -43,6 +53,7 @@ const MAX_BROWSER_BODY_BYTES = 1_000_000;
 @Injectable()
 export class BrowserTestingService implements BrowserElementHost {
   private readonly elementChecks = new BrowserElementChecks(this);
+  private readonly pageQuality = new PageQualityChecks(this);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -79,6 +90,9 @@ export class BrowserTestingService implements BrowserElementHost {
     try {
       page = await this.session.open(origin, {
         allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+        browser: readScanBrowser(
+          (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+        ),
       });
     } catch (error) {
       if (this.isCancelled()) {
@@ -101,7 +115,27 @@ export class BrowserTestingService implements BrowserElementHost {
           }
           continue;
         }
-        await this.testRoute(scanId, page, route, elements, origin, limits, startedAt);
+        try {
+          await this.testRoute(scanId, page, route, elements, origin, limits, startedAt);
+        } catch (error) {
+          if (!isDisconnectedFailure(error) || this.isCancelled()) {
+            throw error;
+          }
+          page = await this.session.open(origin, {
+            allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+            browser: readScanBrowser(
+              (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+            ),
+          });
+          await this.record(scanId, page, {
+            checkId: 'runtime.browser_recovered',
+            target: route.url,
+            outcome: 'potential_issue',
+            observation: `The browser disconnected while testing ${route.url} (${error instanceof Error ? error.message.split('\n')[0] : 'disconnected'}). The session was reopened once and testing continued. The first failure was kept.`,
+            steps: [`Open ${route.url}`, 'Reopen the browser once after a disconnect.'],
+          });
+          await this.testRoute(scanId, page, route, elements, origin, limits, startedAt);
+        }
         await persistCompletedPage(this.prisma, scanId, 'browser', route.url);
         completed += 1;
         if (onProgress) {
@@ -156,7 +190,8 @@ export class BrowserTestingService implements BrowserElementHost {
         !evidence.paused &&
         message.type() === 'error' &&
         !this.session.isBlockedUrl(message.location().url) &&
-        !causedByBlock(message.text())
+        !causedByBlock(message.text()) &&
+        !isIgnorableConsoleError(message.text(), message.location().url)
       ) {
         noteProblem(consoleErrors, message.text());
       }
@@ -214,8 +249,9 @@ export class BrowserTestingService implements BrowserElementHost {
         recordBlocked(response.request());
         return;
       }
-      if (response.status() >= 400) {
-        noteProblem(failedResponses, `${response.status()} ${response.url()}`);
+      const failedEntry = `${response.status()} ${response.url()}`;
+      if (response.status() >= 400 && !isIgnorableFailedRequest(failedEntry)) {
+        noteProblem(failedResponses, failedEntry);
       }
       const method = response.request().method();
       const started = requestStartedAt.get(`${method} ${response.url()}`);
@@ -272,7 +308,11 @@ export class BrowserTestingService implements BrowserElementHost {
         // The page or a navigation cancelled it. The server did not fail.
         return;
       }
-      noteProblem(failedRequests, `${request.url()} ${failureText}`);
+      const failedRequest = `${request.url()} ${failureText}`;
+      if (isIgnorableFailedRequest(failedRequest)) {
+        return;
+      }
+      noteProblem(failedRequests, failedRequest);
       evidence.requests.push({
         method: request.method(),
         url: request.url(),
@@ -297,12 +337,26 @@ export class BrowserTestingService implements BrowserElementHost {
 
     let opened = false;
     try {
-      const response = await page.goto(route.url, {
-        waitUntil: 'domcontentloaded',
-        timeout: limits.navigationTimeoutMs,
-      });
+      const recovery = await gotoWithRecovery(page, route.url, limits.navigationTimeoutMs);
+      const response = recovery.response;
+      if (recovery.recovered) {
+        await this.record(scanId, page, {
+          checkId: 'runtime.navigation_recovered',
+          target: route.url,
+          outcome: 'potential_issue',
+          observation: `Opening ${route.url} failed once (${recovery.failure ?? 'transient error'}) and succeeded on attempt ${recovery.attempts}. The first failure was kept.`,
+          steps: [`Open ${route.url}`, 'Retry the navigation once after a transient failure.'],
+        });
+      }
       await normalizeAndValidateTargetUrl(page.url());
       await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => undefined);
+      await page
+        .evaluate(() => {
+          window.addEventListener('unhandledrejection', (event) => {
+            console.error(`Unhandled rejection: ${String(event.reason)}`);
+          });
+        })
+        .catch(() => undefined);
       await Promise.all(evidence.bodyJobs);
       opened = true;
       evidence.loadedUrl = page.url();
@@ -342,6 +396,11 @@ export class BrowserTestingService implements BrowserElementHost {
         consoleErrors: [...consoleErrors],
       });
 
+      await this.pageQuality.inspect(scanId, page, route, limits);
+      if (page.url() !== evidence.loadedUrl) {
+        await this.reopenRoute(page, route, limits, evidence);
+      }
+
       const routeElements = elements.filter((element) => element.routeId === route.id);
       for (const element of routeElements) {
         this.assertActive(startedAt, limits.executionTimeoutMs);
@@ -357,6 +416,38 @@ export class BrowserTestingService implements BrowserElementHost {
       }
 
       await Promise.all(evidence.bodyJobs);
+      const hydration = [...consoleErrors, ...pageErrors].filter(isHydrationError);
+      const rejections = consoleErrors.filter(isUnhandledRejection);
+      const remainingConsole = consoleErrors.filter(
+        (entry) => !isHydrationError(entry) && !isUnhandledRejection(entry),
+      );
+      const remainingPageErrors = pageErrors.filter((entry) => !isHydrationError(entry));
+      await this.recordCheck(
+        scanId,
+        page,
+        'runtime.hydration',
+        route.url,
+        listObservation(
+          route.url,
+          'Hydration errors',
+          hydration,
+          causes,
+          'Reload the page and read the hydration error.',
+        ),
+      );
+      await this.recordCheck(
+        scanId,
+        page,
+        'runtime.unhandled_rejection',
+        route.url,
+        listObservation(
+          route.url,
+          'Unhandled promise rejections',
+          rejections,
+          causes,
+          'Open the browser console and read the rejection.',
+        ),
+      );
       await this.recordCheck(
         scanId,
         page,
@@ -365,7 +456,7 @@ export class BrowserTestingService implements BrowserElementHost {
         listObservation(
           route.url,
           'Console errors',
-          consoleErrors,
+          remainingConsole,
           causes,
           'Open the browser console and read the errors.',
         ),
@@ -378,9 +469,25 @@ export class BrowserTestingService implements BrowserElementHost {
         listObservation(
           route.url,
           'Uncaught page errors',
-          pageErrors,
+          remainingPageErrors,
           causes,
           'Open the browser console and read the uncaught errors.',
+        ),
+      );
+      const slow = evidence.requests
+        .filter((request) => isSlowApplicationRequest(request))
+        .map((request) => `${request.method} ${request.url} took ${request.durationMs}ms`);
+      await this.recordCheck(
+        scanId,
+        page,
+        'network.slow_request',
+        route.url,
+        listObservation(
+          route.url,
+          'Slow application requests',
+          slow,
+          causes,
+          'Open the network panel and inspect the slow request.',
         ),
       );
       const failures = listObservation(
@@ -419,7 +526,12 @@ export class BrowserTestingService implements BrowserElementHost {
       if (shouldRethrowTransientFailure(error)) {
         throw error;
       }
-      if (opened) {
+      if (/TOO_MANY_REDIRECTS|redirect loop/i.test(errorMessage(error))) {
+        await this.recordCheck(scanId, page, 'nav.redirect_loop', route.url, {
+          observation: `${route.url} entered a redirect loop.`,
+          steps: [`Open ${route.url}`, 'Observe that the browser stops after repeated redirects.'],
+        });
+      } else if (opened) {
         // The page did load, so this is a check that could not finish and not an unreachable page.
         await this.record(scanId, page, {
           checkId: 'page.unreachable',
@@ -492,10 +604,7 @@ export class BrowserTestingService implements BrowserElementHost {
     evidence.paused = true;
     evidence.action = null;
     try {
-      await page.goto(route.url, {
-        waitUntil: 'domcontentloaded',
-        timeout: limits.navigationTimeoutMs,
-      });
+      await gotoWithRecovery(page, route.url, limits.navigationTimeoutMs);
       await page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => undefined);
     } catch {
       // The checks that follow find nothing to test on a page that did not load.
@@ -552,7 +661,7 @@ export class BrowserTestingService implements BrowserElementHost {
       }
     }
 
-    if (result.outcome !== 'fail') {
+    if (result.outcome !== 'fail' && result.outcome !== 'potential_issue') {
       return;
     }
 

@@ -14,7 +14,9 @@ import type {
   RouteEvidence,
   RouteRecord,
 } from './browser-testing.types.js';
+import { fillWithRecovery } from './browser-recovery.js';
 import { observeInteraction, type InteractionEffects } from './interaction-probe.js';
+import { verifyWidgetOutcome } from './widget-workflows.js';
 
 const SAFE_INPUT_VALUE = 'prevue-check';
 const CLICK_TIMEOUT_MS = 5000;
@@ -67,7 +69,12 @@ export class BrowserElementChecks {
       await this.host.reopenRoute(page, route, limits, evidence);
     }
 
-    if (element.role === 'button') {
+    if (
+      element.role === 'button' ||
+      element.role === 'tab' ||
+      element.role === 'menuitem' ||
+      element.role === 'switch'
+    ) {
       await this.testButton(scanId, page, route, element, element.selectorHint, limits, evidence);
       return;
     }
@@ -185,6 +192,37 @@ export class BrowserElementChecks {
             ],
           },
     );
+    const runtimeErrors = result.errors.filter(
+      (entry) => !/failed to load resource|net::ERR_/i.test(entry),
+    );
+    await this.host.recordCheck(
+      scanId,
+      page,
+      'button.runtime_error',
+      element.id,
+      runtimeErrors.length === 0 || !result.responded
+        ? null
+        : {
+            observation: `Clicking ${describeElement(element)} produced: ${runtimeErrors.slice(0, 3).join('; ')}`,
+            steps: [
+              `Open ${route.url}`,
+              `Click ${describeElement(element)}.`,
+              'Read the browser console.',
+            ],
+          },
+    );
+    if (result.responded) {
+      await verifyWidgetOutcome(
+        this.host,
+        scanId,
+        page,
+        route,
+        element,
+        selector,
+        limits,
+        evidence,
+      );
+    }
   }
 
   // Clicks the button and reports what happened, or returns null when the click could not be made.
@@ -391,7 +429,10 @@ export class BrowserElementChecks {
     try {
       let interacted = false;
       if (element.role === 'select') {
-        const value = await locator.locator('option').first().getAttribute('value');
+        const options = locator.locator('option');
+        const count = await options.count();
+        const index = count > 1 ? 1 : 0;
+        const value = count > 0 ? await options.nth(index).getAttribute('value') : null;
         if (value !== null) {
           await locator.selectOption(value, { timeout: limits.navigationTimeoutMs });
         }
@@ -400,7 +441,20 @@ export class BrowserElementChecks {
         // A field may reformat what is typed or accept only digits. It fails only when it ignores both values.
         for (const value of [SAFE_INPUT_VALUE, '123']) {
           const before = await locator.inputValue();
-          await locator.fill(value, { timeout: limits.navigationTimeoutMs });
+          const filled = await fillWithRecovery(locator, value, limits.navigationTimeoutMs);
+          if (filled.recovered) {
+            await this.host.record(scanId, page, {
+              checkId: 'runtime.interaction_recovered',
+              target: element.id,
+              outcome: 'potential_issue',
+              observation: `Entering a value in ${describeElement(element)} failed once (${filled.failure ?? 'transient error'}) and succeeded on attempt ${filled.attempts}. The first failure was kept.`,
+              steps: [
+                `Open ${evidence.routeUrl}`,
+                `Enter a value in ${describeElement(element)}.`,
+                'Retry the safe fill once after a transient failure.',
+              ],
+            });
+          }
           const current = await locator.inputValue();
           interacted = current === value || current !== before;
           if (interacted) {
@@ -461,6 +515,23 @@ export class BrowserElementChecks {
       });
       return;
     }
+
+    const sensitive = await locator.locator('input[type="password"], input[autocomplete*="cc-"]').count();
+    if (sensitive > 0) {
+      await this.host.record(scanId, page, {
+        checkId: 'form.required_validation',
+        target: element.id,
+        outcome: 'untested',
+      });
+      await this.host.record(scanId, page, {
+        checkId: 'form.invalid_value',
+        target: element.id,
+        outcome: 'untested',
+      });
+      return;
+    }
+
+    await this.testInvalidFormValue(scanId, page, route, element, locator, limits, evidence);
 
     const requiredCount = await locator.locator('[required]').count();
     if (requiredCount === 0) {
@@ -559,6 +630,94 @@ export class BrowserElementChecks {
         target: element.id,
         outcome: 'untested',
       });
+    }
+  }
+
+  async testInvalidFormValue(
+    scanId: string,
+    page: Page,
+    route: RouteRecord,
+    element: ElementRecord,
+    locator: ReturnType<Page['locator']>,
+    limits: DiscoveryLimits,
+    evidence: RouteEvidence,
+  ): Promise<void> {
+    const field = locator.locator('input[type="email"], input[type="url"], input[type="number"]').first();
+    const submit = locator
+      .locator('button[type="submit"], input[type="submit"], button:not([type])')
+      .first();
+    if ((await field.count()) === 0 || (await submit.count()) === 0 || !(await submit.isEnabled())) {
+      await this.host.record(scanId, page, {
+        checkId: 'form.invalid_value',
+        target: element.id,
+        outcome: 'untested',
+      });
+      return;
+    }
+
+    const type = (await field.getAttribute('type')) ?? 'email';
+    const invalid = type === 'number' ? 'not-a-number' : type === 'url' ? 'not-a-url' : 'not-an-email';
+    evidence.action = `Submit ${describeElement(element)} with an invalid ${type} value.`;
+    try {
+      await field.fill(invalid, { timeout: limits.navigationTimeoutMs });
+      const beforeUrl = page.url();
+      await submit.click({ timeout: limits.navigationTimeoutMs });
+      await page.waitForTimeout(300);
+      const afterText = await this.host.readBodyText(page);
+      const rejected = /invalid|error|must be|required|enter a valid/i.test(afterText);
+      const succeeded = /thanks|success|saved|submitted|received/i.test(afterText);
+      const accepted = !rejected && (succeeded || page.url() !== beforeUrl);
+      await this.host.recordCheck(
+        scanId,
+        page,
+        'form.invalid_value',
+        element.id,
+        accepted
+          ? {
+              observation: `${describeElement(element)} accepted ${invalid} in a ${type} field.`,
+              steps: [
+                `Open ${route.url}`,
+                `Enter ${invalid} in the ${type} field.`,
+                `Submit ${describeElement(element)}.`,
+              ],
+            }
+          : null,
+      );
+      if (!accepted) {
+        const valid = type === 'number' ? '2' : type === 'url' ? 'https://example.com' : 'tester@example.com';
+        await field.fill(valid, { timeout: limits.navigationTimeoutMs });
+        await submit.click({ timeout: limits.navigationTimeoutMs });
+        await page.waitForTimeout(300);
+        const corrected = await this.host.readBodyText(page);
+        const recovered =
+          /thanks|success|saved|submitted|received/i.test(corrected) ||
+          !/invalid|error|must be|enter a valid/i.test(corrected);
+        await this.host.recordCheck(
+          scanId,
+          page,
+          'form.correction',
+          element.id,
+          recovered
+            ? null
+            : {
+                observation: `${describeElement(element)} still rejected a corrected ${type} value.`,
+                steps: [
+                  `Open ${route.url}`,
+                  `Enter ${invalid} in the ${type} field.`,
+                  'Submit and confirm the form rejects it.',
+                  `Correct the value to ${valid} and submit again.`,
+                ],
+              },
+        );
+      }
+    } catch {
+      await this.host.record(scanId, page, {
+        checkId: 'form.invalid_value',
+        target: element.id,
+        outcome: 'untested',
+      });
+    } finally {
+      await this.host.reopenRoute(page, route, limits, evidence);
     }
   }
 }

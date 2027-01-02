@@ -121,7 +121,7 @@ export class AiScanPlanner {
           {
             role: 'system',
             content:
-              'You are Prevue AI Advanced Scan. Explore only the supplied page observation of a running web application. Plan one safe next action. Never request purchases, payments, account deletion, password changes, logout, or real personal data. If a form is visible, test invalid or empty values before leaving the page. Prefer tests that predefined checks may miss: invalid inputs, broken workflows, inconsistent UI/API results, and unexpected states. Report a finding only when the observation already shows a reproducible problem. Network entries marked blocked were stopped by Prevue itself, so never report them or their effects. If evidence is incomplete, keep exploring or stop. Return JSON only.',
+              'You are Prevue AI Advanced Scan. Use the supplied understanding, observation, dialogs, alerts and selected tabs. Choose the next safe action that advances a real user workflow, combination, or ambiguous state that Standard Scan may miss. Investigate console or network failures before reporting. Never request purchases, payments, account deletion, password changes, logout, or real personal data. Do not repeat a completed Standard Scan check unless new evidence appeared. Report a finding only when the observation already shows a reproducible problem, and distinguish confirmed defects from possible problems. Network entries marked blocked were stopped by Prevue itself, so never report them or their effects. If evidence is incomplete, keep exploring or stop. Return JSON only.',
           },
           {
             role: 'user',
@@ -155,6 +155,11 @@ export type PlannerRequest = {
   origin: string;
   observation: AiObservation;
   existingFindingTitles: string[];
+  understanding?: {
+    purpose: string;
+    journeys: string[];
+    pages: string[];
+  };
   recentActions: string[];
   remainingInteractions: number;
   remainingPages: number;
@@ -170,6 +175,7 @@ export function buildPlannerPrompt(input: PlannerRequest): string {
       remainingInteractions: input.remainingInteractions,
       remainingPages: input.remainingPages,
       existingFindingTitles: input.existingFindingTitles.slice(0, 12),
+      understanding: input.understanding ?? null,
       recentActions: input.recentActions.slice(-6),
       observation: input.observation,
     }),
@@ -273,16 +279,19 @@ function scriptedPlan(input: PlannerRequest): PlannerResult {
   const submit = input.observation.elements.find((element) =>
     /send|submit|save/i.test(element.name),
   );
+  const nextLink = input.observation.elements.find(
+    (element) => element.role === 'link' && element.href !== null && !element.unsafe,
+  );
   let action: AiPlannerAction = { action: 'stop', reason: 'Scripted exploration finished.' };
   if (step === 0 && email) {
     action = {
       action: 'fill',
       elementId: email.id,
       valueKind: 'invalid',
-      reason: 'Submit an invalid email.',
+      reason: 'Start the form workflow with an invalid email.',
     };
   } else if (step === 1 && submit) {
-    action = { action: 'click', elementId: submit.id, reason: 'Submit the contact form.' };
+    action = { action: 'click', elementId: submit.id, reason: 'Submit the invalid form workflow.' };
   } else if (step === 2 && /thanks|received|success/i.test(input.observation.visibleText)) {
     action = {
       action: 'report',
@@ -302,6 +311,21 @@ function scriptedPlan(input: PlannerRequest): PlannerResult {
         ],
         suggestedFix: 'Validate the email format before accepting the form.',
       },
+    };
+  } else if (step === 3 && email) {
+    action = {
+      action: 'fill',
+      elementId: email.id,
+      valueKind: 'valid',
+      reason: 'Correct the invalid value and continue the same workflow.',
+    };
+  } else if (step === 4 && submit) {
+    action = { action: 'click', elementId: submit.id, reason: 'Submit the corrected form.' };
+  } else if (step === 5 && nextLink?.href) {
+    action = {
+      action: 'navigate',
+      url: nextLink.href,
+      reason: 'Explore a related page after the form workflow.',
     };
   }
   return {

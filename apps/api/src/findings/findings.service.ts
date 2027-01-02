@@ -33,7 +33,9 @@ const UNTESTED_FINDING_CHECKS = new Set([
   'button.interaction',
   'link.visible_navigation',
   'form.required_validation',
+  'form.invalid_value',
   'input.interaction',
+  'nav.back_forward',
   'api.mutating_skipped',
 ]);
 
@@ -324,8 +326,45 @@ export class FindingsService {
   }
 
   private titleFor(checkId: string, target: string, classification: FindingClass): string {
+    const titles: Record<string, string> = {
+      'ui.overflow': 'Page content overflows the viewport',
+      'ui.broken_image': 'A visible image failed to load',
+      'ui.clipped_text': 'Visible text is clipped by its container',
+      'ui.overlap': 'Interactive elements overlap',
+      'ui.hidden_content': 'Important content is hidden',
+      'ui.loading_stuck': 'A loading indicator never finished',
+      'ui.responsive': 'The layout fails at a smaller viewport',
+      'nav.redirect_loop': 'The page entered a redirect loop',
+      'runtime.navigation_recovered': 'Navigation recovered after a transient failure',
+      'runtime.browser_recovered': 'Browser session recovered after a disconnect',
+      'runtime.interaction_recovered': 'A safe page interaction recovered after a transient failure',
+      'nav.back_forward': 'Back or forward navigation did not restore the page',
+      'runtime.hydration': 'The page reported a hydration error',
+      'runtime.unhandled_rejection': 'The page had an unhandled promise rejection',
+      'form.invalid_value': 'A form accepted an invalid value',
+      'button.runtime_error': 'Clicking a control produced a runtime error',
+      'network.slow_request': 'An application request was slow',
+      'a11y.keyboard': 'A visible control is not reachable by keyboard',
+      'a11y.focus_visible': 'A focused control has no visible focus indicator',
+      'a11y.dialog_focus': 'Dialog focus did not move into the opened dialog',
+      'a11y.unnamed_control': 'A visible control has no accessible name',
+      'widget.tab': 'A tab did not become selected',
+      'widget.switch': 'A switch did not change state',
+      'widget.popup': 'A dialog or menu did not open or close correctly',
+      'form.correction': 'A form still failed after the invalid value was corrected',
+      'ui.covered': 'A control is covered by another element',
+      'ui.offscreen': 'A control is positioned outside the viewport',
+      'perf.long_task': 'A long JavaScript task blocked the page',
+      'sec.dom.javascript_url': 'A link uses a javascript: URL',
+      'sec.dom.reflected_query': 'A query value is reflected into page HTML',
+      'sec.dom.unsafe_blank': 'A new-tab link is missing noopener or noreferrer',
+      'sec.dom.inline_handler': 'The page uses inline event-handler attributes',
+    };
     if (classification === 'untested_area') {
       return `${checkId} was not tested for ${target}.`;
+    }
+    if (titles[checkId]) {
+      return `${titles[checkId]} on ${target.split('#')[0]}.`;
     }
     if (classification === 'potential_issue') {
       return `${checkId} reported a potential issue for ${target}.`;

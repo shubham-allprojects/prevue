@@ -36,7 +36,8 @@ export function renderReportHtml(report: HtmlScanReport | ScanReportResponse): s
   <meta charset="utf-8" />
   <title>Prevue fix report</title>
   <style>
-    body { font-family: sans-serif; margin: 24px; color: #111; }
+    html, body { background: #fff; color: #111; color-scheme: light; }
+    body { font-family: sans-serif; margin: 24px; }
     h1, h2, h3 { margin-top: 24px; }
     article { border: 1px solid #ccc; padding: 12px 16px; margin-bottom: 16px; }
     img { max-width: 100%; height: auto; border: 1px solid #ddd; }
@@ -46,7 +47,15 @@ export function renderReportHtml(report: HtmlScanReport | ScanReportResponse): s
 <body>
   <h1>Prevue fix report</h1>
   <p>Application: ${escapeHtml(applicationUrl)}</p>
-  <p>Scan status: ${escapeHtml(report.scanStatus)}. Problems found: ${problemCount}.</p>
+  <p>Scan status: ${escapeHtml(report.scanStatus)}. Browser: ${escapeHtml(report.browser ?? 'Not recorded')}.</p>
+  <p>Problems found: ${problemCount}.</p>
+  <h2>Scan snapshot</h2>
+  <ul>
+    <li>Routes: ${report.counts.routes}</li>
+    <li>Elements: ${report.counts.elements}</li>
+    <li>Checks: ${report.counts.testResults}</li>
+    <li>Findings: ${report.counts.findings}</li>
+  </ul>
   ${renderHealth(report)}
   ${report.failureReason ? `<p>The scan did not complete: ${escapeHtml(report.failureReason)}</p>` : ''}
   <h2>Problems</h2>
@@ -129,8 +138,12 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
     <p>${escapeHtml(displayText(finding.actualBehavior ?? 'Actual behaviour was not recorded.', finding.affectedUrl))}</p>
     ${renderFixHint(finding)}
     <h4>Evidence</h4>
-    ${screenshots.length > 0 ? screenshots : ''}
-    ${otherEvidence.length > 0 ? `<ul>${otherEvidence}</ul>` : screenshots.length === 0 ? '<p>None.</p>' : ''}
+    ${
+      screenshots.length === 0
+        ? '<p>Screenshot evidence is unavailable for this finding.</p>'
+        : screenshots
+    }
+    ${otherEvidence.length > 0 ? `<ul>${otherEvidence}</ul>` : ''}
   </article>`;
 }
 

@@ -111,13 +111,16 @@ function rootCauseText(
 }
 
 function explanationText(
-  input: { title: string; description?: string; classification: string },
+  input: { title: string; description?: string; classification: string; assumptions?: string[] },
   recorded: string,
   confidence: FixHintConfidence,
 ): string {
   const fact = recorded.length > 0 ? recorded : 'No recorded observation was available.';
   const base = input.description ?? input.title;
   if (input.classification === 'untested_area') {
+    if (scenarioWasExecuted(input)) {
+      return `${base} This suggested scenario was executed and remains informational unless a confirmed finding was stored.`;
+    }
     return `${base} This check did not run, so the result is unverified.`;
   }
   if (confidence === 'possible') {
@@ -134,10 +137,21 @@ function stripScreenshotRecordedFact(text: string): string {
   return text.replace(/\s*Recorded fact:\s*Screenshot stored at \S+\.?/gi, '').trim();
 }
 
+function scenarioWasExecuted(input: { title: string; assumptions?: string[] }): boolean {
+  return (
+    input.title.startsWith('Suggested scenario:') &&
+    (input.assumptions ?? []).some(
+      (item) => item === 'execution: executed' || item === 'execution: inconclusive',
+    )
+  );
+}
+
 function suggestedFixText(
   input: {
     suggestedFix?: string | null;
     classification: string;
+    title: string;
+    assumptions?: string[];
   },
   checkId: string,
   recorded: string,
@@ -148,6 +162,9 @@ function suggestedFixText(
     return asSentence(stored);
   }
   if (input.classification === 'untested_area') {
+    if (scenarioWasExecuted(input)) {
+      return 'Review the executed scenario result. Keep it informational unless a confirmed finding was stored.';
+    }
     return 'Make the untested target reachable, then re-scan. Treat the area as unverified until then.';
   }
 

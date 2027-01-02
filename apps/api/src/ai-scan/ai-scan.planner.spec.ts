@@ -29,6 +29,9 @@ describe('buildPlannerPrompt', () => {
           },
         ],
         forms: [{ name: 'Search', fields: ['Order number', `secret=${SECRET}`] }],
+        dialogs: [],
+        alerts: [],
+        selectedTabs: [],
         consoleErrors: [`Request failed. Authorization: Bearer ${SECRET}`],
         network: [
           {

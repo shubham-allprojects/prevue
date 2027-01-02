@@ -38,6 +38,31 @@ const MEDIUM_CHECKS = new Set([
   'flow.api_success_ui_unchanged',
   'flow.incomplete_interaction',
   'flow.correlated_failures',
+  'ui.overflow',
+  'ui.broken_image',
+  'ui.clipped_text',
+  'ui.overlap',
+  'ui.hidden_content',
+  'ui.loading_stuck',
+  'ui.responsive',
+  'nav.redirect_loop',
+  'nav.back_forward',
+  'runtime.hydration',
+  'runtime.unhandled_rejection',
+  'form.invalid_value',
+  'button.runtime_error',
+  'network.slow_request',
+  'a11y.keyboard',
+  'a11y.focus_visible',
+  'a11y.dialog_focus',
+  'a11y.unnamed_control',
+  'widget.tab',
+  'widget.switch',
+  'widget.popup',
+  'form.correction',
+  'ui.covered',
+  'ui.offscreen',
+  'perf.long_task',
 ]);
 
 const SECURITY_CRITICAL_CHECKS = new Set(['sec.sensitive.private_key']);
@@ -165,6 +190,9 @@ export function moduleForCheck(
   }
   if (checkId.startsWith('sec.')) {
     return 'security';
+  }
+  if (checkId.startsWith('widget.') || checkId.startsWith('form.') || checkId.startsWith('ui.')) {
+    return 'browser';
   }
   return 'browser';
 }

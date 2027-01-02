@@ -19,6 +19,7 @@ const SAFE_HEADER_CHECKS: Array<{
   missingDetail: string;
   present: (headers: Record<string, string>, https: boolean) => boolean;
   httpsOnly?: boolean;
+  optional?: boolean;
 }> = [
   {
     checkId: 'sec.headers.csp_missing',
@@ -43,11 +44,13 @@ const SAFE_HEADER_CHECKS: Array<{
     checkId: 'sec.headers.referrer_missing',
     missingDetail: 'Referrer-Policy header is missing.',
     present: (headers) => Boolean(headers['referrer-policy']),
+    optional: true,
   },
   {
     checkId: 'sec.headers.permissions_missing',
     missingDetail: 'Permissions-Policy header is missing.',
     present: (headers) => Boolean(headers['permissions-policy']),
+    optional: true,
   },
   {
     checkId: 'sec.headers.hsts_missing',
@@ -99,7 +102,7 @@ export function evaluateHeaders(
     results.push({
       checkId: check.checkId,
       target: url,
-      outcome: ok ? 'pass' : 'fail',
+      outcome: ok ? 'pass' : check.optional ? 'potential_issue' : 'fail',
       detail: ok ? `${check.checkId} passed.` : check.missingDetail,
     });
   }

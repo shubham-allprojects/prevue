@@ -56,7 +56,11 @@ export const openApiDocument = {
     '/owner': {
       get: {
         summary: 'Read the stored owner identity',
-        responses: { '200': { description: 'Owner name and label.' } },
+        responses: {
+          '200': {
+            description: 'Owner name, label, publicDemo, and aiScanEnabled.',
+          },
+        },
       },
     },
     '/openapi.json': {
@@ -123,6 +127,7 @@ export const openApiDocument = {
                 properties: {
                   applicationId: { type: 'string' },
                   mode: { type: 'string', enum: ['standard', 'ai_advanced'] },
+                  browser: { type: 'string', enum: ['chromium', 'firefox', 'webkit'] },
                   maxPages: { type: 'integer' },
                   maxDepth: { type: 'integer' },
                   navigationTimeoutMs: { type: 'integer' },
@@ -210,7 +215,13 @@ export const openApiDocument = {
       get: {
         summary: 'Read the readiness report',
         parameters: [{ name: 'scanId', in: 'path', required: true, schema: { type: 'string' } }],
-        responses: { '200': { description: 'The stored report.' }, '404': errorResponse },
+        responses: {
+          '200': {
+            description:
+              'The stored report, including the scan browser (chromium, firefox, or webkit).',
+          },
+          '404': errorResponse,
+        },
       },
     },
     '/scans/{scanId}/report.json': {

@@ -1,13 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { registeredTrafficOrigins } from '../applications/target-url.js';
+import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { redactSecrets } from '../security/redact.js';
 import {
   completedPagesFor,
   readCheckpoint,
   withCompletedPage,
   writeCheckpoint,
 } from '../scans/scan-orchestration.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { DiscoveryCrawler, type DiscoveredRouteDraft } from './discovery-crawler.js';
 import type { DiscoveryLimits } from './discovery-limits.js';
 
@@ -58,6 +61,7 @@ export class DiscoveryService {
       limits,
       async (route, links) => {
         await this.persistRoute(scanId, route);
+        await this.persistRecoveryResult(scanId, route);
         await this.persistDiscoveryCheckpoint(scanId, route.url, links);
         if (onRoutePersisted) {
           await onRoutePersisted();
@@ -65,6 +69,7 @@ export class DiscoveryService {
       },
       { completedLinks },
       allowedOrigins,
+      readScanBrowser(scan?.configSnapshot ?? ''),
     );
   }
 
@@ -129,5 +134,47 @@ export class DiscoveryService {
         }
       }
     }
+  }
+
+  private async persistRecoveryResult(scanId: string, route: DiscoveredRouteDraft): Promise<void> {
+    if (route.recoveredNavigation === undefined) {
+      return;
+    }
+    try {
+      await this.prisma.testResult.create({
+        data: {
+          scanId,
+          checkId: 'runtime.navigation_recovered',
+          target: route.url,
+          outcome: 'potential_issue',
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+        throw error;
+      }
+    }
+
+    const recovered = route.recoveredNavigation;
+    const observation = `Opening ${route.url} failed once (${recovered.failure}) and succeeded on attempt ${recovered.attempts}. The first failure was kept.`;
+    const targetName = route.url.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80);
+    await persistEvidenceFile(this.prisma, {
+      scanId,
+      type: 'correlation',
+      fileName: `runtime.navigation_recovered-${targetName}.json`,
+      contents: Buffer.from(
+        JSON.stringify({
+          checkId: 'runtime.navigation_recovered',
+          target: redactSecrets(route.url),
+          routeUrl: redactSecrets(route.url),
+          observation,
+          steps: [`Open ${route.url}`, 'Retry the navigation once after a transient failure.'],
+          originalFailure: recovered.failure,
+          attempts: recovered.attempts,
+        }),
+        'utf8',
+      ),
+      contentType: 'application/json',
+    });
   }
 }

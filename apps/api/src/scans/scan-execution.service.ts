@@ -26,6 +26,7 @@ import { ScanCancelledSignal, ScanControl } from './scan-control.js';
 import { describeFailure, failureReason } from './scan-failure.js';
 import { readCheckpoint, stageCompleted, writeCheckpoint } from './scan-orchestration.js';
 import { nextProgressPercent, stageProgress } from './scan-progress.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { isAiScanEnabled, isPublicMode, PUBLIC_SCAN_DURATION_MS } from '../common/public-mode.js';
 import { classifyRetryableFailure, maxAutomaticRetries, retryDelayMs } from './scan-retry.js';
 
@@ -418,6 +419,7 @@ export class ScanExecutionService {
             kind: 'scan',
             mode: 'standard',
             stage: 'discovery',
+            browser: readScanBrowser(aiScan.configSnapshot),
             openApiUrl: apiOptions.openApiUrl,
             apiBaseUrl: apiOptions.apiBaseUrl,
             baseUrl: startUrl,

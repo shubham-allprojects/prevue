@@ -7,6 +7,7 @@ import {
 } from '../applications/target-url.js';
 import { persistEvidenceFile } from '../browser/evidence-store.js';
 import { takeRedactedScreenshot } from '../browser/redacted-screenshot.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { PlaywrightSession } from '../browser/playwright-session.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -56,10 +57,18 @@ export class PerformanceTestingService {
         where: { scanId },
         orderBy: { createdAt: 'asc' },
       });
+      const browser = readScanBrowser(
+        (await this.prisma.scan.findUnique({ where: { id: scanId } }))?.configSnapshot ?? '',
+      );
+      if (browser !== 'chromium') {
+        await this.recordResult(scanId, 'perf.audit', origin, 'untested');
+        return;
+      }
       const port = await allocateDebuggingPort();
       const page = await this.session.open(origin, {
         remoteDebuggingPort: port,
         allowedOrigins: await this.allowedOriginsForScan(scanId, origin),
+        browser,
       });
       this.scanControl.throwIfCancelled();
       const total = Math.max(routes.length, 1);
@@ -138,6 +147,13 @@ export class PerformanceTestingService {
         }
         await this.recordFinding(scanId, threshold, routeUrl, evidenceId, screenshotPath);
       }
+      await this.recordLighthouseAudits(
+        scanId,
+        routeUrl,
+        lighthouseResult.audits,
+        evidenceId,
+        screenshotPath,
+      );
     } catch (error) {
       if (this.cancelled || this.session.isCancelled() || this.scanControl.isCancelled()) {
         throw new PerformanceCancelledError();
@@ -218,6 +234,46 @@ export class PerformanceTestingService {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
         throw error;
       }
+    }
+  }
+
+  private async recordLighthouseAudits(
+    scanId: string,
+    routeUrl: string,
+    audits: Array<{ id: string; title: string; score: number | null; displayValue: string | null }>,
+    evidenceId: string | null,
+    screenshotPath: string | null,
+  ): Promise<void> {
+    const mapped: Record<string, string> = {
+      'unused-javascript': 'perf.unused_javascript',
+      'render-blocking-resources': 'perf.render_blocking',
+      'uses-optimized-images': 'perf.unoptimized_images',
+      'uses-responsive-images': 'perf.unoptimized_images',
+      'uses-long-cache-ttl': 'perf.cache',
+      'offscreen-images': 'perf.unoptimized_images',
+    };
+    const seen = new Set<string>();
+    for (const audit of audits) {
+      const checkId = mapped[audit.id];
+      if (checkId === undefined || audit.score !== 0 || seen.has(checkId)) {
+        continue;
+      }
+      seen.add(checkId);
+      await this.recordResult(scanId, checkId, routeUrl, 'fail');
+      await this.recordFinding(
+        scanId,
+        {
+          checkId,
+          metricId: audit.id,
+          outcome: 'fail',
+          severity: 'medium',
+          threshold: 0,
+          comparison: 'max',
+        },
+        routeUrl,
+        evidenceId,
+        screenshotPath,
+      );
     }
   }
 

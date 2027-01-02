@@ -1,5 +1,15 @@
 import { Injectable } from '@nestjs/common';
-import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright';
+import {
+  chromium,
+  firefox,
+  webkit,
+  type Browser,
+  type BrowserContext,
+  type BrowserType,
+  type Page,
+  type Request,
+} from 'playwright';
+import { parseScanBrowser, type ScanBrowser } from './scan-browser.js';
 import { assertBrowserRequestAllowed } from '../applications/target-url.js';
 import { BLOCKED_HEADER, isPolicyBlock, startSsrfProxy, type SsrfProxy } from './ssrf-proxy.js';
 
@@ -16,6 +26,7 @@ export class PlaywrightSession {
   private blockedRequests = new WeakSet<Request>();
   private blockedUrls = new Set<string>();
   private blockedDependencies = 0;
+  private browserName: ScanBrowser = 'chromium';
 
   isOpen(): boolean {
     return this.browser?.isConnected() === true;
@@ -27,6 +38,14 @@ export class PlaywrightSession {
 
   getDebuggingPort(): number | null {
     return this.debuggingPort;
+  }
+
+  browserKind(): ScanBrowser {
+    return this.browserName;
+  }
+
+  useBrowser(value: unknown): void {
+    this.browserName = parseScanBrowser(value);
   }
 
   // True when Prevue's own network policy stopped the request, so it says nothing about the application.
@@ -71,12 +90,17 @@ export class PlaywrightSession {
 
   async open(
     origin: string,
-    options?: { remoteDebuggingPort?: number; allowedOrigins?: readonly string[] },
+    options?: {
+      remoteDebuggingPort?: number;
+      allowedOrigins?: readonly string[];
+      browser?: ScanBrowser;
+    },
   ): Promise<Page> {
     if (this.cancelled) {
       throw new Error('Browser session was cancelled.');
     }
     await this.close();
+    this.browserName = options?.browser ?? this.browserName;
     const remoteDebuggingPort = options?.remoteDebuggingPort;
     const allowedOrigins = options?.allowedOrigins ?? [];
     this.debuggingPort = remoteDebuggingPort ?? null;
@@ -85,18 +109,32 @@ export class PlaywrightSession {
     this.blockedDependencies = 0;
     try {
       this.proxy = await startSsrfProxy(origin, allowedOrigins);
-      this.browser = await chromium.launch({
-        headless: true,
-        // Playwright's own Ctrl+C handler exits the process before an interrupted scan is saved.
-        handleSIGINT: false,
-        args: [
-          `--proxy-server=http://127.0.0.1:${this.proxy.port}`,
-          '--proxy-bypass-list=<-loopback>',
-          ...(remoteDebuggingPort === undefined
-            ? []
-            : [`--remote-debugging-port=${remoteDebuggingPort}`]),
-        ],
-      });
+      const engine = browserEngine(this.browserName);
+      const proxyServer = `http://127.0.0.1:${this.proxy.port}`;
+      try {
+        this.browser = await engine.launch({
+          headless: true,
+          handleSIGINT: false,
+          timeout: 30_000,
+          ...(this.browserName === 'chromium'
+            ? {
+                args: [
+                  `--proxy-server=${proxyServer}`,
+                  '--proxy-bypass-list=<-loopback>',
+                  ...(remoteDebuggingPort === undefined
+                    ? []
+                    : [`--remote-debugging-port=${remoteDebuggingPort}`]),
+                ],
+              }
+            : { proxy: { server: proxyServer } }),
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message.split('\n')[0] : 'launch failed';
+        throw new Error(`${this.browserName} could not be launched. ${detail}`);
+      }
+      if (this.browser === null || !this.browser.isConnected()) {
+        throw new Error(`${this.browserName} could not be launched. The browser disconnected during startup.`);
+      }
       if (this.cancelled) {
         throw new Error('Browser session was cancelled.');
       }
@@ -160,4 +198,14 @@ export class PlaywrightSession {
     await browser?.close().catch(() => undefined);
     await proxy?.close().catch(() => undefined);
   }
+}
+
+function browserEngine(name: ScanBrowser): BrowserType {
+  if (name === 'firefox') {
+    return firefox;
+  }
+  if (name === 'webkit') {
+    return webkit;
+  }
+  return chromium;
 }

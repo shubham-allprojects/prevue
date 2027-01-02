@@ -24,7 +24,7 @@ Operator browser
         -> NestJS REST API (3101)
             -> SQLite via Prisma
             -> local evidence files
-            -> Playwright Chromium
+            -> Playwright Chromium, Firefox, or WebKit
                 -> target application under test
             -> target HTTP APIs
             -> optional AI provider
@@ -37,7 +37,7 @@ The browser never talks to Playwright, SQLite, or the target application. The Ne
 - One Next.js app and one NestJS app in the existing monorepo.
 - One SQLite database file owned by the API.
 - One local evidence directory owned by the API.
-- Playwright Chromium launched by the API for browser work.
+- Playwright launched by the API for browser work. New scans from the home form use Chromium. The API can also select Firefox or WebKit.
 - No authentication, Redis, Kafka, or Docker requirement.
 - AI remains optional and disabled unless configured.
 
@@ -127,22 +127,25 @@ Evidence paths are relative to a configured local directory. Each file stores si
 
 ## Results storage
 
-Prisma owns schema and migrations. SQLite is accessed only through Prisma from the API.
+Prisma owns schema and migrations. The API reads and writes scan data through Prisma. Public API rate limits use parameterized `node:sqlite` queries against the same database file.
 
 Core entities:
 
 - `AppIdentity`: stored owner name
 - `TargetApplication`: name, base URL, optional API base URL, created timestamps
-- `Scan`: application, status, config snapshot, parent scan for re-runs, recycle-bin timestamps, started and finished timestamps
-- `DiscoveredRoute`: scan, URL, status, title, discovery source
+- `Scan`: application, status, config snapshot, parent scan for re-runs, optional AI standard scan, recycle-bin timestamps, `historyAt`, `restoredAt`, started and finished timestamps
+- `DiscoveredRoute`: scan, URL, `httpStatus`, title, discovery source
 - `DiscoveredElement`: scan, route, role, name, selector hint, interactivity
 - `TestResult`: scan, check id, target, outcome (`pass`, `fail`, `error`, `skipped`, `potential_issue`, `untested`)
 - `Evidence`: scan, type, path or payload reference, hash, redaction flag
 - `Finding`: scan, fingerprint, module, severity, title, status, comparison, evidence links
 - `Report`: scan, readiness verdict, payload, generated timestamp
-- `AiScanUsage`: optional AI Advanced Scan token, cost, and progress counters
+- `AiScanUsage`: optional AI Advanced Scan token and progress counters. Costs are stored as integer USD micros
+- `ScanSubmission`: public-demo scan quota rows, kept after scan deletion
+- `RateLimitBucket`: public-demo API rate-limit windows that survive restarts
+- `FindingFts` and `RouteFts`: SQLite FTS5 tables kept in sync by triggers
 
-Indexes follow access patterns: scans by application and created time, findings by scan and severity, and fingerprints unique per scan for re-run comparison.
+SQLite CHECK constraints enforce status, progress, severity, outcome, and related enumerations. Same-scan triggers keep discovered elements, evidence, reruns, and AI standard scans on the matching scan or application. Indexes follow access patterns: scans by application and created time, findings by scan and severity, fingerprints unique per scan for re-run comparison, and quota rows by client IP and created time.
 
 Deletion of an application is blocked while scans exist, or cascades only through an explicit operator action that also removes evidence files. Schema changes go through Prisma migrations. Visible history keeps the newest 30 finished scans by default. Older finished scans move to the recycle bin for 7 days, then Prevue deletes the scan rows and evidence files.
 
@@ -190,7 +193,7 @@ AI Advanced Scan may add its own findings after reproduction. It does not replac
 
 - Authentication and multi-user tenancy
 - Microservices, Redis, Kafka, Docker as a runtime requirement
-- Multi-browser coverage beyond Chromium
+- A browser picker on the home form
 - Authenticated target flows
 - Visual regression baselines
 - CI plugins and hosted execution

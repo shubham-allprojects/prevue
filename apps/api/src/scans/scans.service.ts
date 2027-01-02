@@ -13,6 +13,7 @@ import {
   normalizeAndValidateTargetUrl,
   TargetUrlValidationError,
 } from '../applications/target-url.js';
+import { assertAllowedApiUrl } from '../api-testing/safe-fetch.js';
 import { resolveDiscoveryLimits, type DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { InstanceLock } from '../database/instance-lock.js';
 import { DiscoveryService } from '../discovery/discovery.service.js';
@@ -23,6 +24,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { notConfiguredHttpError } from '../ai-scan/ai-scan.errors.js';
 import { AiScanService } from '../ai-scan/ai-scan.service.js';
+import { parseScanBrowser, readScanBrowser } from '../browser/scan-browser.js';
 import { parseScanMode, type ScanMode } from '../ai-scan/ai-scan.types.js';
 import { isOpenAiConfigured } from '../openai/openai-config.js';
 import { selectReusableStandardScan, writeCheckpoint } from './scan-orchestration.js';
@@ -155,6 +157,11 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
   async create(dto: CreateScanDto): Promise<ScanSummary> {
     const application = await this.applicationsService.findOne(dto.applicationId);
     const startUrl = await this.validateStartUrl(application.baseUrl);
+    const openApiUrl = await this.validateOpenApiUrl(
+      dto.openApiUrl,
+      startUrl,
+      application.apiBaseUrl,
+    );
     await this.assertParentScan(dto.parentScanId, application.id);
     const mode: ScanMode = dto.mode === 'ai_advanced' ? 'ai_advanced' : 'standard';
     this.assertAiScanAllowed(mode);
@@ -163,6 +170,17 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     }
 
     const limits = this.resolveScanLimits(dto, mode);
+    const parentScan =
+      dto.parentScanId === undefined
+        ? null
+        : await this.prisma.scan.findUnique({
+            where: { id: dto.parentScanId },
+            select: { configSnapshot: true },
+          });
+    const browser =
+      dto.browser === undefined && parentScan !== null
+        ? readScanBrowser(parentScan.configSnapshot)
+        : parseScanBrowser(dto.browser);
 
     const reusableStandard =
       mode === 'ai_advanced' ? await this.findReusableStandardScan(application.id, startUrl) : null;
@@ -190,8 +208,9 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
             configSnapshot: JSON.stringify({
               kind: 'scan',
               mode,
+              browser,
               stage: 'discovery',
-              openApiUrl: dto.openApiUrl,
+              openApiUrl,
               apiBaseUrl: application.apiBaseUrl,
               baseUrl: startUrl,
               completedStages: [],
@@ -209,7 +228,7 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
       this.startExecution(created.id, startUrl, limits, {
         baseUrl: startUrl,
         apiBaseUrl: application.apiBaseUrl,
-        openApiUrl: dto.openApiUrl,
+        openApiUrl,
         mode,
       });
       return created;
@@ -322,13 +341,17 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     const limits = readScanLimits(scan.configSnapshot);
     const mode = parseScanMode(scan.configSnapshot);
     this.assertAiScanAllowed(mode);
-    let openApiUrl: string | undefined;
+    let storedOpenApiUrl: string | undefined;
     try {
-      const parsed = JSON.parse(scan.configSnapshot) as { openApiUrl?: string };
-      openApiUrl = parsed.openApiUrl;
+      storedOpenApiUrl = (JSON.parse(scan.configSnapshot) as { openApiUrl?: string }).openApiUrl;
     } catch {
-      openApiUrl = undefined;
+      storedOpenApiUrl = undefined;
     }
+    const openApiUrl = await this.validateOpenApiUrl(
+      storedOpenApiUrl,
+      startUrl,
+      application.apiBaseUrl,
+    );
 
     await this.withLifecycleLock(async () => {
       this.assertAcceptingScans();
@@ -536,12 +559,17 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
       const startUrl = await this.validateStartUrl(application.baseUrl);
       const limits = readScanLimits(primary.configSnapshot);
       const mode = parseScanMode(primary.configSnapshot);
-      let openApiUrl: string | undefined;
+      let storedOpenApiUrl: string | undefined;
       try {
-        openApiUrl = (JSON.parse(primary.configSnapshot) as { openApiUrl?: string }).openApiUrl;
+        storedOpenApiUrl = (JSON.parse(primary.configSnapshot) as { openApiUrl?: string }).openApiUrl;
       } catch {
-        openApiUrl = undefined;
+        storedOpenApiUrl = undefined;
       }
+      const openApiUrl = await this.validateOpenApiUrl(
+        storedOpenApiUrl,
+        startUrl,
+        application.apiBaseUrl,
+      );
 
       if (this.shuttingDown) {
         return;
@@ -611,6 +639,37 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     } catch (error) {
       if (error instanceof TargetUrlValidationError) {
         throw new BadRequestException(`baseUrl: ${error.message}`);
+      }
+      throw error;
+    }
+  }
+
+  private async validateOpenApiUrl(
+    openApiUrl: string | undefined,
+    startUrl: string,
+    apiBaseUrl: string | null,
+  ): Promise<string | undefined> {
+    if (openApiUrl === undefined || openApiUrl.trim() === '') {
+      return undefined;
+    }
+    try {
+      const trimmed = openApiUrl.trim();
+      if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith('/')) {
+        throw new TargetUrlValidationError(
+          'URL must be a valid absolute URL or a path on the target.',
+        );
+      }
+      const resolved = new URL(trimmed, startUrl).toString();
+      const allowedOrigins = new Set<string>([new URL(startUrl).origin]);
+      if (apiBaseUrl !== null) {
+        allowedOrigins.add(new URL(apiBaseUrl).origin);
+      }
+      return await assertAllowedApiUrl(resolved, allowedOrigins);
+    } catch (error) {
+      if (error instanceof TargetUrlValidationError || error instanceof TypeError) {
+        throw new BadRequestException(
+          `openApiUrl: ${error instanceof Error ? error.message : 'URL is not allowed.'}`,
+        );
       }
       throw error;
     }

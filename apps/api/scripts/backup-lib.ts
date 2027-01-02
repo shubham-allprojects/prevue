@@ -450,6 +450,9 @@ export function recoverProductionData(options: { backup: string; liveDataDir: st
   failedDir: string | null;
   liveDataDir: string;
 } {
+  if (isApiLockHeld(options.liveDataDir)) {
+    throw new BackupError('Stop the Prevue API before recovering.');
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const restoredDir = `${options.liveDataDir}.restored-${stamp}`;
   restoreBackup({

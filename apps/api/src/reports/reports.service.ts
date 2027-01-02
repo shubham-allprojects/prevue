@@ -7,6 +7,7 @@ import {
 import { FindingGroupingService } from '../findings/finding-grouping.service.js';
 import { toGroupedResponse } from '../findings/finding-group-view.js';
 import { FindingsService } from '../findings/findings.service.js';
+import { readScanBrowser } from '../browser/scan-browser.js';
 import { assessScanHealth } from '../scans/scan-health.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -73,7 +74,8 @@ export class ReportsService {
         parsed.modules !== undefined &&
         parsed.readiness !== undefined &&
         parsed.executiveSummary !== undefined &&
-        parsed.handoffVersion === 7 &&
+        parsed.handoffVersion === 9 &&
+        typeof parsed.browser === 'string' &&
         parsed.health !== undefined &&
         parsed.findings?.every((finding) => typeof finding.source === 'string')
       ) {
@@ -241,11 +243,12 @@ export class ReportsService {
       applicationName,
       applicationUrl,
       scanStatus: scan.status,
+      browser: readScanBrowser(scan.configSnapshot),
       failureReason: scan.failureReason,
       health,
       verdict: readiness.verdict,
       generatedAt: new Date().toISOString(),
-      handoffVersion: 7,
+      handoffVersion: 9,
       executiveSummary,
       counts: {
         routes: sourceScan.discoveredRoutes.length,

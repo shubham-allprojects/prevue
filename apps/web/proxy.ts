@@ -2,6 +2,18 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 const IS_DEV = process.env.NODE_ENV === 'development';
 const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+const STYLE_HASHES = [
+  // next/image: style="color:transparent"
+  "'sha256-zlqnbDt84zf1iSefLU/ImC54isoprH/MRiVZGskwexk='",
+  // Next.js script tag: style="display: block; position: absolute;"
+  "'sha256-KKzZ6B5Q0cCE4qYNSV5ZVZz/FDnzUoxF5g4DF6koJfw='",
+  // Next.js route announcer: style="position: absolute;"
+  "'sha256-32t0bJPIyxns/QqsW8RE3JGUERKnHL5RygHBgJvEanc='",
+  // Visually hidden input used by the UI library.
+  "'sha256-zrqZb2Sm0T7W0Eza6CV9l10crOrb6OJOHnD8iCjJp2A='",
+  // Next.js development tools portal.
+  ...(IS_DEV ? ["'sha256-fNM+lbXkebkUQfrjRwKAiP3+JBUIlDKpyEOlVeEWbiY='"] : []),
+];
 
 // Local mode answers only this computer. Public mode also answers the configured HTTPS hostname.
 export function proxy(request: NextRequest): NextResponse {
@@ -26,12 +38,10 @@ export function proxy(request: NextRequest): NextResponse {
 function contentSecurityPolicy(nonce: string): string {
   return [
     "default-src 'self'",
-    // React uses eval for debugging in development only.
+    // React uses eval in development for debugging callstacks. Production stays without it.
     `script-src 'self' 'nonce-${nonce}'${IS_DEV ? " 'unsafe-eval'" : ''}`,
-    // The hash allows style="color:transparent", which next/image puts on every image.
-    IS_DEV
-      ? "style-src 'self' 'unsafe-inline'"
-      : `style-src 'self' 'nonce-${nonce}' 'unsafe-hashes' 'sha256-zlqnbDt84zf1iSefLU/ImC54isoprH/MRiVZGskwexk='`,
+    // Hashes allow the style attributes Next.js, next/image, and visually hidden inputs set.
+    `style-src 'self' 'nonce-${nonce}' 'unsafe-hashes' ${STYLE_HASHES.join(' ')}`,
     "img-src 'self' blob: data:",
     "font-src 'self'",
     `connect-src 'self'${IS_DEV ? ' ws://localhost:* ws://127.0.0.1:*' : ''}`,

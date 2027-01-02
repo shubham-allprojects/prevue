@@ -27,6 +27,9 @@ export type AiObservation = {
   visibleText: string;
   elements: AiElement[];
   forms: Array<{ name: string; fields: string[] }>;
+  dialogs: string[];
+  alerts: string[];
+  selectedTabs: string[];
   consoleErrors: string[];
   network: AiNetworkEvent[];
   lastAction: string | null;
