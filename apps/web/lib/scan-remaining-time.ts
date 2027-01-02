@@ -26,6 +26,20 @@ export function showsRemainingTime(status: string): boolean {
   return status === 'queued' || status === 'running' || status === 'paused';
 }
 
+// Give the first estimate a short window to arrive before treating it as unavailable.
+export const REMAINING_TIME_WAIT_MS = 10_000;
+
+export function showsCalculatingRemainingTime(
+  display: RemainingTimeDisplay,
+  status: string,
+  waitExpired: boolean,
+): boolean {
+  if (display.mode !== 'unavailable') {
+    return false;
+  }
+  return status === 'queued' || !waitExpired;
+}
+
 export function displayFromSeconds(seconds: number | null): RemainingTimeDisplay {
   if (seconds === null || seconds <= 0) {
     return { mode: 'unavailable' };

@@ -1,15 +1,15 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { microsToUsd } from '../ai-scan/ai-money.js';
-import { parseScanMode } from '../ai-scan/ai-scan.types.js';
 import { resolvePagination, type PaginatedResult } from '../common/pagination.js';
 import { resolveDiscoveryLimits, type DiscoveryLimits } from '../discovery/discovery-limits.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { FindingGroupingService } from '../findings/finding-grouping.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { GetScanDto, ListScansDto } from './dto/list-scans.dto.js';
 import { ScanControl } from './scan-control.js';
 import { readCheckpoint } from './scan-orchestration.js';
 import { ACTIVE_SCAN_STATUSES } from './scan-progress.js';
-import { estimateRemainingSeconds, historyFromCompletedScans } from './scan-remaining-time.js';
+import { countGroupedProblemsForScans } from './scan-problem-counts.js';
+import { toScanSummary, withRemainingEstimate } from './scan-summary.js';
 import type { PaginatedScans, ScanDetails, ScanSummary } from './scan-types.js';
 
 export type PaginatedScanDetails = Omit<ScanDetails, 'routes' | 'elements' | 'testResults'> & {
@@ -32,6 +32,7 @@ export class ScanReadsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scanControl: ScanControl,
+    private readonly findingGrouping: FindingGroupingService,
   ) {}
 
   async findAll(query: ListScansDto = {}): Promise<PaginatedScans> {
@@ -129,9 +130,16 @@ export class ScanReadsService {
     }
     const [summary, activeScan] = await Promise.all([
       this.withRemainingEstimate(
-        this.toSummary(scan, {
+        toScanSummary(scan, {
           applicationUrl: scan.targetApplication.baseUrl,
           problemCount: await this.countProblems(scan.id, scan.configSnapshot, scan.standardScanId),
+          health: await this.findingGrouping.healthForScan({
+            scanId: scan.id,
+            standardScanId:
+              scan.standardScanId ?? readCheckpoint(scan.configSnapshot).standardScanId ?? null,
+            status: scan.status,
+            failureReason: scan.failureReason,
+          }),
           aiUsage: scan.aiUsage,
         }),
         scan,
@@ -243,7 +251,7 @@ export class ScanReadsService {
 
     return {
       summary: await this.withRemainingEstimate(
-        this.toSummary(scan, { aiUsage: scan.aiUsage }),
+        toScanSummary(scan, { aiUsage: scan.aiUsage }),
         scan,
       ),
       limits: readScanLimits(scan.configSnapshot),
@@ -251,69 +259,7 @@ export class ScanReadsService {
     };
   }
 
-  private toSummary(
-    scan: {
-      id: string;
-      targetApplicationId: string;
-      status: string;
-      currentStage: string | null;
-      progressPercent: number;
-      failureReason: string | null;
-      startedAt: Date | null;
-      finishedAt: Date | null;
-      createdAt: Date;
-      updatedAt: Date;
-      restoredAt?: Date | null;
-      configSnapshot?: string;
-      standardScanId?: string | null;
-    },
-    extra?: {
-      applicationUrl?: string;
-      problemCount?: number;
-      aiUsage?: ScanSummary['aiUsage'] extends infer T ? T : never;
-    },
-  ): ScanSummary {
-    const usage = extra?.aiUsage;
-    const checkpoint = readCheckpoint(scan.configSnapshot ?? '');
-    return {
-      id: scan.id,
-      applicationId: scan.targetApplicationId,
-      ...(extra?.applicationUrl ? { applicationUrl: extra.applicationUrl } : {}),
-      ...(extra?.problemCount !== undefined ? { problemCount: extra.problemCount } : {}),
-      status: scan.status,
-      currentStage: scan.currentStage,
-      progressPercent: scan.progressPercent,
-      failureReason: scan.failureReason,
-      startedAt: scan.startedAt,
-      finishedAt: scan.finishedAt,
-      createdAt: scan.createdAt,
-      updatedAt: scan.updatedAt,
-      restoredAt: scan.restoredAt ?? null,
-      mode: parseScanMode(scan.configSnapshot ?? ''),
-      standardScanId: scan.standardScanId ?? checkpoint.standardScanId,
-      reusedStandardScan: checkpoint.reusedStandardScan,
-      retryable: scan.status === 'failed',
-      estimatedRemainingSeconds: null,
-      aiUsage:
-        usage == null
-          ? null
-          : {
-              model: usage.model,
-              inputTokens: usage.inputTokens,
-              outputTokens: usage.outputTokens,
-              estimatedCostUsd: microsToUsd(usage.estimatedCostUsd),
-              callCount: usage.callCount,
-              budgetUsd: microsToUsd(usage.budgetUsd),
-              pagesExplored: usage.pagesExplored,
-              testsExecuted: usage.testsExecuted,
-              findingsDiscovered: usage.findingsDiscovered,
-              currentActivity: usage.currentActivity,
-              stoppedReason: usage.stoppedReason,
-            },
-    };
-  }
-
-  private async withRemainingEstimate(
+  private withRemainingEstimate(
     summary: ScanSummary,
     scan: {
       id: string;
@@ -324,43 +270,9 @@ export class ScanReadsService {
       configSnapshot?: string;
     },
   ): Promise<ScanSummary> {
-    if (scan.status !== 'running' && scan.status !== 'paused') {
-      return { ...summary, estimatedRemainingSeconds: null };
-    }
-
-    const completed = await this.prisma.scan.findMany({
-      where: {
-        deletedAt: null,
-        status: 'completed',
-        startedAt: { not: null },
-        finishedAt: { not: null },
-        id: { not: scan.id },
-      },
-      select: {
-        targetApplicationId: true,
-        startedAt: true,
-        finishedAt: true,
-        configSnapshot: true,
-      },
-      orderBy: { finishedAt: 'desc' },
-      take: 50,
-    });
-
     const pausedMs =
       this.scanControl.activeScanId() === scan.id ? this.scanControl.pausedDurationMs() : 0;
-
-    return {
-      ...summary,
-      estimatedRemainingSeconds: estimateRemainingSeconds({
-        status: scan.status,
-        progressPercent: scan.progressPercent,
-        startedAt: scan.startedAt,
-        pausedMs,
-        applicationId: scan.targetApplicationId,
-        mode: parseScanMode(scan.configSnapshot ?? ''),
-        history: historyFromCompletedScans(completed),
-      }),
-    };
+    return withRemainingEstimate(this.prisma, summary, scan, pausedMs);
   }
 
   private async toScanSummaries(
@@ -381,9 +293,9 @@ export class ScanReadsService {
       targetApplication: { baseUrl: string };
     }>,
   ): Promise<ScanSummary[]> {
-    const problemCounts = await this.countProblemsForScans(scans);
+    const problemCounts = await countGroupedProblemsForScans(this.findingGrouping, scans);
     return scans.map((scan) =>
-      this.toSummary(scan, {
+      toScanSummary(scan, {
         applicationUrl: scan.targetApplication.baseUrl,
         problemCount: problemCounts.get(scan.id) ?? 0,
         aiUsage: null,
@@ -391,49 +303,12 @@ export class ScanReadsService {
     );
   }
 
-  private async countProblemsForScans(
-    scans: Array<{ id: string; standardScanId: string | null; configSnapshot: string }>,
-  ): Promise<Map<string, number>> {
-    const idsByScan = new Map<string, string[]>();
-    const allIds = new Set<string>();
-    for (const scan of scans) {
-      const ids = [scan.id];
-      const linked = scan.standardScanId ?? readCheckpoint(scan.configSnapshot).standardScanId;
-      if (linked) {
-        ids.push(linked);
-      }
-      idsByScan.set(scan.id, ids);
-      for (const id of ids) {
-        allIds.add(id);
-      }
-    }
-
-    const grouped =
-      allIds.size === 0
-        ? []
-        : await this.prisma.finding.groupBy({
-            by: ['scanId'],
-            where: { scanId: { in: [...allIds] }, NOT: { comparison: 'resolved' } },
-            _count: { _all: true },
-          });
-    const countByScanId = new Map(grouped.map((row) => [row.scanId, row._count._all]));
-    const problemCounts = new Map<string, number>();
-    for (const scan of scans) {
-      const ids = idsByScan.get(scan.id) ?? [scan.id];
-      problemCounts.set(
-        scan.id,
-        ids.reduce((total, id) => total + (countByScanId.get(id) ?? 0), 0),
-      );
-    }
-    return problemCounts;
-  }
-
   private async countProblems(
     scanId: string,
     configSnapshot: string,
     standardScanId: string | null = null,
   ): Promise<number> {
-    const counts = await this.countProblemsForScans([
+    const counts = await countGroupedProblemsForScans(this.findingGrouping, [
       { id: scanId, standardScanId, configSnapshot },
     ]);
     return counts.get(scanId) ?? 0;

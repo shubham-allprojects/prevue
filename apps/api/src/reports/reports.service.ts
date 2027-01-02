@@ -4,19 +4,22 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { readFileSync } from 'node:fs';
-import { resolveStoredEvidenceFile } from '../browser/evidence-files.js';
-import { resolveDiscoveryLimits } from '../discovery/discovery-limits.js';
-import { FindingsService, type FindingResponse } from '../findings/findings.service.js';
+import { FindingGroupingService } from '../findings/finding-grouping.service.js';
+import { toGroupedResponse } from '../findings/finding-group-view.js';
+import { FindingsService } from '../findings/findings.service.js';
+import { assessScanHealth } from '../scans/scan-health.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   RegressionTestingService,
   type RegressionSummary,
 } from '../regression/regression.service.js';
-import { renderReportHtml, type HtmlReportEvidence, type HtmlScanReport } from './html.js';
+import { renderReportHtml } from './html.js';
 import { renderReportPdf } from './pdf.js';
-import { assessReadiness, countOutcomes, emptyCheckCounts } from './readiness.js';
-import type { ReportFinding, ReportModuleId, ScanReportResponse } from './report.types.js';
+import { assessReadiness, countOutcomes } from './readiness.js';
+import { withPdfEvidenceImages } from './pdf-evidence.js';
+import { toReportFinding, withEmbeddedScreenshots } from './report-finding-map.js';
+import { buildReportModule, groupReportFindings, readReportLimits } from './report-modules.js';
+import type { ReportModuleId, ScanReportResponse } from './report.types.js';
 
 const MODULE_ORDER: ReportModuleId[] = [
   'discovery',
@@ -36,6 +39,7 @@ export class ReportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly findingsService: FindingsService,
+    private readonly findingGrouping: FindingGroupingService,
     private readonly regressionService: RegressionTestingService,
   ) {}
 
@@ -69,7 +73,8 @@ export class ReportsService {
         parsed.modules !== undefined &&
         parsed.readiness !== undefined &&
         parsed.executiveSummary !== undefined &&
-        parsed.handoffVersion === 3 &&
+        parsed.handoffVersion === 7 &&
+        parsed.health !== undefined &&
         parsed.findings?.every((finding) => typeof finding.source === 'string')
       ) {
         return parsed as ScanReportResponse;
@@ -84,12 +89,29 @@ export class ReportsService {
   }
 
   async getHtml(scanId: string): Promise<string> {
-    return renderReportHtml(this.withEmbeddedScreenshots(await this.getReport(scanId)));
+    return renderReportHtml(withEmbeddedScreenshots(await this.getReport(scanId)));
   }
 
   async getPdf(scanId: string): Promise<Buffer> {
-    const html = await this.getHtml(scanId);
+    const report = await this.getReport(scanId);
     try {
+      const scan = await this.prisma.scan.findUnique({
+        where: { id: scanId },
+        select: { standardScanId: true },
+      });
+      const scanIds = [scanId, scan?.standardScanId].filter((id): id is string => Boolean(id));
+      const storedEvidence = await this.prisma.evidence.findMany({
+        where: { scanId: { in: scanIds } },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          type: true,
+          relativePath: true,
+          sha256: true,
+          contentType: true,
+        },
+      });
+      const html = renderReportHtml(withPdfEvidenceImages(report, storedEvidence));
       return await renderReportPdf(html);
     } catch (error) {
       this.logger.error(
@@ -128,11 +150,21 @@ export class ReportsService {
             },
           })) ?? scan);
 
-    const limits = this.readLimits(scan.configSnapshot);
+    const limits = readReportLimits(scan.configSnapshot);
     const findings = await this.findingsService.findAll({ scanId });
-    const reportFindings = findings.map((finding) => this.toReportFinding(finding));
+    const groupedFindings = this.findingGrouping.group(findings).map(toGroupedResponse);
+    const reportFindings = groupedFindings.map((finding) => toReportFinding(finding));
+    const health = assessScanHealth({
+      status: scan.status,
+      failureReason: scan.failureReason,
+      groups: groupedFindings.map((finding) => ({
+        severity: finding.severity,
+        classification: finding.classification,
+        occurrenceCount: finding.occurrenceCount ?? 1,
+      })),
+    });
     const regression = await this.loadRegression(sourceScan);
-    const modules = MODULE_ORDER.map((id) => this.buildModule(id, sourceScan, regression));
+    const modules = MODULE_ORDER.map((id) => buildReportModule(id, sourceScan, regression));
     const checks = countOutcomes(sourceScan.testResults.map((result) => result.outcome));
     const uncoveredRoutes = sourceScan.discoveredRoutes
       .filter(
@@ -210,9 +242,10 @@ export class ReportsService {
       applicationUrl,
       scanStatus: scan.status,
       failureReason: scan.failureReason,
+      health,
       verdict: readiness.verdict,
       generatedAt: new Date().toISOString(),
-      handoffVersion: 3,
+      handoffVersion: 7,
       executiveSummary,
       counts: {
         routes: sourceScan.discoveredRoutes.length,
@@ -230,8 +263,8 @@ export class ReportsService {
       checks,
       modules,
       findings: reportFindings,
-      findingsBySeverity: this.groupFindings(reportFindings, (finding) => finding.severity),
-      findingsByClassification: this.groupFindings(
+      findingsBySeverity: groupReportFindings(reportFindings, (finding) => finding.severity),
+      findingsByClassification: groupReportFindings(
         reportFindings,
         (finding) => finding.classification,
       ),
@@ -267,160 +300,6 @@ export class ReportsService {
       return await this.regressionService.getSummary({ scanId: scan.id });
     } catch {
       return null;
-    }
-  }
-
-  private buildModule(
-    id: ReportModuleId,
-    scan: {
-      status: string;
-      discoveredRoutes: unknown[];
-      testResults: Array<{ checkId: string; target: string; outcome: string }>;
-    },
-    regression: RegressionSummary | null,
-  ): ScanReportResponse['modules'][number] {
-    if (id === 'discovery') {
-      return {
-        id,
-        status:
-          scan.discoveredRoutes.length > 0 || scan.status === 'completed' ? 'completed' : 'not_run',
-        checks: emptyCheckCounts(),
-        untested: [],
-      };
-    }
-    if (id === 'regression') {
-      return {
-        id,
-        status: regression !== null || scan.status === 'completed' ? 'completed' : 'not_run',
-        checks: emptyCheckCounts(),
-        untested: [],
-      };
-    }
-
-    const results = scan.testResults.filter((result) => this.moduleForCheck(result.checkId) === id);
-    const status =
-      results.length > 0
-        ? scan.status === 'completed'
-          ? 'completed'
-          : 'partial'
-        : scan.status === 'completed'
-          ? 'completed'
-          : 'not_run';
-    return {
-      id,
-      status,
-      checks: countOutcomes(results.map((result) => result.outcome)),
-      untested: results
-        .filter((result) => result.outcome === 'untested' || result.outcome === 'skipped')
-        .map((result) => ({
-          checkId: result.checkId,
-          target: result.target,
-          outcome: result.outcome,
-        })),
-    };
-  }
-
-  private moduleForCheck(checkId: string): ReportModuleId {
-    if (checkId.startsWith('api.')) {
-      return 'api';
-    }
-    if (checkId.startsWith('flow.')) {
-      return 'cross_layer';
-    }
-    if (checkId.startsWith('a11y.')) {
-      return 'accessibility';
-    }
-    if (checkId.startsWith('perf.')) {
-      return 'performance';
-    }
-    if (checkId.startsWith('sec.')) {
-      return 'security';
-    }
-    return 'browser';
-  }
-
-  private toReportFinding(finding: FindingResponse): ReportFinding {
-    return {
-      id: finding.id,
-      fingerprint: finding.fingerprint,
-      title: finding.title,
-      description: finding.description,
-      severity: finding.severity,
-      classification: finding.classification,
-      status: finding.status,
-      comparison: finding.comparison,
-      module: finding.module,
-      source: finding.source === 'ai' ? 'AI Discovered' : 'Standard Detection',
-      affectedUrl: finding.affectedUrl,
-      expectedBehavior: finding.expectedBehavior,
-      actualBehavior: finding.actualBehavior,
-      probableRootCause: finding.probableRootCause,
-      suggestedFix: finding.suggestedFix,
-      assumptions: finding.assumptions,
-      evidenceNotes: finding.evidenceNotes,
-      reproductionSteps: finding.reproductionSteps,
-      evidence: finding.evidence.map((item) => ({
-        id: item.id,
-        type: item.type,
-        relativePath: item.relativePath,
-        sha256: item.sha256,
-        contentType: item.contentType,
-        available: item.available,
-        fileUrl: item.fileUrl,
-      })),
-    };
-  }
-
-  private withEmbeddedScreenshots(report: ScanReportResponse): HtmlScanReport {
-    return {
-      ...report,
-      findings: report.findings.map((finding) => ({
-        ...finding,
-        evidence: finding.evidence.map((item) => this.toHtmlEvidence(item)),
-      })),
-    };
-  }
-
-  private toHtmlEvidence(item: ReportFinding['evidence'][number]): HtmlReportEvidence {
-    const stored = resolveStoredEvidenceFile(item.relativePath);
-    const available = stored !== null;
-    if (
-      !available ||
-      stored === null ||
-      stored.byteSize > 2 * 1024 * 1024 ||
-      !(item.contentType ?? '').startsWith('image/')
-    ) {
-      return { ...item, available };
-    }
-
-    const contents = readFileSync(stored.absolutePath);
-    return {
-      ...item,
-      available: true,
-      previewDataUri: `data:${item.contentType};base64,${contents.toString('base64')}`,
-    };
-  }
-
-  private groupFindings(
-    findings: ReportFinding[],
-    keyFor: (finding: ReportFinding) => string,
-  ): Record<string, ReportFinding[]> {
-    const grouped: Record<string, ReportFinding[]> = {};
-    for (const finding of findings) {
-      const key = keyFor(finding);
-      grouped[key] = grouped[key] ?? [];
-      grouped[key].push(finding);
-    }
-    return grouped;
-  }
-
-  private readLimits(configSnapshot: string): { maxPages: number; maxDepth: number } {
-    try {
-      return resolveDiscoveryLimits(
-        JSON.parse(configSnapshot) as { maxPages?: number; maxDepth?: number },
-      );
-    } catch {
-      return resolveDiscoveryLimits();
     }
   }
 }

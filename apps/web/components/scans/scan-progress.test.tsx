@@ -1,8 +1,12 @@
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
 import { ScanProgress } from '@/components/scans/scan-progress';
+import { REMAINING_TIME_WAIT_MS } from '@/lib/scan-remaining-time';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 test('shows remaining time when the first estimate arrives after the scan page opened', () => {
   const { rerender } = render(
@@ -14,7 +18,8 @@ test('shows remaining time when the first estimate arrives after the scan page o
     />,
   );
 
-  expect(screen.getByText('Remaining time unavailable for this scan.')).toBeTruthy();
+  expect(screen.getByRole('status', { name: 'Calculating remaining time' })).toBeTruthy();
+  expect(screen.queryByText('Remaining time unavailable for this scan.')).toBeNull();
 
   rerender(
     <ScanProgress
@@ -26,6 +31,28 @@ test('shows remaining time when the first estimate arrives after the scan page o
   );
 
   expect(screen.getByText('Estimated time remaining: 03:00')).toBeTruthy();
+  expect(screen.queryByRole('status', { name: 'Calculating remaining time' })).toBeNull();
+});
+
+test('shows unavailable remaining time if no estimate arrives after the wait', () => {
+  vi.useFakeTimers();
+  render(
+    <ScanProgress
+      status="running"
+      currentStage="browser"
+      progressPercent={12}
+      estimatedRemainingSeconds={null}
+    />,
+  );
+
+  expect(screen.getByRole('status', { name: 'Calculating remaining time' })).toBeTruthy();
+
+  act(() => {
+    vi.advanceTimersByTime(REMAINING_TIME_WAIT_MS);
+  });
+
+  expect(screen.getByText('Remaining time unavailable for this scan.')).toBeTruthy();
+  expect(screen.queryByRole('status', { name: 'Calculating remaining time' })).toBeNull();
 });
 
 test('shows total time only after a scan has completed', () => {

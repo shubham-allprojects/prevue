@@ -43,3 +43,12 @@ test('does not rewrite CSP hashes inside finding details', () => {
   const hash = "hash ('sha256-+2CzKwle/NJ0UvucUOLdugo4JHh0ey6H2Nd6GiSF5V4=')";
   expect(displayFindingText(hash, { affectedUrl })).toBe(hash);
 });
+
+test('drops a leftover recorded-fact label after a screenshot path is removed', () => {
+  expect(
+    displayFindingText(
+      'A persistence request failed. Recorded fact: Screenshot stored at scan/page.png.',
+      { affectedUrl },
+    ),
+  ).toBe('A persistence request failed.');
+});

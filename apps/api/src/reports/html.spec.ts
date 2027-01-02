@@ -74,6 +74,7 @@ describe('HTML report export', () => {
     expect(html).toContain('Console error');
     expect(html).toContain('Expected behaviour');
     expect(html).toContain('Suggested fix');
+    expect(html).toContain('Occurrences: 1');
     expect(html).not.toContain('OpenAI');
     expect(html).not.toContain('AI hypothesis');
     expect(html).not.toContain('scan-1');
@@ -151,5 +152,115 @@ describe('HTML report export', () => {
     expect(html).toContain(`console.error on ${affectedUrl}.`);
     expect(html).toContain('sha256-+2CzKwle/NJ0UvucUOLdugo4JHh0ey6H2Nd6GiSF5V4=');
     expect(html).not.toContain(`scans/${affectedUrl}`);
+  });
+
+  it('renders grouped occurrences, scan health and fix hints', () => {
+    const html = renderReportHtml({
+      scanId: 'scan-1',
+      applicationId: 'app-1',
+      applicationUrl: 'http://app',
+      scanStatus: 'completed',
+      failureReason: null,
+      health: {
+        available: true,
+        state: 'issues_found',
+        label: 'Issues Found',
+        explanation:
+          'This completed scan recorded 1 problem across 2 occurrences and no critical issues. This does not mean the application is free of bugs.',
+        problemCount: 1,
+        occurrenceCount: 2,
+        criticalCount: 0,
+      },
+      verdict: 'ready_with_warnings',
+      generatedAt: '2026-12-31T00:00:00.000Z',
+      counts: {
+        routes: 2,
+        elements: 2,
+        testResults: 2,
+        findings: 1,
+        openFindings: 1,
+        introduced: 1,
+        persistent: 0,
+        resolved: 0,
+        reopened: 0,
+        regressions: 0,
+        expectedChanges: 0,
+      },
+      checks: { total: 2, passed: 0, failed: 2, potential: 0, untested: 0 },
+      modules: [],
+      findings: [
+        {
+          fingerprint: 'console.error:http://app/one',
+          title: 'console.error failed for http://app/one.',
+          severity: 'medium',
+          classification: 'confirmed_defect',
+          status: 'open',
+          comparison: 'introduced',
+          module: 'browser',
+          source: 'Standard Detection',
+          affectedUrl: 'http://app/one',
+          occurrenceCount: 2,
+          affectedUrls: ['http://app/one', 'http://app/two'],
+          occurrences: [
+            {
+              id: 'finding-1',
+              title: 'console.error failed for http://app/one.',
+              affectedUrl: 'http://app/one',
+              reproductionSteps: ['Open http://app/one'],
+            },
+            {
+              id: 'finding-2',
+              title: 'console.error failed for http://app/two.',
+              affectedUrl: 'http://app/two',
+              reproductionSteps: ['Open http://app/two'],
+            },
+          ],
+          reproductionSteps: ['Open http://app/one'],
+          suggestedFix: 'Suggestion: fix the recorded console error.',
+          fixHint: {
+            likelyRootCause: 'Recorded evidence supports this cause: inline style blocked by CSP.',
+            causeConfidence: 'confirmed',
+            explanation: 'The page recorded a Content Security Policy console error.',
+            suggestedFix:
+              'Remove the blocked inline style or script, or serve it with the recorded CSP nonce or hash.',
+            codeExample: '.banner { display: block; }',
+            codeExampleNote:
+              'Example pattern only. This is not source code, a file path, or a line number from the scanned application.',
+            verification:
+              'Open http://app/one and confirm the recorded console error no longer appears, then re-scan.',
+            source: 'standard',
+          },
+          evidence: [],
+        },
+      ],
+      findingsBySeverity: { medium: [] },
+      findingsByClassification: { confirmed_defect: [] },
+      coverage: {
+        routes: 2,
+        elements: 2,
+        maxPages: 2,
+        maxDepth: 1,
+        coverageLimited: false,
+        uncoveredRoutes: [],
+        untestedElements: [],
+        untestedAreas: [],
+      },
+      regressionCounts: { introduced: 1, persistent: 0, resolved: 0, reopened: 0 },
+      regression: null,
+      readiness: {
+        verdict: 'ready_with_warnings',
+        blockers: [],
+        warnings: [],
+        limitations: [],
+        disclaimer: 'This Pre-QA assessment is based only on stored scan evidence.',
+      },
+    } as ScanReportResponse);
+
+    expect(html).toContain('Scan health: Issues Found');
+    expect(html).toContain('Occurrences: 2');
+    expect(html).toContain('http://app/two');
+    expect(html).toContain('Likely root cause');
+    expect(html).toContain('Example pattern');
+    expect(html).toContain('does not mean the application is free of bugs');
   });
 });

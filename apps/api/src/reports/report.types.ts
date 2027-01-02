@@ -1,4 +1,6 @@
+import type { FindingFixHint } from '../findings/finding-fix-hints.js';
 import type { RegressionSummary } from '../regression/regression.service.js';
+import type { ScanHealthSummary } from '../scans/scan-health.js';
 import type { CheckCounts, ReadinessAssessment } from './readiness.js';
 
 export type ReportModuleId =
@@ -30,6 +32,16 @@ export type ReportFinding = {
   assumptions?: string[];
   evidenceNotes?: string[];
   reproductionSteps: string[];
+  occurrenceCount?: number;
+  affectedUrls?: string[];
+  occurrences?: Array<{
+    id: string;
+    title: string;
+    affectedUrl: string | null;
+    reproductionSteps: string[];
+    actualBehavior?: string;
+  }>;
+  fixHint?: FindingFixHint;
   evidence: Array<{
     id: string;
     type: string;
@@ -65,6 +77,7 @@ export type ScanReportResponse = {
   applicationUrl?: string;
   scanStatus: string;
   failureReason: string | null;
+  health?: ScanHealthSummary;
   verdict: string;
   generatedAt: string;
   handoffVersion?: number;

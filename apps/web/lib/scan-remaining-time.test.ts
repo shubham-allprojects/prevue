@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   remainingTimeLabel,
+  showsCalculatingRemainingTime,
   syncRemainingDisplay,
   tickRemainingDisplay,
 } from '@/lib/scan-remaining-time';
@@ -31,5 +32,14 @@ test('adopts the first estimate after remaining time was unavailable', () => {
   });
   expect(remainingTimeLabel({ mode: 'countdown', seconds: 180 })).toBe(
     'Estimated time remaining: 03:00',
+  );
+});
+
+test('shows calculating while the first remaining-time estimate is still pending', () => {
+  expect(showsCalculatingRemainingTime({ mode: 'unavailable' }, 'queued', false)).toBe(true);
+  expect(showsCalculatingRemainingTime({ mode: 'unavailable' }, 'running', false)).toBe(true);
+  expect(showsCalculatingRemainingTime({ mode: 'unavailable' }, 'running', true)).toBe(false);
+  expect(showsCalculatingRemainingTime({ mode: 'countdown', seconds: 90 }, 'running', false)).toBe(
+    false,
   );
 });

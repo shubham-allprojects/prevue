@@ -50,6 +50,18 @@ function isPageOf<T>(
   );
 }
 
+function isScanHealth(value: unknown): boolean {
+  if (value === undefined || value === null) {
+    return true;
+  }
+  return (
+    isObject(value) &&
+    typeof value.available === 'boolean' &&
+    typeof value.explanation === 'string' &&
+    hasCounts(value, ['problemCount', 'occurrenceCount', 'criticalCount'])
+  );
+}
+
 function isAiUsage(value: unknown): boolean {
   if (value === undefined || value === null) {
     return true;
@@ -74,6 +86,7 @@ export function isScanSummary(value: unknown): value is ScanSummary {
     isEmptyOr(value.finishedAt, 'string') &&
     isEmptyOr(value.problemCount, 'number') &&
     isEmptyOr(value.estimatedRemainingSeconds, 'number') &&
+    isScanHealth(value.health) &&
     (value.hasActiveScan === undefined ||
       value.hasActiveScan === null ||
       typeof value.hasActiveScan === 'boolean') &&
@@ -111,6 +124,8 @@ export function isFinding(value: unknown): value is Finding {
     isEmptyOr(value.actualBehavior, 'string') &&
     isEmptyOr(value.suggestedFix, 'string') &&
     (value.reproductionSteps === undefined || isStringList(value.reproductionSteps)) &&
+    (value.affectedUrls === undefined || isStringList(value.affectedUrls)) &&
+    isEmptyOr(value.occurrenceCount, 'number') &&
     (value.evidence === undefined || isListOf(value.evidence, isFindingEvidence))
   );
 }

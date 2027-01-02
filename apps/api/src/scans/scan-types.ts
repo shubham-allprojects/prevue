@@ -1,5 +1,6 @@
 import type { ScanMode } from '../ai-scan/ai-scan.types.js';
 import type { DiscoveryLimits } from '../discovery/discovery-limits.js';
+import type { ScanHealthSummary } from './scan-health.js';
 
 export type ScanSummary = {
   id: string;
@@ -21,6 +22,7 @@ export type ScanSummary = {
   retryable?: boolean;
   hasActiveScan?: boolean;
   estimatedRemainingSeconds?: number | null;
+  health?: ScanHealthSummary | null;
   aiUsage?: {
     model: string;
     inputTokens: number;

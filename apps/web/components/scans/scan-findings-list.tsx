@@ -38,6 +38,14 @@ export function ScanFindingsList({
                     {finding.affectedUrl}
                   </span>
                 ) : null}
+                {(finding.occurrenceCount ?? 1) > 1 ? (
+                  <span className="mt-0.5 block text-sm text-muted-foreground">
+                    {finding.occurrenceCount} occurrences
+                    {(finding.affectedUrls?.length ?? 0) > 1
+                      ? ` · ${finding.affectedUrls?.length} URLs`
+                      : ''}
+                  </span>
+                ) : null}
               </span>
               <div className="flex items-center gap-2">
                 <Badge variant="outline">

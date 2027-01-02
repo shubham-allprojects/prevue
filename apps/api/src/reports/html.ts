@@ -47,11 +47,54 @@ export function renderReportHtml(report: HtmlScanReport | ScanReportResponse): s
   <h1>Prevue fix report</h1>
   <p>Application: ${escapeHtml(applicationUrl)}</p>
   <p>Scan status: ${escapeHtml(report.scanStatus)}. Problems found: ${problemCount}.</p>
+  ${renderHealth(report)}
   ${report.failureReason ? `<p>The scan did not complete: ${escapeHtml(report.failureReason)}</p>` : ''}
   <h2>Problems</h2>
   ${problemCount === 0 ? '<p>No problems were recorded.</p>' : findingSections}
 </body>
 </html>`;
+}
+
+function renderHealth(report: HtmlScanReport | ScanReportResponse): string {
+  if (!report.health) {
+    return '';
+  }
+  if (!report.health.available || !report.health.label) {
+    return `<p>${escapeHtml(report.health.explanation)}</p>`;
+  }
+  return `<p>Scan health: ${escapeHtml(report.health.label)}. ${escapeHtml(report.health.explanation)}</p>`;
+}
+
+function renderOccurrences(finding: HtmlScanReport['findings'][number]): string {
+  const count = finding.occurrenceCount ?? 1;
+  const urls = finding.affectedUrls ?? [];
+  const occurrenceLines =
+    finding.occurrences?.map((item) => item.affectedUrl ?? item.title).filter(Boolean) ?? [];
+  return `<p>Occurrences: ${count}</p>
+    ${urls.length > 0 ? `<p>Affected URLs:</p>${renderList(urls)}` : ''}
+    ${occurrenceLines.length > 1 ? `<p>Occurrence details:</p>${renderList(occurrenceLines)}` : ''}`;
+}
+
+function renderFixHint(finding: HtmlScanReport['findings'][number]): string {
+  const hint = finding.fixHint;
+  if (!hint) {
+    return `<h4>Suggested fix</h4>
+    <p>${escapeHtml(displayText(finding.suggestedFix ?? 'No suggested fix was recorded.', finding.affectedUrl))}</p>`;
+  }
+  return `<h4>Likely root cause</h4>
+    <p>${escapeHtml(displayText(hint.likelyRootCause, finding.affectedUrl))}</p>
+    <p>Cause confidence: ${escapeHtml(hint.causeConfidence)}</p>
+    <h4>Explanation</h4>
+    <p>${escapeHtml(displayText(hint.explanation, finding.affectedUrl))}</p>
+    <h4>Suggested fix</h4>
+    <p>${escapeHtml(displayText(hint.suggestedFix, finding.affectedUrl))}</p>
+    ${
+      hint.codeExample
+        ? `<h4>Example pattern</h4><pre>${escapeHtml(hint.codeExample)}</pre><p class="muted">${escapeHtml(hint.codeExampleNote ?? '')}</p>`
+        : ''
+    }
+    <h4>Verification</h4>
+    <p>${escapeHtml(displayText(hint.verification, finding.affectedUrl))}</p>`;
 }
 
 function renderFinding(finding: HtmlScanReport['findings'][number]): string {
@@ -76,6 +119,7 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
     <p>Severity: ${escapeHtml(finding.severity)}</p>
     <p>Source: ${escapeHtml(finding.source ?? (finding.module === 'ai' ? 'AI Discovered' : 'Standard Detection'))}</p>
     <p>Affected URL: ${escapeHtml(finding.affectedUrl ?? 'Not recorded.')}</p>
+    ${renderOccurrences(finding)}
     <p>${escapeHtml(displayText(finding.description ?? finding.title, finding.affectedUrl))}</p>
     <h4>Steps to reproduce</h4>
     ${renderList(finding.reproductionSteps.map((step) => displayText(step, finding.affectedUrl)))}
@@ -83,8 +127,7 @@ function renderFinding(finding: HtmlScanReport['findings'][number]): string {
     <p>${escapeHtml(displayText(finding.expectedBehavior ?? 'Expected behaviour was not recorded.', finding.affectedUrl))}</p>
     <h4>Actual behaviour</h4>
     <p>${escapeHtml(displayText(finding.actualBehavior ?? 'Actual behaviour was not recorded.', finding.affectedUrl))}</p>
-    <h4>Suggested fix</h4>
-    <p>${escapeHtml(displayText(finding.suggestedFix ?? 'No suggested fix was recorded.', finding.affectedUrl))}</p>
+    ${renderFixHint(finding)}
     <h4>Evidence</h4>
     ${screenshots.length > 0 ? screenshots : ''}
     ${otherEvidence.length > 0 ? `<ul>${otherEvidence}</ul>` : screenshots.length === 0 ? '<p>None.</p>' : ''}
@@ -95,6 +138,8 @@ function displayText(value: string, affectedUrl?: string | null): string {
   const text = value
     .replace(/Screenshot stored at \S+/gi, '')
     .replace(/\S+\.png\b/gi, '')
+    .replace(/\s*Recorded fact:\s*$/i, '')
+    .replace(/\s{2,}/g, ' ')
     .trim();
   return replaceOutsideProtectedText(text, (masked) => {
     INTERNAL_ID.lastIndex = 0;

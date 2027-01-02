@@ -7,7 +7,7 @@ const PRINT_STYLES = `
   h1, h2, h3, h4 { break-after: avoid; }
   article { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
   p, li { orphans: 3; widows: 3; }
-  img { display: block; box-sizing: border-box; max-height: 230mm; break-inside: avoid; }
+  img { display: block; box-sizing: border-box; max-width: 100%; height: auto; max-height: 230mm; break-inside: avoid; page-break-inside: avoid; }
   table { width: 100%; border-collapse: collapse; }
   tr { break-inside: avoid; }
   pre { white-space: pre-wrap; }

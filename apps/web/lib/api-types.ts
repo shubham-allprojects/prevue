@@ -27,6 +27,15 @@ export type ScanSummary = {
   retryable?: boolean;
   hasActiveScan?: boolean;
   estimatedRemainingSeconds?: number | null;
+  health?: {
+    available: boolean;
+    state: 'looks_good' | 'issues_found' | 'critical_issues_found' | null;
+    label: string | null;
+    explanation: string;
+    problemCount: number;
+    occurrenceCount: number;
+    criticalCount: number;
+  } | null;
   aiUsage?: {
     model: string;
     inputTokens: number;
@@ -110,6 +119,27 @@ export type Finding = {
   evidenceNotes?: string[];
   assumptions?: string[];
   reproductionSteps?: string[];
+  occurrenceCount?: number;
+  affectedUrls?: string[];
+  occurrenceIds?: string[];
+  occurrences?: Array<{
+    id: string;
+    title: string;
+    affectedUrl: string | null;
+    reproductionSteps: string[];
+    actualBehavior: string;
+    evidence?: FindingEvidence[];
+  }>;
+  fixHint?: {
+    likelyRootCause: string;
+    causeConfidence: 'confirmed' | 'possible' | 'uncertain';
+    explanation: string;
+    suggestedFix: string;
+    codeExample: string | null;
+    codeExampleNote: string | null;
+    verification: string;
+    source: 'standard' | 'ai';
+  };
   createdAt: string;
   updatedAt: string;
   evidence?: FindingEvidence[];

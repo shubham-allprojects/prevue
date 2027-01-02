@@ -1,3 +1,5 @@
+import { FindingFixHint } from '@/components/findings/finding-fix-hint';
+import { FindingOccurrences } from '@/components/findings/finding-occurrences';
 import { Badge } from '@/components/ui/badge';
 import type { Finding } from '@/lib/api-types';
 import {
@@ -24,7 +26,9 @@ export function FindingDetails({ finding }: { finding: Finding }) {
         </Badge>
       </div>
 
-      {finding.affectedUrl ? (
+      <FindingOccurrences finding={finding} />
+
+      {finding.affectedUrl && (finding.occurrenceCount ?? 1) <= 1 ? (
         <p className="text-sm text-muted-foreground">
           Affected URL:{' '}
           {affectedHref ? (
@@ -87,14 +91,7 @@ export function FindingDetails({ finding }: { finding: Finding }) {
         </article>
       </section>
 
-      {finding.suggestedFix ? (
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">Suggested fix</h3>
-          <p className="text-sm text-muted-foreground">
-            {displayFindingText(finding.suggestedFix, finding)}
-          </p>
-        </section>
-      ) : null}
+      <FindingFixHint finding={finding} />
     </>
   );
 }

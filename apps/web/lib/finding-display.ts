@@ -62,7 +62,12 @@ export function displayFindingText(
     return '';
   }
 
-  const withoutPaths = value.replace(/Screenshot stored at \S+/gi, '').replace(/\S+\.png\b/gi, '');
+  const withoutPaths = value
+    .replace(/Screenshot stored at \S+/gi, '')
+    .replace(/\S+\.png\b/gi, '')
+    .replace(/\s*Recorded fact:\s*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   return displayFindingTitle({ title: withoutPaths, affectedUrl: finding.affectedUrl });
 }
 

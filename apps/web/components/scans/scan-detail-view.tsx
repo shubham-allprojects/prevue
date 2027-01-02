@@ -12,6 +12,7 @@ import { ScanActions } from '@/components/scans/scan-actions';
 import { ScanDetailDialogs } from '@/components/scans/scan-detail-dialogs';
 import { ScanDetailHeader } from '@/components/scans/scan-detail-header';
 import { ScanFindingsTab } from '@/components/scans/scan-findings-tab';
+import { ScanHealthSummary } from '@/components/scans/scan-health-summary';
 import { ScanNotices } from '@/components/scans/scan-notices';
 import { ScanProgress } from '@/components/scans/scan-progress';
 import { Button } from '@/components/ui/button';
@@ -168,6 +169,8 @@ export function ScanDetailView() {
             createdAt={scan.createdAt}
             aiUsage={scan.mode === 'ai_advanced' ? scan.aiUsage : null}
           />
+
+          <ScanHealthSummary scan={scan} />
 
           <section className="space-y-3">
             <h2 className="text-sm font-medium">Problems found</h2>

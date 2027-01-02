@@ -5,7 +5,9 @@ import { cn } from '@/lib/utils';
 import { completedScanDurationLabel } from '@/lib/scan-duration';
 import {
   displayFromSeconds,
+  REMAINING_TIME_WAIT_MS,
   remainingTimeLabel,
+  showsCalculatingRemainingTime,
   showsRemainingTime,
   syncRemainingDisplay,
   tickRemainingDisplay,
@@ -40,6 +42,10 @@ function ScanRemainingTime({
     estimatedRemainingSeconds,
     status,
   }));
+  const waitKey = `${status}:${view.display.mode}`;
+  const [expiredWaitKey, setExpiredWaitKey] = useState<string | null>(null);
+  const waitExpired = expiredWaitKey === waitKey;
+  const calculating = showsCalculatingRemainingTime(view.display, status, waitExpired);
 
   // A new estimate may lower the countdown, but it must not increase the visible time.
   // Keep the estimate source and the visible display in one update so a later estimate
@@ -69,8 +75,32 @@ function ScanRemainingTime({
     return () => window.clearInterval(timer);
   }, [ticking]);
 
+  useEffect(() => {
+    if (view.display.mode !== 'unavailable' || status === 'queued') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setExpiredWaitKey(waitKey);
+    }, REMAINING_TIME_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [status, view.display.mode, waitKey]);
+
   if (!showsRemainingTime(status)) {
     return null;
+  }
+
+  if (calculating) {
+    return (
+      <p
+        className="mt-2 text-xs text-muted-foreground"
+        role="status"
+        aria-live="polite"
+        aria-label="Calculating remaining time"
+      >
+        Calculating
+        <span className="calculating-ellipsis" aria-hidden="true" />
+      </p>
+    );
   }
 
   return (
