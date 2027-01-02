@@ -63,7 +63,14 @@ export function collectPageQuality(): PageQualitySnapshot {
       continue;
     }
     const style = window.getComputedStyle(node);
+    const visuallyHidden =
+      node.classList.contains('sr-only') ||
+      (node.clientWidth <= 1 && node.clientHeight <= 1) ||
+      (style.position === 'absolute' && node.clientWidth <= 1);
     const clipped =
+      !visuallyHidden &&
+      node.clientWidth > 1 &&
+      node.clientHeight > 1 &&
       (style.overflow === 'hidden' || style.overflowX === 'hidden' || style.textOverflow === 'clip') &&
       (node.scrollWidth > node.clientWidth + 2 || node.scrollHeight > node.clientHeight + 2);
     const text = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -108,6 +115,14 @@ export function collectPageQuality(): PageQualitySnapshot {
 
   for (const control of controls.slice(0, 20)) {
     const rect = control.getBoundingClientRect();
+    if (
+      rect.bottom < 0 ||
+      rect.right < 0 ||
+      rect.top > window.innerHeight ||
+      rect.left > viewportWidth
+    ) {
+      continue;
+    }
     const x = Math.min(viewportWidth - 1, Math.max(0, rect.left + rect.width / 2));
     const y = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
     const top = document.elementFromPoint(x, y);
@@ -174,7 +189,15 @@ export function collectPageQuality(): PageQualitySnapshot {
 
   const busy = Array.from(
     document.querySelectorAll('[aria-busy="true"], [role="progressbar"], .spinner, .loading, [data-loading="true"]'),
-  ).filter(visible);
+  ).filter((element) => {
+    if (!visible(element)) {
+      return false;
+    }
+    if (element.getAttribute('role') === 'progressbar' && element.hasAttribute('aria-valuenow')) {
+      return false;
+    }
+    return true;
+  });
   for (const item of busy) {
     busyIndicators.push(label(item));
   }

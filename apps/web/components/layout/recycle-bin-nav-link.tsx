@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { Trash2Icon } from 'lucide-react';
 import { recycleBinCountQuery } from '@/lib/queries';
+import { useIsClient } from '@/lib/use-is-client';
 
 const RECYCLE_BIN_PAGE_POLL_MS = 5_000;
 // Changes made in Prevue refresh the count directly. This only picks up expired scans and other tabs.
@@ -13,13 +14,14 @@ const OTHER_PAGES_POLL_MS = 60_000;
 export function RecycleBinNavLink() {
   // The only Recycle Bin poll. The header is on every page, and the Recycle Bin page follows this result.
   const pathname = usePathname();
+  const isClient = useIsClient();
   const recycleBinQuery = useQuery({
     ...recycleBinCountQuery(),
     refetchInterval: pathname === '/recycle-bin' ? RECYCLE_BIN_PAGE_POLL_MS : OTHER_PAGES_POLL_MS,
     select: (data) => data.total,
   });
-  const count = recycleBinQuery.data;
-  const countUnavailable = recycleBinQuery.isError && count === undefined;
+  const count = isClient ? recycleBinQuery.data : undefined;
+  const countUnavailable = isClient && recycleBinQuery.isError && count === undefined;
   const label = countUnavailable
     ? 'Recycle Bin, count unavailable'
     : count !== undefined && count > 0

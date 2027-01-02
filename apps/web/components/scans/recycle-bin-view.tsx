@@ -10,6 +10,7 @@ import { RecycleBinListSkeleton } from '@/components/loading/recycle-bin-skeleto
 import { errorMessage } from '@/lib/api';
 import { readPageParam, recycleBinHref } from '@/lib/navigation-context';
 import { readCachedRecycleBinLayout } from '@/lib/skeleton-cache';
+import { useIsClient } from '@/lib/use-is-client';
 import { useRecycleBin } from '@/lib/use-recycle-bin';
 
 export function RecycleBinView() {
@@ -19,6 +20,7 @@ export function RecycleBinView() {
   const page = readPageParam(searchParams.get('page'));
   const { recycleBinQuery, restoreMutation, recycledScans, recycledTotal, pageCount, rowsStart } =
     useRecycleBin(page);
+  const isClient = useIsClient();
 
   function setPage(nextPage: number) {
     router.push(recycleBinHref(nextPage));
@@ -32,7 +34,7 @@ export function RecycleBinView() {
         </p>
       ) : null}
 
-      {recycleBinQuery.isPending && !recycleBinQuery.data ? (
+      {!isClient || (recycleBinQuery.isPending && !recycleBinQuery.data) ? (
         <RecycleBinListSkeleton {...readCachedRecycleBinLayout(queryClient, page)} />
       ) : null}
 
@@ -40,7 +42,7 @@ export function RecycleBinView() {
         <RecycleBinListSkeleton />
       ) : null}
 
-      {recycleBinQuery.isError ? (
+      {isClient && recycleBinQuery.isError ? (
         <ErrorState
           title="Unable to load recycle bin"
           description={errorMessage(recycleBinQuery.error)}
@@ -52,7 +54,7 @@ export function RecycleBinView() {
         />
       ) : null}
 
-      {recycleBinQuery.data && recycledTotal === 0 && !recycleBinQuery.isError ? (
+      {isClient && recycleBinQuery.data && recycledTotal === 0 && !recycleBinQuery.isError ? (
         <EmptyState
           title="Recycle Bin is empty"
           description="Deleted scans will appear here until they expire."
@@ -77,7 +79,7 @@ export function RecycleBinView() {
         />
       ) : null}
 
-      {recycledScans.length > 0 ? (
+      {isClient && recycledScans.length > 0 ? (
         <RecycleBinList
           scans={recycledScans}
           total={recycledTotal}

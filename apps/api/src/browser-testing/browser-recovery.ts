@@ -33,7 +33,7 @@ export function isRecoverableBrowserFailure(error: unknown): boolean {
   return (
     classifyRetryableFailure(error).retryable ||
     isDisconnectedFailure(error) ||
-    /timeout|timed out|net::ERR_|detached|not attached|element is not stable|intercepts pointer/i.test(
+    /timeout|timed out|net::ERR_|NS_BINDING_ABORTED|Load request cancelled|detached|not attached|element is not stable|intercepts pointer/i.test(
       message,
     )
   );

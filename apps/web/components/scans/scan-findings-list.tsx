@@ -47,7 +47,7 @@ export function ScanFindingsList({
                   </span>
                 ) : null}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Badge variant="outline">
                   {finding.source === 'ai' || finding.module === 'ai'
                     ? 'AI Discovered'

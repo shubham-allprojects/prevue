@@ -4,6 +4,7 @@ import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/components/theme/theme-provider';
 import type { Theme } from '@/lib/theme';
+import { useIsClient } from '@/lib/use-is-client';
 
 const THEME_OPTIONS: Array<{ value: Theme; label: string; icon: typeof SunIcon }> = [
   { value: 'light', label: 'Light', icon: SunIcon },
@@ -13,6 +14,8 @@ const THEME_OPTIONS: Array<{ value: Theme; label: string; icon: typeof SunIcon }
 
 export function ThemeSwitcher() {
   const { theme, setTheme } = useTheme();
+  const isClient = useIsClient();
+  const selectedTheme = isClient ? theme : 'system';
 
   return (
     <div
@@ -22,7 +25,7 @@ export function ThemeSwitcher() {
     >
       {THEME_OPTIONS.map((option) => {
         const Icon = option.icon;
-        const selected = theme === option.value;
+        const selected = selectedTheme === option.value;
 
         return (
           <Button

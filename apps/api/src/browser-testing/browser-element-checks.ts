@@ -386,7 +386,7 @@ export class BrowserElementChecks {
             },
       );
     } catch (error) {
-      if (/ERR_ABORTED|download is starting/i.test(errorMessage(error))) {
+      if (/ERR_ABORTED|NS_BINDING_ABORTED|Load request cancelled|download is starting/i.test(errorMessage(error))) {
         // The link starts a download or the page cancelled the visit.
         await this.host.record(scanId, page, {
           checkId: 'link.visible_navigation',

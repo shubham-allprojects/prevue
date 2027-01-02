@@ -15,8 +15,8 @@ export class ReportsController {
   @Get('scans/:scanId/report.json')
   @Header('Content-Type', 'application/json; charset=utf-8')
   async downloadJson(@Param() params: ScanIdParamDto): Promise<StreamableFile> {
-    const report = await this.reportsService.getReport(params.scanId);
-    return new StreamableFile(Buffer.from(JSON.stringify(report, null, 2), 'utf8'), {
+    const report = await this.reportsService.getJson(params.scanId);
+    return new StreamableFile(Buffer.from(report, 'utf8'), {
       type: 'application/json; charset=utf-8',
       disposition: `attachment; filename="prevue-report-${params.scanId}.json"`,
     });

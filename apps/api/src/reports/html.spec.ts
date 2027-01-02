@@ -1,4 +1,5 @@
 import { renderReportHtml } from './html.js';
+import { curateDeveloperReport, serializeDeveloperReport } from './report-export.js';
 import type { ScanReportResponse } from './report.types.js';
 
 describe('HTML report export', () => {
@@ -6,6 +7,7 @@ describe('HTML report export', () => {
     const html = renderReportHtml({
       scanId: 'scan-1',
       applicationId: 'app-1',
+      applicationName: 'Example app',
       applicationUrl: 'http://app',
       scanStatus: 'completed',
       failureReason: null,
@@ -70,11 +72,14 @@ describe('HTML report export', () => {
     } as ScanReportResponse);
 
     expect(html).toContain('Prevue fix report');
+    expect(html).toContain('Example app');
     expect(html).toContain('http://app');
     expect(html).toContain('Console error');
-    expect(html).toContain('Expected behaviour');
-    expect(html).toContain('Suggested fix');
-    expect(html).toContain('Occurrences: 1');
+    expect(html).toContain('Problems found: 1');
+    expect(html).toContain('Open the page');
+    expect(html).not.toContain('Expected behaviour');
+    expect(html).not.toContain('Screenshot evidence is unavailable');
+    expect(html).not.toContain('Scan snapshot');
     expect(html).not.toContain('OpenAI');
     expect(html).not.toContain('AI hypothesis');
     expect(html).not.toContain('scan-1');
@@ -151,6 +156,8 @@ describe('HTML report export', () => {
     expect(html).toContain(`Open ${affectedUrl}`);
     expect(html).toContain(`console.error on ${affectedUrl}.`);
     expect(html).toContain('sha256-+2CzKwle/NJ0UvucUOLdugo4JHh0ey6H2Nd6GiSF5V4=');
+    expect(html).toContain('Expected behaviour');
+    expect(html).toContain('Suggested fix');
     expect(html).not.toContain(`scans/${affectedUrl}`);
   });
 
@@ -256,11 +263,111 @@ describe('HTML report export', () => {
       },
     } as ScanReportResponse);
 
-    expect(html).toContain('Scan health: Issues Found');
-    expect(html).toContain('Occurrences: 2');
+    expect(html).toContain('2 occurrences');
     expect(html).toContain('http://app/two');
     expect(html).toContain('Likely root cause');
+    expect(html).toContain('inline style blocked by CSP');
     expect(html).toContain('Example pattern');
-    expect(html).toContain('does not mean the application is free of bugs');
+    expect(html).not.toContain('Scan health: Issues Found');
+    expect(html).not.toContain('Cause confidence');
+    expect(html).not.toContain('Standard Detection');
+    expect(html).not.toContain('does not mean the application is free of bugs');
+  });
+});
+
+describe('JSON report export', () => {
+  it('keeps useful finding fields and drops internal metadata', () => {
+    const exported = JSON.parse(
+      serializeDeveloperReport(
+        curateDeveloperReport({
+          scanId: 'scan-1',
+          applicationId: 'app-1',
+          applicationName: 'Example app',
+          applicationUrl: 'http://app',
+          scanStatus: 'completed',
+          failureReason: null,
+          verdict: 'ready_with_warnings',
+          generatedAt: '2026-12-31T00:00:00.000Z',
+          counts: {
+            routes: 1,
+            elements: 1,
+            testResults: 1,
+            findings: 1,
+            openFindings: 1,
+            introduced: 1,
+            persistent: 0,
+            resolved: 0,
+            reopened: 0,
+            regressions: 0,
+            expectedChanges: 0,
+          },
+          checks: { total: 1, passed: 0, failed: 1, potential: 0, untested: 0 },
+          modules: [],
+          findings: [
+            {
+              fingerprint: 'console.error:http://app',
+              title: 'Console error',
+              severity: 'medium',
+              classification: 'confirmed_defect',
+              status: 'open',
+              comparison: 'introduced',
+              module: 'browser',
+              affectedUrl: 'http://app',
+              expectedBehavior: 'The page should load without console errors.',
+              actualBehavior: 'Console errors on http://app.',
+              reproductionSteps: ['Open http://app'],
+              evidence: [
+                {
+                  id: 'shot-1',
+                  type: 'screenshot',
+                  relativePath: 'scan-1/page.png',
+                  sha256: 'abc',
+                  available: true,
+                },
+              ],
+            },
+          ],
+          findingsBySeverity: { medium: [] },
+          findingsByClassification: { confirmed_defect: [] },
+          coverage: {
+            routes: 1,
+            elements: 1,
+            maxPages: 1,
+            maxDepth: 1,
+            coverageLimited: false,
+            uncoveredRoutes: [],
+            untestedElements: [],
+            untestedAreas: [],
+          },
+          regressionCounts: { introduced: 1, persistent: 0, resolved: 0, reopened: 0 },
+          regression: null,
+          readiness: {
+            verdict: 'ready_with_warnings',
+            blockers: [],
+            warnings: [],
+            limitations: [],
+            disclaimer: 'This Pre-QA assessment is based only on stored scan evidence.',
+          },
+        } as ScanReportResponse),
+      ),
+    ) as {
+      application: { name: string; url: string };
+      findings: Array<Record<string, unknown>>;
+    };
+
+    expect(exported.application).toEqual({ name: 'Example app', url: 'http://app' });
+    expect(exported.findings[0]).toMatchObject({
+      title: 'Console error',
+      severity: 'medium',
+      affectedUrl: 'http://app',
+      expectedBehavior: 'The page should load without console errors.',
+      actualBehavior: 'Console errors on http://app.',
+      reproductionSteps: ['Open http://app'],
+      evidence: [{ type: 'screenshot' }],
+    });
+    expect(exported.findings[0]).not.toHaveProperty('fingerprint');
+    expect(JSON.stringify(exported)).not.toContain('scan-1');
+    expect(JSON.stringify(exported)).not.toContain('relativePath');
+    expect(JSON.stringify(exported)).not.toContain('sha256');
   });
 });

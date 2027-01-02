@@ -4,6 +4,7 @@ import { Geist } from 'next/font/google';
 import { headers } from 'next/headers';
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { AppShell } from '@/components/layout/app-shell';
+import { CspStyleNonce } from '@/components/layout/csp-style-nonce';
 import { HydratedMark } from '@/components/layout/hydrated-mark';
 import { WebVitalsRecorder } from '@/components/layout/web-vitals-recorder';
 import { QueryProvider } from '@/components/providers/query-provider';
@@ -34,6 +35,7 @@ export default async function RootLayout({ children }: LayoutProps<'/'>) {
           <ThemeProvider>
             <QueryProvider>
               <AppShell>{children}</AppShell>
+              <CspStyleNonce />
               <HydratedMark />
               <WebVitalsRecorder />
               <DeferredToaster />

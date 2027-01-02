@@ -2,12 +2,14 @@ import { chromium } from 'playwright';
 
 // Added to the HTML report for paper only, so the downloaded HTML file stays as it is.
 const PRINT_STYLES = `
-  body { margin: 0; overflow-wrap: anywhere; }
+  body { margin: 0; max-width: none; overflow-wrap: anywhere; padding: 0; }
+  header { break-after: avoid; }
   h1:first-child { margin-top: 0; }
   h1, h2, h3, h4 { break-after: avoid; }
   article { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .finding-meta, h4 { break-after: avoid; }
   p, li { orphans: 3; widows: 3; }
-  img { display: block; box-sizing: border-box; max-width: 100%; height: auto; max-height: 230mm; break-inside: avoid; page-break-inside: avoid; }
+  img { display: block; box-sizing: border-box; max-width: 100%; height: auto; max-height: 95mm; break-inside: avoid; page-break-inside: avoid; }
   table { width: 100%; border-collapse: collapse; }
   tr { break-inside: avoid; }
   pre { white-space: pre-wrap; }

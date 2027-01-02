@@ -19,6 +19,7 @@ import { severityQueryValue } from '@/lib/finding-list-query';
 import { readCachedFindingsLayout } from '@/lib/skeleton-cache';
 import { useFindingFilters } from '@/lib/use-finding-filters';
 import { useScanFindings } from '@/lib/use-scan-findings';
+import { useIsClient } from '@/lib/use-is-client';
 import { useSearchShortcut } from '@/lib/use-search-shortcut';
 
 export function ScanFindingsTab({
@@ -47,6 +48,7 @@ export function ScanFindingsTab({
     page,
   });
 
+  const isClient = useIsClient();
   const findings = findingsQuery.data?.items ?? [];
   const total = findingsQuery.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / LIST_PAGE_SIZE));
@@ -76,7 +78,7 @@ export function ScanFindingsTab({
     writeFindingListQuery,
   ]);
 
-  if (findingsQuery.isPending && !findingsQuery.data) {
+  if (!isClient || (findingsQuery.isPending && !findingsQuery.data)) {
     const findingsLayout = readCachedFindingsLayout(queryClient, {
       scanId,
       page,

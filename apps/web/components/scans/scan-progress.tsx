@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { completedScanDurationLabel } from '@/lib/scan-duration';
 import {
@@ -147,6 +147,8 @@ export function ScanProgress({
   const percent = status === 'completed' ? rawPercent : Math.min(rawPercent, 99);
   const running = status === 'running' || status === 'queued';
   const active = running || status === 'paused';
+  const indeterminate = running && percent <= 0;
+  const progressId = `scan-progress-${useId().replace(/:/g, '')}`;
   const label = active ? scanStageLabel(currentStage, status) : scanStatusLabel(status);
   const completedDuration = completedScanDurationLabel({
     status,
@@ -180,27 +182,52 @@ export function ScanProgress({
       </div>
       <div
         className="h-2.5 overflow-hidden rounded-full bg-muted"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        aria-label="Scan progress"
+        role={active ? 'progressbar' : undefined}
+        aria-valuemin={active ? 0 : undefined}
+        aria-valuemax={active ? 100 : undefined}
+        aria-valuenow={active && !indeterminate ? percent : undefined}
+        aria-label={active ? 'Scan progress' : undefined}
+        aria-hidden={active ? undefined : true}
       >
         {/* SVG width is not a CSS style attribute, so the page CSP cannot block the fill. */}
         <svg
-          className={cn(
-            'block h-full w-full',
-            progressTone(status).replace('bg-', 'text-'),
-            running ? 'scan-progress-running' : null,
-          )}
+          className={cn('block h-full w-full', progressTone(status).replace('bg-', 'text-'))}
           aria-hidden="true"
         >
-          <rect
-            className="transition-[width] duration-500 ease-out motion-reduce:transition-none"
-            width={`${percent}%`}
-            height="100%"
-            fill="currentColor"
-          />
+          <defs>
+            <clipPath id={`${progressId}-clip`}>
+              <rect
+                className="transition-[width] duration-700 ease-out motion-reduce:transition-none"
+                width={`${percent}%`}
+                height="100%"
+              />
+            </clipPath>
+            <linearGradient id={`${progressId}-sheen`} x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0%" stopColor="white" stopOpacity="0" />
+              <stop offset="50%" stopColor="white" stopOpacity="0.42" />
+              <stop offset="100%" stopColor="white" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {indeterminate ? (
+            <rect
+              className="scan-progress-indeterminate"
+              width="34%"
+              height="100%"
+              fill="currentColor"
+            />
+          ) : (
+            <g clipPath={`url(#${progressId}-clip)`}>
+              <rect width="100%" height="100%" fill="currentColor" />
+              {running ? (
+                <rect
+                  className="scan-progress-sheen"
+                  width="38%"
+                  height="100%"
+                  fill={`url(#${progressId}-sheen)`}
+                />
+              ) : null}
+            </g>
+          )}
         </svg>
       </div>
       {active ? (

@@ -145,21 +145,27 @@ describe('Scan reporting (e2e)', () => {
       .get(`/scans/${scan.id}/report.json`)
       .expect(200);
     expect(jsonExport.headers['content-disposition']).toContain('attachment');
-    const exported = JSON.parse(jsonExport.text) as ReportBody;
-    expect(exported).toMatchObject({
-      scanId: scan.id,
-      scanStatus: 'completed',
-      verdict: report.verdict,
-    });
+    const exported = JSON.parse(jsonExport.text) as {
+      application: { url: string };
+      scan: { status: string };
+      findings: Array<{
+        title: string;
+        severity: string;
+        reproductionSteps?: string[];
+        evidence?: unknown[];
+        affectedUrl?: string;
+      }>;
+    };
+    expect(exported.scan.status).toBe('completed');
+    expect(exported.application.url.length).toBeGreaterThan(0);
     expect(exported.findings.length).toBeGreaterThan(0);
+    expect(exported).not.toHaveProperty('scanId');
+    expect(exported).not.toHaveProperty('verdict');
     for (const finding of exported.findings) {
       expect(finding).toMatchObject({
         title: expect.any(String) as string,
         severity: expect.any(String) as string,
-        reproductionSteps: expect.any(Array) as string[],
-        evidence: expect.any(Array) as unknown[],
       });
-      expect(finding).toHaveProperty('affectedUrl');
     }
 
     const htmlExport = await request(app.getHttpServer())

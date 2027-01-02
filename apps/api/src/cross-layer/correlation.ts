@@ -362,6 +362,14 @@ function correlateInteraction(
 }
 
 function requestFailed(request: NetworkObservation, input: CorrelationInput): boolean {
+  if (
+    request.failed === true &&
+    /ERR_ABORTED|NS_BINDING_ABORTED|NS_ERROR_ABORT|Load request cancelled|cancelled|canceled/i.test(
+      request.failureText ?? '',
+    )
+  ) {
+    return false;
+  }
   if (request.failed === true || (request.status !== null && request.status >= 400)) {
     return true;
   }

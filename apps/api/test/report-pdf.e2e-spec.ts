@@ -196,8 +196,9 @@ describe('PDF report export (e2e)', () => {
     );
 
     expect(html).toContain('data:image/png;base64,');
-    expect(html).toContain('Page snapshot');
-    expect(html).toContain('Screenshot (unavailable)');
+    expect(html).not.toContain('Page snapshot');
+    expect(html).not.toContain('Screenshot (unavailable)');
+    expect(html).not.toContain('Screenshot evidence is unavailable');
     expect(html).not.toContain('data:application/json');
 
     const pdf = await renderReportPdf(html);

@@ -27,6 +27,7 @@ import { BrowserElementChecks } from './browser-element-checks.js';
 import { PageQualityChecks } from './page-quality-checks.js';
 import {
   isHydrationError,
+  isCancelledRequest,
   isIgnorableConsoleError,
   isIgnorableFailedRequest,
   isSlowApplicationRequest,
@@ -307,7 +308,7 @@ export class BrowserTestingService implements BrowserElementHost {
         return;
       }
       const failureText = request.failure()?.errorText ?? 'failed';
-      if (failureText.includes('ERR_ABORTED')) {
+      if (isCancelledRequest(failureText)) {
         // The page or a navigation cancelled it. The server did not fail.
         return;
       }

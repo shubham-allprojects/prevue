@@ -18,6 +18,10 @@ import { renderReportHtml } from './html.js';
 import { renderReportPdf } from './pdf.js';
 import { assessReadiness, countOutcomes } from './readiness.js';
 import { withPdfEvidenceImages } from './pdf-evidence.js';
+import {
+  curateDeveloperReport,
+  serializeDeveloperReport,
+} from './report-export.js';
 import { toReportFinding, withEmbeddedScreenshots } from './report-finding-map.js';
 import { buildReportModule, groupReportFindings, readReportLimits } from './report-modules.js';
 import type { ReportModuleId, ScanReportResponse } from './report.types.js';
@@ -91,12 +95,18 @@ export class ReportsService {
   }
 
   async getHtml(scanId: string): Promise<string> {
-    return renderReportHtml(withEmbeddedScreenshots(await this.getReport(scanId)));
+    const { report, scannedAt } = await this.loadExportSource(scanId);
+    return renderReportHtml(withEmbeddedScreenshots(report), { scannedAt });
+  }
+
+  async getJson(scanId: string): Promise<string> {
+    const { report, scannedAt } = await this.loadExportSource(scanId);
+    return serializeDeveloperReport(curateDeveloperReport(report, { scannedAt }));
   }
 
   async getPdf(scanId: string): Promise<Buffer> {
-    const report = await this.getReport(scanId);
     try {
+      const { report, scannedAt } = await this.loadExportSource(scanId);
       const scan = await this.prisma.scan.findUnique({
         where: { id: scanId },
         select: { standardScanId: true },
@@ -113,7 +123,7 @@ export class ReportsService {
           contentType: true,
         },
       });
-      const html = renderReportHtml(withPdfEvidenceImages(report, storedEvidence));
+      const html = renderReportHtml(withPdfEvidenceImages(report, storedEvidence), { scannedAt });
       return await renderReportPdf(html);
     } catch (error) {
       this.logger.error(
@@ -121,6 +131,22 @@ export class ReportsService {
       );
       throw new InternalServerErrorException('The PDF report could not be created.');
     }
+  }
+
+  private async loadExportSource(
+    scanId: string,
+  ): Promise<{ report: ScanReportResponse; scannedAt: string }> {
+    const report = await this.getReport(scanId);
+    const scan = await this.prisma.scan.findUnique({
+      where: { id: scanId },
+      select: { finishedAt: true, startedAt: true, createdAt: true },
+    });
+    const scannedAt =
+      scan?.finishedAt?.toISOString() ??
+      scan?.startedAt?.toISOString() ??
+      scan?.createdAt.toISOString() ??
+      report.generatedAt;
+    return { report, scannedAt };
   }
 
   private async buildReport(scanId: string): Promise<ScanReportResponse> {

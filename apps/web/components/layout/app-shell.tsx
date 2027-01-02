@@ -14,7 +14,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <a
         href="#main-content"
         tabIndex={0}
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-sm"
+        className="absolute top-2 left-2 z-50 -translate-y-[200%] rounded-md bg-background px-3 py-2 text-sm focus:translate-y-0 focus:shadow-sm focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         Skip to content
       </a>
@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-3">
             <RecycleBinNavLink />
             <ThemeSwitcher />
-            <span className="text-xs text-muted-foreground sm:text-sm">
+            <span className="min-w-0 max-w-[11rem] text-xs text-muted-foreground sm:max-w-none sm:text-sm">
               <OwnerLabel />
             </span>
           </div>

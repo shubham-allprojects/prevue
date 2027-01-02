@@ -11,6 +11,7 @@ import { LIST_PAGE_SIZE } from '@/lib/list-page-size';
 import { errorMessage } from '@/lib/api';
 import { readPageParam, scansListHref } from '@/lib/navigation-context';
 import { readCachedScansListLayout } from '@/lib/skeleton-cache';
+import { useIsClient } from '@/lib/use-is-client';
 import { useScanHistory } from '@/lib/use-scan-history';
 
 export function ScanPreviousScans() {
@@ -20,12 +21,13 @@ export function ScanPreviousScans() {
   const page = readPageParam(searchParams.get('page'));
   const { scansQuery, scans, totalScans, pageCount } = useScanHistory(page);
   const displayedPage = scansQuery.data?.page ?? page;
+  const isClient = useIsClient();
 
   function setPage(nextPage: number) {
     router.push(scansListHref(nextPage));
   }
 
-  const historyPending = scansQuery.isPending && !scansQuery.data;
+  const historyPending = !isClient || (scansQuery.isPending && !scansQuery.data);
   const historyError = scansQuery.isError;
 
   return (
@@ -39,7 +41,7 @@ export function ScanPreviousScans() {
       {historyPending ? (
         <ScanHistoryListSkeleton {...readCachedScansListLayout(queryClient, page)} />
       ) : null}
-      {historyError ? (
+      {isClient && historyError ? (
         <ErrorState
           title="Unable to load previous scans"
           description={errorMessage(scansQuery.error)}
@@ -50,7 +52,8 @@ export function ScanPreviousScans() {
           }
         />
       ) : null}
-      {!historyPending &&
+      {isClient &&
+      !historyPending &&
       !historyError &&
       (scansQuery.data?.total ?? 0) === 0 &&
       scansQuery.data ? (

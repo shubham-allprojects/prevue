@@ -1,0 +1,18 @@
+---
+description: Apply the updated engineering rules before any feature or fix
+alwaysApply: true
+---
+
+# Engineering rules
+
+Before developing any feature or fixing any issue, read and apply every applicable rule in:
+
+- `c:\PS\FRONTEND_BACKEND_DATABASE_ENGINEERING_RULES_UPDATED.md`
+
+Do not start implementation until that file has been checked against the planned change.
+
+Prevue is local-only. Login is not applicable. HTTPS and rate limiting are production requirements.
+
+A rule is N/A only when it genuinely does not apply to Prevue (no login, local-only, English only, no brokers/tracing/multi-tenant/replication/cloud DB). Do not skip an applicable rule because the work looks small.
+
+After the change, recheck the same file against the actual app. Do not claim ALL OK unless remaining applicable gaps are closed and verified.

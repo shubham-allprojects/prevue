@@ -321,7 +321,17 @@ export class PageQualityChecks {
       .evaluateAll((anchors) =>
         anchors
           .map((anchor) => (anchor as HTMLAnchorElement).href)
-          .find((value) => value.startsWith(location.origin) && value !== location.href),
+          .find((value) => {
+            try {
+              const next = new URL(value);
+              return (
+                next.origin === location.origin &&
+                (next.pathname !== location.pathname || next.search !== location.search)
+              );
+            } catch {
+              return false;
+            }
+          }),
       )
       .catch(() => undefined);
     if (href === undefined) {
@@ -336,8 +346,10 @@ export class PageQualityChecks {
     try {
       await page.goto(href, { waitUntil: 'domcontentloaded', timeout: limits.navigationTimeoutMs });
       await page.goBack({ waitUntil: 'domcontentloaded', timeout: limits.navigationTimeoutMs });
+      await page.waitForURL(start, { timeout: limits.navigationTimeoutMs }).catch(() => undefined);
       const afterBack = page.url();
       await page.goForward({ waitUntil: 'domcontentloaded', timeout: limits.navigationTimeoutMs });
+      await page.waitForURL(href, { timeout: limits.navigationTimeoutMs }).catch(() => undefined);
       const afterForward = page.url();
       const failed = afterBack !== start || afterForward !== href;
       await this.host.recordCheck(

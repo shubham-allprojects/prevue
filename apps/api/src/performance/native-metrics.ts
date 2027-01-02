@@ -72,6 +72,15 @@ const COMPARABLE_METRICS = [
   'long-task-longest',
 ] as const;
 
+function exceedsFailThreshold(metricId: string, value: number): boolean {
+  if (metricId === 'first-contentful-paint') return value > FCP_FAIL_MS;
+  if (metricId === 'largest-contentful-paint') return value > LCP_FAIL_MS;
+  if (metricId === 'cumulative-layout-shift') return value > CLS_FAIL;
+  if (metricId === 'navigation-duration') return value > LOAD_FAIL_MS;
+  if (metricId === 'long-task-longest') return value > LONG_TASK_FAIL_MS;
+  return true;
+}
+
 type PagePerformanceSnapshot = {
   supportedEntryTypes: string[];
   navigation: {
@@ -243,7 +252,7 @@ export function compareNativePerformance(
         unit === 'score'
           ? max - min >= CLS_DIFF
           : max - min >= TIME_DIFF_MS && (min === 0 ? max >= TIME_DIFF_MS : max / min - 1 >= TIME_DIFF_RATIO);
-      if (!significant) {
+      if (!significant || !exceedsFailThreshold(metricId, max)) {
         continue;
       }
       differences.push({

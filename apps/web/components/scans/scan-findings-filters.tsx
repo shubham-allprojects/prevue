@@ -80,7 +80,9 @@ export function ScanFindingsFilters({
     <>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <label className="relative block w-full sm:max-w-sm">
-          <span className="sr-only">Search problems</span>
+          <span className="sr-only" title="Search problems">
+            Search problems
+          </span>
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchInputRef}

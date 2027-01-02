@@ -644,7 +644,10 @@ export class ScansService implements OnModuleDestroy, ScanExecutionHost {
     }
   }
 
-  private resolveScanLimits(dto: CreateScanDto, mode: ScanMode): DiscoveryLimits {
+  private resolveScanLimits(
+    dto: Pick<CreateScanDto, 'maxPages' | 'maxDepth' | 'navigationTimeoutMs' | 'executionTimeoutMs'>,
+    mode: ScanMode,
+  ): DiscoveryLimits {
     const limits = resolveDiscoveryLimits({
       maxPages: dto.maxPages,
       maxDepth: dto.maxDepth,

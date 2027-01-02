@@ -16,7 +16,12 @@ export type SearchParams = Promise<Record<string, string | string[] | undefined>
 // Moving between pages inside Prevue uses the browser's own cache, so only a full page load
 // needs the data to arrive with the page.
 async function isPageLoad(): Promise<boolean> {
-  return (await headers()).get('sec-fetch-mode') === 'navigate';
+  const requestHeaders = await headers();
+  if (requestHeaders.get('rsc') === '1') {
+    return false;
+  }
+  const mode = requestHeaders.get('sec-fetch-mode');
+  return mode === null || mode === 'navigate';
 }
 
 function firstValue(value: string | string[] | undefined): string | null {

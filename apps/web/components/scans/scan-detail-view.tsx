@@ -32,6 +32,7 @@ import { scanFindingsInvalidatePredicate } from '@/lib/query-keys';
 import { readCachedScanSummary } from '@/lib/scan-cache';
 import { isActiveScan } from '@/lib/scan-status';
 import { useScanActions } from '@/lib/use-scan-actions';
+import { useIsClient } from '@/lib/use-is-client';
 import { useScanPageTitle } from '@/lib/use-scan-page-title';
 
 const FindingReviewPanel = dynamic(
@@ -80,7 +81,8 @@ export function ScanDetailView() {
         : false,
   });
 
-  const scan = scanQuery.data;
+  const isClient = useIsClient();
+  const scan = isClient ? scanQuery.data : undefined;
   useScanPageTitle({ scan, finding, findingOpen: selectedFindingId !== null });
   const previousScanStatus = useRef<string | undefined>(undefined);
 
@@ -120,9 +122,9 @@ export function ScanDetailView() {
     <MainContent className="max-w-4xl">
       {selectedFindingId === null ? <PageNav items={scanPageNavItems({ scanId })} /> : null}
 
-      {scanQuery.isPending && !scan ? <ScanDetailBodySkeleton scanId={scanId} /> : null}
+      {!isClient || (scanQuery.isPending && !scan) ? <ScanDetailBodySkeleton scanId={scanId} /> : null}
 
-      {scanQuery.isError && !scan ? (
+      {isClient && scanQuery.isError && !scan ? (
         <ErrorState
           title="Unable to load scan"
           description={errorMessage(scanQuery.error)}
@@ -134,7 +136,7 @@ export function ScanDetailView() {
         />
       ) : null}
 
-      {scanQuery.isError && scan ? (
+      {isClient && scanQuery.isError && scan ? (
         <ErrorState
           title="Unable to update scan"
           description={errorMessage(scanQuery.error)}

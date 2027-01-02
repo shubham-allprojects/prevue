@@ -3,19 +3,25 @@
 import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ownerQuery } from '@/lib/queries';
+import { useIsClient } from '@/lib/use-is-client';
 
 export function OwnerLabelClient() {
+  const isClient = useIsClient();
   const query = useQuery({
     ...ownerQuery(),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
 
-  if (query.data?.label) {
-    return <span>{query.data.label}</span>;
+  if (isClient && query.data?.label) {
+    return (
+      <span className="inline-block max-w-full whitespace-nowrap" title={query.data.label}>
+        {query.data.label}
+      </span>
+    );
   }
 
-  if (query.isError) {
+  if (isClient && query.isError) {
     return (
       <span className="inline-flex min-w-34 items-center gap-2">
         <span>Owner unavailable</span>

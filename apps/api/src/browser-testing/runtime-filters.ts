@@ -19,8 +19,14 @@ export function isUnhandledRejection(message: string): boolean {
   return /unhandled rejection/i.test(message);
 }
 
+export function isCancelledRequest(failureText: string): boolean {
+  return /ERR_ABORTED|NS_BINDING_ABORTED|NS_ERROR_ABORT|Load request cancelled|cancelled|canceled/i.test(
+    failureText,
+  );
+}
+
 export function isIgnorableFailedRequest(entry: string): boolean {
-  if (IGNORED_RESOURCE.test(entry) || THIRD_PARTY.test(entry)) {
+  if (IGNORED_RESOURCE.test(entry) || THIRD_PARTY.test(entry) || isCancelledRequest(entry)) {
     return true;
   }
   return AUTH_STATUS.test(entry);

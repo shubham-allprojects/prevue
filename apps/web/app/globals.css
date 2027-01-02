@@ -195,16 +195,33 @@
 
 @keyframes scan-progress-sheen {
   from {
-    transform: translateX(-100%);
+    transform: translateX(-120%);
   }
   to {
-    transform: translateX(100%);
+    transform: translateX(320%);
   }
 }
 
-.scan-progress-running {
-  position: relative;
-  overflow: hidden;
+@keyframes scan-progress-indeterminate {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+
+.scan-progress-sheen,
+.scan-progress-indeterminate {
+  transform-box: fill-box;
+}
+
+.scan-progress-sheen {
+  animation: scan-progress-sheen 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.scan-progress-indeterminate {
+  animation: scan-progress-indeterminate 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .evidence-zoom-50 {
@@ -241,18 +258,10 @@
   transform: scale(3);
 }
 
-.scan-progress-running::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.28), transparent);
-  animation: scan-progress-sheen 1.6s ease-in-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .scan-progress-running::after {
+  .scan-progress-sheen,
+  .scan-progress-indeterminate {
     animation: none;
-    content: none;
   }
 }
 
